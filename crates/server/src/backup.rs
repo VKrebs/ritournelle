@@ -505,7 +505,6 @@ mod tests {
         assert_only_known_files(killed);
     }
 
-    /// An owner who deleted the database, but not the file beside it.
     /// Many rows, one page of which lost half of them.
     fn silently_damaged() -> TempDir {
         let folder = data();
@@ -670,6 +669,7 @@ mod tests {
         assert!(message.contains("more memory"), "{message}");
     }
 
+    /// An owner who deleted the database, but not the file beside it.
     #[test]
     fn a_wal_without_its_database_is_kept_and_not_applied_to_the_new_one() {
         let backup = backed_up(data().path(), None);
