@@ -50,3 +50,10 @@ codegen-units = 1
 panic = "abort"
 # wasm-bindgen reads a section that stripping removes.
 strip = "none"
+
+# A passphrase is slow to turn into a key by design. Unoptimized, it takes tests
+# several seconds each time.
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3

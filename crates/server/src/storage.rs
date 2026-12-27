@@ -50,6 +50,8 @@ pub enum Flaw {
     Foreign,
     Damaged,
     Newer,
+    /// Another program has it open, so it cannot be read or changed now.
+    InUse,
 }
 
 /// A file that was refused, so that a caller can say why in its own words.
@@ -245,16 +247,17 @@ fn open_copying_with(
         .create(true)
         .open(&database)
         .with_context(|| cannot_open(&database))?;
-    // SQLite takes some files that are not databases, such as one of a single
-    // byte, for empty ones, and would write over them.
-    let start = first_bytes(&database).with_context(|| cannot_open(&database))?;
-    if !start.is_empty() && start != SQLITE_HEADER {
-        bail!(not_ours(&database));
-    }
-    let mut connection = connect(&database, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .with_context(|| cannot_open(&database))?;
+    check_files(&database)?;
+    let mut connection = connect_keeping_wal(&database).with_context(|| cannot_open(&database))?;
     // Checked before any setting, so that a file we refuse stays as it was.
     let done = upgrades_done(&connection, &database, steps.len())?;
+    // Damaged data is not upgraded: neither its copy nor the result would hold
+    // all of it. A new database has nothing to check.
+    if 0 < done && done < steps.len() {
+        check_content(&connection, &database)?;
+    }
+    // Accepted: from now on, closing folds `-wal` into the database as usual.
+    keep_wal(&connection, false)?;
     configure(&connection).with_context(|| cannot_open(&database))?;
 
     if done < steps.len() {
@@ -452,16 +455,120 @@ pub fn database_path(folder: &Path) -> PathBuf {
 }
 
 /// Copies a database into a temporary file, also while a server writes to it.
+/// Refuses one that is damaged.
 pub fn snapshot(source: &Path, copy: &Temporary) -> Result<()> {
-    vacuum_into(source, copy.path())
+    vacuum(&open_sound(source)?, copy.path())
 }
 
-/// The copy that a restore saved of the data it replaced.
+/// Why an operation on a database failed, when the data or its use is the
+/// reason, and not the disk or a permission.
+pub fn flaw_in(error: &anyhow::Error) -> Option<Flaw> {
+    if let Some(refused) = error.downcast_ref::<Refused>() {
+        return Some(refused.flaw);
+    }
+    let error = error.downcast_ref::<rusqlite::Error>()?;
+    match error.sqlite_error_code() {
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Some(Flaw::InUse),
+        _ => flaw_of(error),
+    }
+}
+
+/// Opens a database that is about to be copied, and refuses it unless all of it
+/// reads well: a copy of damaged data can silently hold less than the data.
+fn open_sound(database: &Path) -> Result<Connection> {
+    check_files(database)?;
+    // Damaged files stay as they are, to be copied byte for byte.
+    let connection = connect_keeping_wal(database)?;
+    check_content(&connection, database)?;
+    Ok(connection)
+}
+
+/// Looks at the files before SQLite does: it takes a database that lost its
+/// content for an empty one, and removes the `-wal` that still holds the data.
+fn check_files(database: &Path) -> Result<()> {
+    let cannot = || cannot_open(database);
+    let start = first_bytes(database).with_context(cannot)?;
+    let pending = |end| has_content(database, end);
+    let sound = if start.is_empty() {
+        !pending("-wal")
+    } else if start != SQLITE_HEADER {
+        if !SQLITE_HEADER.starts_with(&start) {
+            bail!(refused(Flaw::Foreign, not_ours(database)));
+        }
+        false
+    } else {
+        // A server that writes changes can leave the length behind for a
+        // moment: then `-wal` is there, or the length is right on a second look.
+        is_whole(database).with_context(cannot)?
+            || pending("-wal")
+            || pending("-journal")
+            || is_whole(database).with_context(cannot)?
+    };
+    if !sound {
+        bail!(refused(Flaw::Damaged, damaged_data(database)));
+    }
+    Ok(())
+}
+
+/// Reads every page and row, and refuses a database that has anything wrong.
+fn check_content(connection: &Connection, database: &Path) -> Result<()> {
+    let checked = connection
+        // Says what is wrong with a schema, which the check may not.
+        .query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))
+        .and_then(|()| {
+            connection.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+        });
+    let damaged = || refused(Flaw::Damaged, damaged_data(database));
+    match checked {
+        Ok(result) if result == "ok" => Ok(()),
+        Ok(_) => bail!(damaged()),
+        // `Unknown` is SQLite's plain error, as for a format it does not know.
+        Err(error)
+            if flaw_of(&error).is_some()
+                || error.sqlite_error_code() == Some(ErrorCode::Unknown) =>
+        {
+            Err(anyhow::Error::new(error).context(damaged()))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Whether a file that SQLite puts beside a database is there and holds data.
+fn has_content(database: &Path, end: &str) -> bool {
+    fs::metadata(beside(database, end)).is_ok_and(|metadata| metadata.len() > 0)
+}
+
+/// Opens a database so that closing does not fold a `-wal` that is already there
+/// into it, or remove it.
+fn connect_keeping_wal(database: &Path) -> Result<Connection> {
+    let keep = has_content(database, "-wal");
+    let connection = connect(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    keep_wal(&connection, keep)?;
+    Ok(connection)
+}
+
+/// Whether closing the connection leaves `-wal` as it is.
+fn keep_wal(connection: &Connection, keep: bool) -> Result<()> {
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, keep)?;
+    Ok(())
+}
+
+/// The copy that a restore saved of what it replaced.
 #[derive(Debug)]
 pub struct Saved {
     pub copy: PathBuf,
-    /// Damaged data is copied as it was, not as a sound database.
-    pub damaged: bool,
+    pub kind: Kind,
+}
+
+/// What a saved copy holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    /// The data, as a sound database.
+    Data,
+    /// The files of damaged data, byte for byte.
+    Damaged,
+    /// Files that were left beside a database that is gone.
+    Leftovers,
 }
 
 /// Puts a checked database in place of the one in the folder, which the caller
@@ -479,8 +586,8 @@ pub fn replace_database(folder: &Path, incoming: &Temporary) -> Result<Option<Sa
 /// A crash, between any two steps, leaves this:
 ///
 /// 1. The new file is synced: the old data, and a temporary file.
-/// 2. The old data is saved, and the copy synced: the same, and perhaps the
-///    saved copy.
+/// 2. The old data is checked, saved, and the copy synced: the same, and perhaps
+///    the saved copy.
 /// 3. SQLite folds `-wal` into the old database and removes it, in a way that a
 ///    crash cannot break: the old data, complete in one file or still with its
 ///    `-wal`.
@@ -490,9 +597,10 @@ pub fn replace_database(folder: &Path, incoming: &Temporary) -> Result<Option<Sa
 ///    data, or the new data with nothing beside it.
 ///
 /// Damaged data cannot be folded into one file, so step 3 is left out, and step
-/// 2 has copied all its files. A crash during step 4 may leave the damaged
-/// database without some of them: they are in the saved copy, and restoring
-/// again puts the new data in place.
+/// 2 has copied all its files. The same for files left beside a database that is
+/// gone. A crash during step 4 may leave the damaged database without some of
+/// them: they are in the saved copy, and restoring again puts the new data in
+/// place.
 fn replace_database_with(
     folder: &Path,
     incoming: &Temporary,
@@ -509,46 +617,42 @@ fn replace_database_with(
     };
     sync(incoming.path()).with_context(unchanged)?;
 
+    let leftovers = ["-wal", "-journal"]
+        .iter()
+        .any(|end| has_content(&database, end));
     let saved = if database.symlink_metadata().is_ok() {
-        let cannot_save = || {
-            format!(
-                "Could not save a copy of the data that is there, so nothing was replaced. Free \
-                 some disk space, check the permissions of {} and that no other program uses the \
-                 data, then restore again.",
-                folder.display()
-            )
-        };
-        let sound = save_before_restore(folder, &database)
-            .with_context(cannot_save)
-            .and_then(|copy| {
-                make_self_contained(&database).with_context(unchanged)?;
-                Ok(copy)
-            });
-        Some(match sound {
-            Ok(copy) => Saved {
-                copy,
-                damaged: false,
-            },
-            Err(error) if is_damage(&error) => Saved {
-                copy: save_damaged(folder, &database, copy).with_context(cannot_save)?,
-                damaged: true,
-            },
-            Err(error) => return Err(error),
+        Some(save_present(folder, &database, copy, &unchanged)?)
+    } else if leftovers {
+        let copy =
+            save_as_they_are(folder, &database, copy).with_context(|| cannot_save(folder))?;
+        Some(Saved {
+            copy,
+            kind: Kind::Leftovers,
         })
     } else {
         None
+    };
+    // From here on, a failure after damaged data was copied says where it is.
+    let failed = || match &saved {
+        Some(saved) if saved.kind != Kind::Data => format!(
+            "Could not put the restored data in place. What was there is saved as it was in {}. \
+             Check the free disk space and the permissions of {}, then restore again.",
+            saved.copy.display(),
+            folder.display()
+        ),
+        _ => unchanged(),
     };
 
     for end in BESIDE {
         match fs::remove_file(beside(&database, end)) {
             Err(error) if error.kind() != ErrorKind::NotFound => {
-                return Err(error).with_context(unchanged);
+                return Err(error).with_context(failed);
             }
             _ => {}
         }
     }
     sync_folder(folder);
-    rename(incoming.path(), &database).with_context(unchanged)?;
+    rename(incoming.path(), &database).with_context(failed)?;
     sync_folder(folder);
     Ok(saved)
 }
@@ -560,47 +664,80 @@ fn copy_bytes(source: &Path, target: &Path) -> io::Result<()> {
     target.sync_all()
 }
 
+/// Saves the database that a restore is about to replace.
+fn save_present(
+    folder: &Path,
+    database: &Path,
+    copy: fn(&Path, &Path) -> io::Result<()>,
+    unchanged: &dyn Fn() -> String,
+) -> Result<Saved> {
+    let in_use = || {
+        format!(
+            "Another program is using the data in {}, so nothing was replaced. Stop that \
+             program, then restore again.",
+            folder.display()
+        )
+    };
+    match save_before_restore(folder, database) {
+        Ok(saved) => {
+            if let Err(error) = make_self_contained(database) {
+                // The data is still there, so one more copy at each try would
+                // only fill the disk.
+                let _ = fs::remove_file(&saved);
+                return Err(match flaw_in(&error) {
+                    Some(Flaw::InUse) => error.context(in_use()),
+                    _ => error.context(unchanged()),
+                });
+            }
+            Ok(Saved {
+                copy: saved,
+                kind: Kind::Data,
+            })
+        }
+        Err(error) => match flaw_in(&error) {
+            Some(Flaw::Damaged | Flaw::Foreign) => Ok(Saved {
+                copy: save_as_they_are(folder, database, copy)
+                    .with_context(|| cannot_save(folder))?,
+                kind: Kind::Damaged,
+            }),
+            Some(Flaw::InUse) => Err(error.context(in_use())),
+            _ => Err(error.context(cannot_save(folder))),
+        },
+    }
+}
+
+fn cannot_save(folder: &Path) -> String {
+    format!(
+        "Could not save a copy of the data that is there, so nothing was replaced. Free some \
+         disk space and check the permissions of {}, then restore again.",
+        folder.display()
+    )
+}
+
 fn save_before_restore(folder: &Path, database: &Path) -> Result<PathBuf> {
     let target = safety_copy_path(folder, "before-restore")?;
     let copy = Temporary::new(folder, "restore")?;
-    let source = connect(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    // Closing would fold `-wal` into the database, or remove it. If the data
-    // turns out to be damaged, its files are copied as they were.
-    source.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
-    // Reading the schema says what is wrong with it; a failed copy may not.
-    source.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
-    vacuum(&source, copy.path())?;
+    snapshot(database, &copy)?;
     publish(copy.path(), &target)?;
     Ok(target)
 }
 
-/// Whether SQLite failed because of what the data holds, and not because it
-/// could not get at it.
-fn is_damage(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<rusqlite::Error>()
-        .is_some_and(|error| {
-            // SQLite has no code of its own for a format that it does not know.
-            flaw_of(error).is_some() || error.to_string().contains("unsupported file format")
-        })
-}
-
-/// Copies a database that SQLite cannot read, with the files beside it, byte for
-/// byte. Each gets its name once all of them are copied.
-fn save_damaged(
+/// Copies a database that cannot be copied as one, with the files beside it,
+/// byte for byte. Each gets its name once all of them are copied. Gives the name
+/// of the database's copy, or of the `-wal` when there is no database.
+fn save_as_they_are(
     folder: &Path,
     database: &Path,
     copy: fn(&Path, &Path) -> io::Result<()>,
 ) -> Result<PathBuf> {
     let target = safety_copy_path(folder, "before-restore")?;
-    let stem = target.file_stem().unwrap_or_default().to_owned();
-    let mut name = stem;
+    let mut name = target.file_stem().unwrap_or_default().to_owned();
     name.push("-damaged.sqlite");
     let target = target.with_file_name(name);
 
     let mut copies = Vec::new();
     // The database last: its copy is there only when the others are.
-    for end in BESIDE.into_iter().chain([""]) {
+    for end in ["-shm", "-journal", "-wal", ""] {
         let source = beside(database, end);
         if source.symlink_metadata().is_err() {
             continue;
@@ -612,7 +749,7 @@ fn save_damaged(
     for (temporary, name) in &copies {
         publish(temporary.path(), name)?;
     }
-    Ok(target)
+    Ok(copies.pop().map_or(target, |(_, name)| name))
 }
 
 /// Folds what is beside a database into it. SQLite refuses while another
@@ -623,8 +760,10 @@ fn make_self_contained(database: &Path) -> Result<()> {
         connection.pragma_update_and_check(None, "journal_mode", "DELETE", |row| row.get(0))?;
     ensure!(
         mode == "delete",
-        "another program is using {}",
-        database.display()
+        refused(
+            Flaw::InUse,
+            format!("another program is using {}", database.display())
+        )
     );
     connection.close().map_err(|(_, error)| error)?;
     Ok(())
@@ -651,6 +790,14 @@ pub fn check_database(file: &Path) -> Result<()> {
         bail!(refused(Flaw::Damaged, damaged()));
     }
     Ok(())
+}
+
+fn damaged_data(database: &Path) -> String {
+    format!(
+        "{} is damaged, so nothing was changed. Keep your earlier backups. To go back to one, run \
+         `ritournelle restore --replace <file>`.",
+        database.display()
+    )
 }
 
 fn refused(flaw: Flaw, message: String) -> Refused {
@@ -741,6 +888,7 @@ fn flaw_of(error: &rusqlite::Error) -> Option<Flaw> {
 fn read_failure(file: &Path, error: &rusqlite::Error) -> String {
     match error.sqlite_error_code() {
         Some(ErrorCode::NotADatabase) => not_ours(file),
+        Some(ErrorCode::DatabaseCorrupt) => damaged_data(file),
         Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => format!(
             "Another program is using {}. Stop that program, then try again.",
             file.display()
@@ -805,6 +953,7 @@ fn configure(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// For the copy before an upgrade, whose source is checked when it is opened.
 fn vacuum_into(source: &Path, target: &Path) -> Result<()> {
     vacuum(&connect(source, OpenFlags::SQLITE_OPEN_READ_WRITE)?, target)
 }
@@ -897,6 +1046,44 @@ pub mod test_data {
         let connection = open(&folder.join(DATABASE));
         connection
             .query_row("SELECT id FROM server", [], |_| Ok(()))
+            .unwrap();
+        connection
+    }
+
+    /// A table of a thousand rows, over many pages and without a second index.
+    pub fn many_rows(folder: &Path) {
+        open(&folder.join(DATABASE))
+            .execute_batch(
+                "CREATE TABLE entry (id INTEGER PRIMARY KEY, text TEXT) STRICT;
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+                 INSERT INTO entry SELECT i, printf('%.200c', 'x') FROM n;",
+            )
+            .unwrap();
+    }
+
+    /// Halves the number of rows that one page says it holds: SQLite still
+    /// reads the table, and silently misses the others.
+    pub fn halve_a_page(folder: &Path) {
+        let file = folder.join(DATABASE);
+        let mut content = fs::read(&file).unwrap();
+        let size = usize::from(u16::from_be_bytes([content[16], content[17]]));
+        let cells =
+            |content: &[u8], at: usize| u16::from_be_bytes([content[at + 3], content[at + 4]]);
+        // A leaf of a table begins with 13.
+        let at = (1..content.len() / size)
+            .map(|page| page * size)
+            .find(|&at| content[at] == 13 && cells(&content, at) >= 4)
+            .unwrap();
+        let half = cells(&content, at) / 2;
+        content[at + 3..at + 5].copy_from_slice(&half.to_be_bytes());
+        fs::write(&file, content).unwrap();
+    }
+
+    /// Lets no other connection read the data, until dropped.
+    pub fn lock_out(folder: &Path) -> Connection {
+        let connection = open(&folder.join(DATABASE));
+        connection
+            .execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;")
             .unwrap();
         connection
     }
@@ -1553,5 +1740,71 @@ mod tests {
         expected.extend(["ritournelle.lock", DATABASE]);
         expected.sort_unstable();
         assert_eq!(files(folder), expected);
+    }
+
+    /// Every file of the folder but the lock and the index, with its content.
+    fn contents(folder: &Path) -> Vec<(String, Vec<u8>)> {
+        files(folder)
+            .into_iter()
+            .filter(|name| name != LOCK && !name.ends_with("-shm"))
+            .map(|name| {
+                let content = fs::read(folder.join(&name)).unwrap();
+                (name, content)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn damaged_data_is_not_upgraded() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        drop(open_with(folder, &one_step()).unwrap());
+        test_data::many_rows(folder);
+        test_data::halve_a_page(folder);
+        let before = contents(folder);
+
+        let error = message(open_with(folder, &two_steps()));
+
+        assert!(error.contains("damaged"), "{error}");
+        assert!(error.contains("restore --replace"), "{error}");
+        assert_eq!(contents(folder), before);
+    }
+
+    /// SQLite takes an emptied database for a new one, and removes its `-wal`.
+    #[test]
+    fn a_server_does_not_start_over_a_database_that_lost_its_content() {
+        for left in [Some(0), Some(1), None] {
+            let folder = tempfile::tempdir().unwrap();
+            let folder = folder.path();
+            // With `None`, the database is gone altogether.
+            if let Some(length) = left {
+                fs::write(folder.join(DATABASE), &SQLITE_HEADER[..length]).unwrap();
+            }
+            fs::write(folder.join(format!("{DATABASE}-wal")), "the data").unwrap();
+
+            let error = message(Storage::open(folder));
+
+            assert!(error.contains("damaged"), "{left:?}: {error}");
+            let wal = fs::read_to_string(folder.join(format!("{DATABASE}-wal"))).unwrap();
+            assert_eq!(wal, "the data", "{left:?}");
+        }
+    }
+
+    #[test]
+    fn a_failure_after_damaged_data_was_saved_names_the_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        fs::write(folder.join(DATABASE), "damaged beyond reading").unwrap();
+        let incoming = Temporary::new(folder, "restore").unwrap();
+
+        let error = replace_database_with(folder, &incoming, copy_bytes, |_, _| {
+            Err(io::Error::other("the disk says no"))
+        })
+        .unwrap_err();
+
+        let error = format!("{error:#}");
+        let copy = &safety_copies(folder)[0];
+        assert!(copy.ends_with("-damaged.sqlite"), "{copy}");
+        assert!(error.contains(copy.as_str()), "{error}");
     }
 }

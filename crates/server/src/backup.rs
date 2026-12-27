@@ -10,13 +10,21 @@ use age::secrecy::SecretString;
 use age::{DecryptError, Decryptor, Encryptor, scrypt};
 use anyhow::{Context, Result, anyhow, ensure};
 
-use crate::storage::{self, Flaw, Refused, Temporary};
+use crate::storage::{self, Flaw, Kind, Temporary};
 
 /// The setting that holds the passphrase.
 pub const PASSPHRASE: &str = "RITOURNELLE_BACKUP_PASSPHRASE";
 
 /// How a file in the age format begins.
 const PROTECTED: &[u8] = b"age-encryption.org/";
+
+/// How much work, as a power of two, a passphrase costs to make a backup: 128
+/// MiB of memory, the same on every machine. age would pick by the machine's
+/// speed, and a fast one asks for 1 GiB.
+const COST: u8 = 17;
+
+/// The most that opening accepts: 1 GiB of memory.
+const MOST_COST: u8 = 20;
 
 const DAMAGED: &str =
     "The backup is damaged or was cut off. Nothing was changed. Use another copy.";
@@ -31,33 +39,71 @@ pub fn create(folder: &Path, output: &mut impl Write, passphrase: Option<&str>) 
         folder.display()
     );
     storage::remove_stale_temporaries(folder);
-    let copy = Temporary::new(folder, "backup")?;
-    let cannot_copy = || {
-        format!(
-            "Could not back up the data in {}. Check the permissions of the folder and the free \
-             disk space.",
-            folder.display()
-        )
-    };
-    storage::snapshot(&database, &copy).with_context(cannot_copy)?;
-    // What restore would refuse must not pass for a backup.
-    storage::check_database(copy.path()).with_context(cannot_copy)?;
-    let mut source = File::open(copy.path()).with_context(cannot_copy)?;
-    send(&mut source, output, passphrase).context(
+    // Before there is an unprotected copy: a machine that lacks the memory for
+    // the passphrase ends the program without a chance to remove it.
+    let protection = passphrase.map(protection).transpose()?;
+    let copy = Temporary::new(folder, "backup").map_err(|error| not_backed_up(folder, error))?;
+    storage::snapshot(&database, &copy)
+        // What restore would refuse must not pass for a backup.
+        .and_then(|()| storage::check_database(copy.path()))
+        .map_err(|error| not_backed_up(folder, error))?;
+    let mut source =
+        File::open(copy.path()).map_err(|error| not_backed_up(folder, error.into()))?;
+    send(&mut source, output, protection).context(
         "Could not write the backup, so it is not complete. Delete what was written, check the \
          free disk space, then try again.",
     )
 }
 
-fn send(source: &mut File, output: &mut impl Write, passphrase: Option<&str>) -> io::Result<()> {
-    match passphrase {
+/// Why no backup was made, and what to do about it.
+fn not_backed_up(folder: &Path, error: anyhow::Error) -> anyhow::Error {
+    let data = folder.display();
+    // Without the cause where it would name the temporary file, now gone.
+    match storage::flaw_in(&error) {
+        Some(Flaw::Damaged) => anyhow!(
+            "The data in {data} is damaged, so no backup was made. Keep your earlier backups. To \
+             go back to one, stop the server and run `ritournelle restore --replace <file>`."
+        ),
+        Some(Flaw::Newer) => anyhow!(
+            "The data in {data} was written by a newer version of Ritournelle, so no backup was \
+             made. Make the backup with that version, or a later one."
+        ),
+        Some(Flaw::Foreign) => anyhow!(
+            "{} is not a Ritournelle database, so no backup was made. Check --data or \
+             RITOURNELLE_DATA. If the folder is the right one, the data is damaged: keep your \
+             earlier backups and restore one with `ritournelle restore --replace <file>`.",
+            storage::database_path(folder).display()
+        ),
+        Some(Flaw::InUse) => anyhow!(
+            "Another program is using the data in {data}, so no backup was made. Stop that \
+             program, then try again."
+        ),
+        None => error.context(format!(
+            "Could not back up the data in {data}. Check the permissions of the folder and the \
+             free disk space."
+        )),
+    }
+}
+
+/// What encrypts with the passphrase. Deriving its key takes the memory.
+fn protection(passphrase: &str) -> Result<Encryptor> {
+    let mut recipient = scrypt::Recipient::new(SecretString::from(passphrase.to_owned()));
+    recipient.set_work_factor(COST);
+    Encryptor::with_recipients(iter::once(&recipient as &dyn age::Recipient))
+        .context("Could not protect the backup with the passphrase.")
+}
+
+fn send(
+    source: &mut File,
+    output: &mut impl Write,
+    protection: Option<Encryptor>,
+) -> io::Result<()> {
+    match protection {
         None => {
             io::copy(source, output)?;
         }
-        Some(passphrase) => {
-            let passphrase = SecretString::from(passphrase.to_owned());
-            let mut protected =
-                Encryptor::with_user_passphrase(passphrase).wrap_output(&mut *output)?;
+        Some(protection) => {
+            let mut protected = protection.wrap_output(&mut *output)?;
             io::copy(source, &mut protected)?;
             // Without this end, the backup counts as cut off.
             protected.finish()?;
@@ -115,13 +161,18 @@ pub fn restore(
     storage::check_database(incoming.path()).map_err(as_a_backup)?;
     if let Some(saved) = storage::replace_database(folder, &incoming)? {
         let name = saved.copy.file_name().unwrap_or_default().display();
-        if saved.damaged {
-            eprintln!(
+        match saved.kind {
+            Kind::Data => {
+                eprintln!("The data that was there is saved in the data folder as {name}.");
+            }
+            Kind::Damaged => eprintln!(
                 "The data that was there is damaged. Its files are saved as they were in the \
                  data folder, as {name}."
-            );
-        } else {
-            eprintln!("The data that was there is saved in the data folder as {name}.");
+            ),
+            Kind::Leftovers => eprintln!(
+                "There was no database, but files were left beside one. They are saved as they \
+                 were in the data folder, as {name}."
+            ),
         }
     }
     Ok(())
@@ -151,7 +202,8 @@ fn receive(input: &mut impl Read, passphrase: Option<&str>, into: &Temporary) ->
              again."
         ));
     };
-    let identity = scrypt::Identity::new(SecretString::from(passphrase.to_owned()));
+    let mut identity = scrypt::Identity::new(SecretString::from(passphrase.to_owned()));
+    identity.set_max_work_factor(MOST_COST);
     let mut plain = Decryptor::new(input)
         .and_then(|decryptor| decryptor.decrypt(iter::once(&identity as &dyn age::Identity)))
         .map_err(not_opened)?;
@@ -184,7 +236,8 @@ fn not_opened(error: DecryptError) -> anyhow::Error {
              again."
         ),
         DecryptError::ExcessiveWork { .. } => anyhow!(
-            "Opening this backup would take this machine too long. Restore it on a faster one."
+            "Opening this backup asks for more memory than this program uses. Open it with the \
+             age tool, then restore what that gives."
         ),
         error => anyhow::Error::new(error).context(DAMAGED),
     }
@@ -193,7 +246,7 @@ fn not_opened(error: DecryptError) -> anyhow::Error {
 /// Says why a file was refused as a backup, without naming the temporary file
 /// that was checked.
 fn as_a_backup(error: anyhow::Error) -> anyhow::Error {
-    match error.downcast_ref::<Refused>().map(|refused| refused.flaw) {
+    match storage::flaw_in(&error) {
         Some(Flaw::Foreign) => {
             anyhow!("This is not a Ritournelle backup. Check that you chose the right file.")
         }
@@ -202,7 +255,7 @@ fn as_a_backup(error: anyhow::Error) -> anyhow::Error {
             "The backup was made by a newer version of Ritournelle. Restore it with that \
              version, or a later one."
         ),
-        None => error,
+        Some(Flaw::InUse) | None => error,
     }
 }
 
@@ -453,8 +506,142 @@ mod tests {
     }
 
     /// An owner who deleted the database, but not the file beside it.
+    /// Many rows, one page of which lost half of them.
+    fn silently_damaged() -> TempDir {
+        let folder = data();
+        test_data::many_rows(folder.path());
+        test_data::halve_a_page(folder.path());
+        folder
+    }
+
+    /// What a killed server leaves: its changes only in `-wal`.
+    fn killed() -> TempDir {
+        let running = data();
+        let storage = Storage::open(running.path()).unwrap();
+        test_data::many_rows(running.path());
+        let folder = tempfile::tempdir().unwrap();
+        for name in [DATABASE.to_owned(), format!("{DATABASE}-wal")] {
+            fs::copy(running.path().join(&name), folder.path().join(&name)).unwrap();
+        }
+        drop(storage);
+        folder
+    }
+
     #[test]
-    fn a_wal_without_its_database_is_not_applied_to_the_new_one() {
+    fn data_that_would_lose_rows_in_a_copy_is_kept_as_it_was() {
+        let backup = backed_up(data().path(), None);
+        let folder = silently_damaged();
+        let folder = folder.path();
+        let damaged = read(folder, DATABASE);
+
+        restored(folder, &backup, None, true).unwrap();
+
+        assert_eq!(read(folder, &damaged_copy(folder)), damaged);
+        for name in safety_copies(folder) {
+            assert!(name.contains("-damaged"), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_database_that_lost_its_content_is_kept_with_its_wal() {
+        let backup = backed_up(data().path(), None);
+        let wal = format!("{DATABASE}-wal");
+        for length in [0, 1] {
+            let folder = killed();
+            let folder = folder.path();
+            let cut = read(folder, DATABASE)[..length].to_vec();
+            fs::write(folder.join(DATABASE), &cut).unwrap();
+            let log = read(folder, &wal);
+
+            restored(folder, &backup, None, true).unwrap();
+
+            let copy = damaged_copy(folder);
+            assert_eq!(read(folder, &copy), cut, "{length}");
+            assert_eq!(read(folder, &format!("{copy}-wal")), log, "{length}");
+        }
+    }
+
+    fn not_backed_up(folder: &Path) -> String {
+        let mut output = Vec::new();
+        let error = create(folder, &mut output, None).unwrap_err();
+        assert!(output.is_empty());
+        for name in files(folder) {
+            assert!(!name.ends_with(".partial"), "{name}");
+        }
+        format!("{error:#}")
+    }
+
+    #[test]
+    fn damaged_data_gives_no_backup() {
+        let silent = silently_damaged();
+        let emptied = killed();
+        fs::write(emptied.path().join(DATABASE), "").unwrap();
+        let wal = read(emptied.path(), &format!("{DATABASE}-wal"));
+
+        for folder in [silent.path(), emptied.path()] {
+            let before = read(folder, DATABASE);
+
+            let message = not_backed_up(folder);
+
+            assert!(message.contains("is damaged"), "{message}");
+            assert!(message.contains("earlier backups"), "{message}");
+            assert!(message.contains("restore --replace"), "{message}");
+            assert!(!message.contains(".partial"), "{message}");
+            assert!(!message.contains("disk space"), "{message}");
+            assert_eq!(read(folder, DATABASE), before);
+        }
+        assert_eq!(read(emptied.path(), &format!("{DATABASE}-wal")), wal);
+    }
+
+    #[test]
+    fn a_backup_that_cannot_be_made_says_what_to_do_about_it() {
+        let newer = data();
+        test_data::from_a_newer_version(&newer.path().join(DATABASE));
+        let foreign = tempfile::tempdir().unwrap();
+        test_data::foreign_database(&foreign.path().join(DATABASE));
+        let letter = tempfile::tempdir().unwrap();
+        fs::write(letter.path().join(DATABASE), "a letter").unwrap();
+        let locked = data();
+        let other = test_data::lock_out(locked.path());
+
+        for (folder, advice) in [
+            (newer.path(), "Make the backup with that version"),
+            (foreign.path(), "is not a Ritournelle database"),
+            (letter.path(), "is not a Ritournelle database"),
+            (locked.path(), "Stop that program"),
+        ] {
+            let message = not_backed_up(folder);
+
+            assert!(message.contains(advice), "{message}");
+            assert!(!message.contains(".partial"), "{message}");
+            assert!(!message.contains("disk space"), "{message}");
+        }
+        drop(other);
+    }
+
+    #[test]
+    fn a_passphrase_costs_the_same_memory_on_every_machine() {
+        let backup = backed_up(data().path(), Some(PASSPHRASE));
+        let header = String::from_utf8_lossy(&backup[..200]).into_owned();
+        let line = header
+            .lines()
+            .find(|line| line.starts_with("-> scrypt "))
+            .unwrap();
+        assert!(line.ends_with(" 17"), "{line}");
+
+        // More than 2^20 is refused before any of it is spent.
+        let at = backup.windows(4).position(|part| part == b" 17\n").unwrap();
+        let mut costly = backup.clone();
+        costly[at + 1..at + 3].copy_from_slice(b"21");
+        let new = tempfile::tempdir().unwrap();
+
+        let message = refusal(new.path(), &costly, Some(PASSPHRASE), false);
+
+        assert!(message.contains("more memory"), "{message}");
+    }
+
+    #[test]
+    fn a_wal_without_its_database_is_kept_and_not_applied_to_the_new_one() {
         let backup = backed_up(data().path(), None);
         let running = data();
         let storage = Storage::open(running.path()).unwrap();
@@ -464,10 +651,15 @@ mod tests {
         let folder = folder.path();
         fs::copy(running.path().join(&wal), folder.join(&wal)).unwrap();
         drop(storage);
+        let log = read(folder, &wal);
 
         restored(folder, &backup, None, false).unwrap();
 
-        assert_eq!(files(folder), ["ritournelle.lock", DATABASE]);
+        let copies = safety_copies(folder);
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert!(copies[0].ends_with("-damaged.sqlite-wal"), "{copies:?}");
+        assert_eq!(read(folder, &copies[0]), log);
+        assert!(!folder.join(&wal).exists());
         assert_eq!(test_data::read_pair(folder).0, STORED);
     }
 
@@ -479,9 +671,14 @@ mod tests {
         test_data::write_pair(folder, "kept");
         let other = test_data::hold_open(folder);
 
-        let message = refusal(folder, &backup, None, true);
+        // Trying again must not leave one more copy each time.
+        for _ in 0..2 {
+            let message = refusal(folder, &backup, None, true);
 
-        assert!(message.contains("unchanged"), "{message}");
+            assert!(message.contains("Stop that program"), "{message}");
+            assert!(!message.contains("disk space"), "{message}");
+            assert_eq!(safety_copies(folder), Vec::<String>::new());
+        }
         drop(other);
         assert_eq!(test_data::read_pair(folder).0, "kept");
         assert_only_known_files(folder);
