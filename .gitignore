@@ -1,5 +1,8 @@
 /target
 node_modules
 web/dist
+web/src/core/pkg
 /data
 .env
+web/test-results
+web/playwright-report

@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+ritournelle-core = { path = "crates/core" }
+clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+wasm-bindgen = "=0.2.131"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Lower priority, so that a single lint below can override the group.
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+# The package that browsers download, so size matters more than speed.
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+# wasm-bindgen reads a section that stripping removes.
+strip = "none"

@@ -2,7 +2,7 @@
 
 Ritournelle is a household chores tracker that keeps rare chores from being forgotten, shares effort fairly and visibly, and keeps a history of what was done. What a household writes is encrypted on its devices; the server cannot read it. Open source (AGPL-3.0), self-hosted, in English and French.
 
-This folder holds the agreed requirements in [OpenSpec](https://github.com/Fission-AI/OpenSpec) format. No application code exists yet.
+This folder holds the agreed requirements in [OpenSpec](https://github.com/Fission-AI/OpenSpec) format. The code so far is the build and a first page that shows the version; there are no features yet. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and check it.
 
 ## Build order
 
@@ -29,7 +29,7 @@ Changes are large, so each numbered group of tasks in `tasks.md` gets its own pl
 
 1. **Start** a branch named after the change and the group, such as `add-app-foundation-1`.
 2. **Plan** with the Superpowers skill `writing-plans`, from the change's specs, design and tasks. The plan goes to `docs/superpowers/plans/` and points to tasks by number instead of repeating requirements.
-3. **Build test-first** with `test-driven-development`: one failing test per scenario, then the least code that passes it, then tidying up. Each commit holds a test and its code.
+3. **Build test-first** with `test-driven-development`: one failing test per scenario, then the least code that passes it, then tidying up. Each commit holds a test and its code, and is [named by convention](CONTRIBUTING.md#how-a-change-is-made).
 4. **Learn something new?** Correct the spec first, in the same branch, then the code.
 5. **Review** with `requesting-code-review` and `verification-before-completion`, tick the tasks that were really verified, and open a pull request.
 6. **Archive** the change with `openspec archive <change>` once all its groups are accepted. Its requirements move to `openspec/specs/`, which always describes the app as built.

@@ -24,6 +24,9 @@ context: |
   Balances and due dates are derived from the completion log, never stored as
   the source of truth.
 
+  Commits and pull request titles follow Conventional Commits, one line only:
+  no body, no footer, no co-author line.
+
 rules:
   proposal:
     - State which user problem the change serves
