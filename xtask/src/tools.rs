@@ -1,14 +1,27 @@
 //! Finding and running other programs.
 
+use std::env;
+use std::ffi::OsString;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::SystemTime;
 
 /// The top folder of the repository, so that the commands work from any folder.
 pub fn root() -> PathBuf {
-    let xtask = Path::new(env!("CARGO_MANIFEST_DIR"));
-    xtask.parent().unwrap_or(xtask).to_path_buf()
+    top_folder(
+        env::var_os("CARGO_MANIFEST_DIR"),
+        env!("CARGO_MANIFEST_DIR"),
+    )
+}
+
+/// The folder above the one of `xtask`. `cargo run` gives the latter at run time. The
+/// compiled value can be out of date: Cargo does not rebuild `xtask` when its folder is
+/// renamed, or for another clone that shares the target folder. It is only used when the
+/// program is run directly.
+fn top_folder(run_time: Option<OsString>, compiled: &str) -> PathBuf {
+    let xtask = run_time.map_or_else(|| PathBuf::from(compiled), PathBuf::from);
+    xtask.parent().unwrap_or(&xtask).to_path_buf()
 }
 
 /// The version of a package in the text of `Cargo.lock`.
@@ -87,6 +100,7 @@ fn command(program: &str) -> Command {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::time::Duration;
 
     use super::*;
@@ -131,6 +145,16 @@ mod tests {
         assert!(needs_install(None, earlier));
         assert!(needs_install(Some(earlier), later));
         assert!(!needs_install(Some(later), earlier));
+    }
+
+    #[test]
+    fn takes_the_folder_given_at_run_time_over_the_compiled_one() {
+        let run_time = Some(OsString::from("/clone-b/xtask"));
+        assert_eq!(
+            top_folder(run_time, "/clone-a/xtask"),
+            Path::new("/clone-b")
+        );
+        assert_eq!(top_folder(None, "/clone-a/xtask"), Path::new("/clone-a"));
     }
 
     #[test]
