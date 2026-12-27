@@ -1,0 +1,40 @@
+schema: spec-driven
+
+context: |
+  Product: Ritournelle, a household chores tracker. The name is never translated. Open source (AGPL-3.0), self-hosted first;
+  a public sign-up service may come later.
+  Why it exists: rare chores (every few months or yearly) get forgotten;
+  contributions should be roughly equal and visible; history motivates.
+  Must never: send too many notifications (at most one a day),
+  make logging a chore slow (one tap, no form), or be awkward to use.
+  Roles: household members; some are managers. There is no adult/child split.
+  Languages: English and French first, other European languages later.
+  Stack: Rust server, TypeScript web interface (installable web app), SQLite.
+  Domain rules and encryption live in one Rust crate that runs in the browser
+  as WebAssembly. Never reimplement a domain rule in TypeScript.
+  Household content is end-to-end encrypted: the server never sees names,
+  chores or history. Anything readable on the server must be strictly opt-in.
+  "Monthly or less often" means a rhythm in months or years, or of at least
+  4 weeks or 28 days.
+  Every device holds the household's data and works offline; the server
+  only puts encrypted changes in one order, and every device replays them
+  through the same rules. This is an ordered log, not a CRDT.
+  Operations are never rewritten, so they name members only by number; names
+  live in separate sealed records that can be deleted.
+  Balances and due dates are derived from the completion log, never stored as
+  the source of truth.
+
+rules:
+  proposal:
+    - State which user problem the change serves
+  specs:
+    - Use the words member, manager, chore, completion, effort points, fair share, balance
+    - Only write scenarios that can be tested once this change is built, without later changes
+    - Cover offline behaviour whenever a requirement changes data
+  design:
+    - Say which rules belong in the shared Rust crate
+    - Say what the server can learn from the change, and update the page "What this server knows"
+  tasks:
+    - The part after "verify" is written first, as a failing test, before the code of the task
+    - Update the page "What this server knows" in every change that alters what the server learns
+    - Every user-visible text ships in English and French in the same task

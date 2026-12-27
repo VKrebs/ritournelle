@@ -1,0 +1,41 @@
+# Tasks
+
+## 1. Members and permissions
+
+- [ ] 1.1 Add households, members, accounts and invitations to storage; verify that upgrading an empty server from change 1 succeeds
+- [ ] 1.2 Add the permission function to `core`; verify it with a table of every role and action
+- [ ] 1.3 Limit every request to the caller's household; verify with a test that tries each address with the identifiers of a second household created by the test
+- [ ] 1.4 Add time zone, away status, removal and anonymising; verify each scenario, including the last manager
+
+## 2. Encryption
+
+- [ ] 2.1 Add the building blocks to `core`; verify each against published test values, natively and in the browser
+- [ ] 2.2 Add household and member keys, locking them to members, and new household keys; verify that a removed member's keys open old content and no new content
+- [ ] 2.3 Add unlocking by password, passkey and recovery code; verify each, and a passkey that cannot unlock
+- [ ] 2.4 Add approval of a new device with the short code; verify that a swapped public key produces different codes
+- [ ] 2.5 Store household and member data as sealed, signed records, with names in a record of their own; verify with a test that searches the data folder and log for every name used, before and after deleting a member
+
+## 3. Sign-in
+
+- [ ] 3.1 Add password sign-in with delays after failures; verify identical answers for unknown and known accounts, and that the password never appears in a request
+- [ ] 3.2 Add sessions with secure cookies and origin checks; verify that an ended session is refused at once
+- [ ] 3.3 Add first-run setup with the one-time code; verify that it works once, is refused without the code, and that nobody can register uninvited
+- [ ] 3.4 Add passkeys; verify adding, using and removing one with a simulated device
+- [ ] 3.5 Add OpenID Connect; verify against a test provider, including an uninvited person
+- [ ] 3.6 Add reset links and the server command; verify single use, expiry and the end of other sessions
+- [ ] 3.7 Document sign-in options and the effect of changing the server address; verify the provider guide against one real provider
+
+## 4. Accounts
+
+- [ ] 4.1 Add profile changes with free colours, roles and the list of open invitations; verify each scenario, including the seventh member's colour
+- [ ] 4.2 Add managing sign-in methods with confirmation after 10 minutes; verify changing a password, the last method, and a session older than 10 minutes
+- [ ] 4.3 Add signing out and deleting an account; verify that no household data is left on the device, and the cases of the last manager and the only member
+- [ ] 4.4 Add the household export with its documented format; verify that it contains everything the household wrote, and no passwords, keys or links
+
+## 5. Screens
+
+- [ ] 5.1 Build first start, sign-in, invitation, reset, device approval and recovery code screens in English and French; verify with browser tests on phone and desktop sizes, and with a password manager
+- [ ] 5.2 Build the members section with roles, shares, away status, invitations and members without a login; verify what a manager and another member can do
+- [ ] 5.3 Build the account section with profile, sign-in methods, devices and settings; verify that language and format follow the account to a second device, and that the display does not
+- [ ] 5.4 Update the page "What this server knows" with what accounts reveal and the limits of the encryption, in English and French; verify each statement against a real data folder and log
+- [ ] 5.5 Check the whole change against the OWASP lists for authentication and session management; record each point and fix what is missing

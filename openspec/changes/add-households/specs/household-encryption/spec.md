@@ -1,0 +1,71 @@
+# Spec Delta
+
+## Purpose
+
+Makes household content readable only on the devices of its members, so that a stolen server, a copied backup or a curious operator reveals nothing about daily life at home.
+
+## ADDED Requirements
+
+### Requirement: Content encrypted on the device
+Everything a household writes SHALL be encrypted on a member's device before it is sent: names, colours, settings, absences, and later shares, chores and completions. The server SHALL NOT receive the keys.
+
+#### Scenario: Copy of the server's data
+- **WHEN** someone obtains the complete data folder and log of the server
+- **THEN** they cannot read any member's name or anything else the household wrote
+
+### Requirement: What stays visible to the server
+The server MAY know user names, which account belongs to which household, roles, public keys, sign-in methods, the names of signed-in devices, open invitations, and the time and approximate size of changes. It SHALL NOT need anything else to work, except for features that say otherwise when turned on.
+
+#### Scenario: New feature needs more
+- **WHEN** a feature requires the server to read more
+- **THEN** it is off by default, and turning it on first shows exactly what becomes readable and by whom
+
+### Requirement: Links carry the key
+Invitation and reset links SHALL carry the means to unlock the household's content in the part of the address that browsers do not send to the server.
+
+#### Scenario: Invitation opened
+- **WHEN** an invited person opens the link and joins
+- **THEN** they can read the household's content, and the server has not seen the secret in the link
+
+### Requirement: Unlock a new device
+After signing in on a new device, a member SHALL be able to unlock the content with their password, with a passkey that supports it, by approving the device from one they already use, or with their recovery code.
+
+#### Scenario: Passkey that can unlock
+- **GIVEN** a passkey that supports deriving a key
+- **WHEN** a member signs in with it on a new device
+- **THEN** the content opens without any further step
+
+#### Scenario: Sign-in that cannot unlock
+- **WHEN** a member signs in on a new device through the home login system
+- **THEN** the app asks them to approve it from another device or to enter the recovery code
+
+#### Scenario: Approval compared by eye
+- **WHEN** a member approves a new device
+- **THEN** both devices show the same short code, and the member confirms that they match
+
+### Requirement: Recovery code
+The app SHALL give each member with a login a recovery code, and SHALL ask them to confirm that they stored it. They can replace it at any time, which makes the old one useless.
+
+#### Scenario: All devices lost
+- **GIVEN** a member who lost their only device and kept the recovery code
+- **WHEN** they sign in elsewhere and enter it
+- **THEN** the content opens
+
+#### Scenario: Household cannot be recovered
+- **WHEN** the last member has neither a device, nor a password or passkey that unlocks, nor a recovery code
+- **THEN** the content is lost for good; the app said so when it gave out the recovery code
+
+### Requirement: Removal protects what follows
+When a member is removed or signs out a lost device, everything written afterwards SHALL be encrypted with a new key that they do not receive.
+
+#### Scenario: Former member keeps a copy
+- **GIVEN** a removed member who kept their device
+- **WHEN** the household writes something later
+- **THEN** that device cannot read it, even with a copy of the server's data
+
+### Requirement: Limits stated plainly
+The page "What this server knows" SHALL state that the server delivers the app itself, and that a dishonest operator could therefore deliver a changed one.
+
+#### Scenario: Reading the page
+- **WHEN** a person reads the page
+- **THEN** this limit is explained without technical terms
