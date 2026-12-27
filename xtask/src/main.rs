@@ -1,5 +1,6 @@
 //! The build commands of the repository, run as `cargo xtask …`.
 
+mod size;
 mod tools;
 
 use std::fs;
@@ -21,11 +22,14 @@ struct Arguments {
 enum Command {
     /// Build the shared rules, the web page and the server.
     Build,
+    /// Run every check that a pull request must pass.
+    Check,
 }
 
 fn main() -> ExitCode {
     let result = match Arguments::parse().command {
         Command::Build => build(),
+        Command::Check => check(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -51,6 +55,78 @@ fn build() -> Result<(), String> {
             "--locked",
         ],
     )
+}
+
+/// Stops at the first failure. The quickest checks come first, to fail early.
+fn check() -> Result<(), String> {
+    step("cargo fmt --check", || {
+        tools::run("cargo", &["fmt", "--check"])
+    })?;
+    step("cargo clippy", || {
+        tools::run(
+            "cargo",
+            &[
+                "clippy",
+                "--locked",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        )
+    })?;
+    // The code for browsers is behind a feature, so the run above never sees it.
+    step("cargo clippy, browser code", || {
+        tools::run(
+            "cargo",
+            &[
+                "clippy",
+                "--locked",
+                "--package=ritournelle-core",
+                "--features=wasm",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        )
+    })?;
+    step("cargo test", || {
+        tools::run("cargo", &["test", "--locked", "--workspace"])
+    })?;
+    // Before the checks of the web page, which need the package and `npm ci`.
+    step("cargo xtask build", build)?;
+    step("size of the WebAssembly file", check_size)?;
+    step("biome ci", || {
+        tools::run("npm", &["--prefix=web", "run", "lint"])
+    })?;
+    step("browser tests", || {
+        tools::run("npm", &["--prefix=web", "run", "e2e"])
+    })?;
+    println!("All checks passed");
+    Ok(())
+}
+
+/// Runs one check under its name, so that a failure is easy to find in a long log.
+fn step(name: &str, check: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    println!("Check: {name}");
+    check().map_err(|message| format!("Check failed: {name}: {message}"))
+}
+
+fn check_size() -> Result<(), String> {
+    let file = package_file();
+    let size = fs::read(tools::root().join(&file))
+        .and_then(|content| size::compressed_size(&content))
+        .map_err(|error| format!("{file} could not be measured: {error}."))?;
+    size::check(size, size::BUDGET)?;
+    println!("{size} bytes compressed, budget {} bytes", size::BUDGET);
+    Ok(())
+}
+
+/// The compiled rules in the browser package.
+fn package_file() -> String {
+    format!("{PACKAGE}/ritournelle_core_bg.wasm")
 }
 
 /// Compiles the shared rules for browsers, with the JavaScript that loads them.
@@ -109,7 +185,7 @@ fn install_packages() -> Result<(), String> {
 
 /// Makes the file that browsers download smaller.
 fn shrink_package() -> Result<(), String> {
-    let file = format!("{PACKAGE}/ritournelle_core_bg.wasm");
+    let file = package_file();
     tools::run(
         &tools::web_program("wasm-opt"),
         &[
