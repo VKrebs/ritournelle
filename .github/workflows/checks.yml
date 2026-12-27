@@ -44,3 +44,49 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: web
       - run: cargo xtask check
+  image:
+    name: image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    # One kind of machine failing says nothing about the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # For cargo xtask. Installs what rust-toolchain.toml names.
+      - run: rustup toolchain install
+      - run: docker build --tag ritournelle .
+      - run: cargo xtask check-image ritournelle
+      - name: Configure Docker Compose
+        run: echo 'DOMAIN=localhost' > .env
+      # For localhost, Caddy makes a certificate of its own, which curl cannot know.
+      # It may still be making it when the containers are up, hence the retries.
+      - name: Try it with Docker Compose
+        run: |
+          docker compose up --detach --wait --wait-timeout 60
+          page=$(curl --insecure --silent --show-error --fail --max-time 10 \
+            --retry 10 --retry-delay 1 --retry-all-errors https://localhost/)
+          echo "$page" | grep Ritournelle
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down --volumes
+  # Everything but the container must work on Windows too.
+  windows:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo test --locked --workspace

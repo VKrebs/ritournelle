@@ -1,0 +1,35 @@
+# Ritournelle behind Caddy, which adds HTTPS. Set the values of .env.example in .env.
+services:
+  ritournelle:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      # Passed on only when .env sets it: an empty passphrase is an error.
+      - RITOURNELLE_BACKUP_PASSPHRASE
+    volumes:
+      - data:/data
+
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    depends_on:
+      ritournelle:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env to the address of your server, such as DOMAIN=chores.example.org}
+    ports:
+      - "80:80"
+      - "443:443"
+      # HTTP/3.
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The certificates.
+      - caddy_data:/data
+
+volumes:
+  data:
+  caddy_data:

@@ -1,5 +1,6 @@
 //! The build commands of the repository, run as `cargo xtask …`.
 
+mod image;
 mod size;
 mod tools;
 
@@ -24,12 +25,18 @@ enum Command {
     Build,
     /// Run every check that a pull request must pass.
     Check,
+    /// Try a container image that was built before.
+    CheckImage {
+        /// The name of the image, such as `ritournelle`.
+        image: String,
+    },
 }
 
 fn main() -> ExitCode {
     let result = match Arguments::parse().command {
         Command::Build => build(),
         Command::Check => check(),
+        Command::CheckImage { image } => image::check(&image),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
