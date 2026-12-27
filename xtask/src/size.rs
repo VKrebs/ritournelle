@@ -30,6 +30,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn measures_the_size_after_compression() {
+        let content = b"the same words again and again. ".repeat(1_000);
+        let size = compressed_size(&content).unwrap();
+        assert!(size > 0 && size < content.len() as u64, "{size}");
+    }
+
+    #[test]
     fn refuses_a_file_over_budget_and_tells_both_numbers() {
         assert_eq!(check(150_000, 150_000), Ok(()));
         let message = check(150_001, 150_000).unwrap_err();
