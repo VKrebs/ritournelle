@@ -19,7 +19,7 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Build the browser package of the shared rules.
+    /// Build the shared rules, the web page and the server.
     Build,
 }
 
@@ -37,6 +37,24 @@ fn main() -> ExitCode {
 }
 
 fn build() -> Result<(), String> {
+    build_package()?;
+    install_packages()?;
+    shrink_package()?;
+    tools::run("npm", &["--prefix=web", "run", "build"])?;
+    tools::run(
+        "cargo",
+        &[
+            "build",
+            "--package=ritournelle-server",
+            "--release",
+            "--target-dir=target",
+            "--locked",
+        ],
+    )
+}
+
+/// Compiles the shared rules for browsers, with the JavaScript that loads them.
+fn build_package() -> Result<(), String> {
     // First, so that a wrong tool is reported before a long compilation.
     let lock = fs::read_to_string(tools::root().join("Cargo.lock"))
         .map_err(|error| format!("Cargo.lock could not be read: {error}."))?;
@@ -72,6 +90,35 @@ fn build() -> Result<(), String> {
             "--out-dir",
             PACKAGE,
             "target/wasm32-unknown-unknown/wasm/ritournelle_core.wasm",
+        ],
+    )
+}
+
+fn install_packages() -> Result<(), String> {
+    let modified = |file: &str| fs::metadata(tools::root().join(file))?.modified();
+    let lock = modified("web/package-lock.json")
+        .map_err(|error| format!("web/package-lock.json could not be read: {error}."))?;
+    // npm writes this file at the end of each install. The folder's own date also
+    // changes when other tools write in it.
+    let installed = modified("web/node_modules/.package-lock.json").ok();
+    if tools::needs_install(installed, lock) {
+        tools::run("npm", &["--prefix=web", "ci"])?;
+    }
+    Ok(())
+}
+
+/// Makes the file that browsers download smaller.
+fn shrink_package() -> Result<(), String> {
+    let file = format!("{PACKAGE}/ritournelle_core_bg.wasm");
+    tools::run(
+        &tools::web_program("wasm-opt"),
+        &[
+            &file,
+            "--output",
+            &file,
+            "-Oz",
+            "--strip-debug",
+            "--strip-producers",
         ],
     )
 }

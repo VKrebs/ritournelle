@@ -3,6 +3,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 
 /// The top folder of the repository, so that the commands work from any folder.
 pub fn root() -> PathBuf {
@@ -40,6 +41,23 @@ pub fn check_bindgen(wanted: &str, found: Option<&str>) -> Result<(), String> {
     ))
 }
 
+/// Whether the npm packages are missing, or older than the lock file that lists them.
+pub fn needs_install(installed: Option<SystemTime>, lock: SystemTime) -> bool {
+    installed.is_none_or(|installed| installed < lock)
+}
+
+/// The full path of a program that npm installed for the web page.
+pub fn web_program(name: &str) -> String {
+    // On Windows npm installs a script beside each program, to be run instead.
+    let file = if cfg!(windows) {
+        format!("{name}.cmd")
+    } else {
+        name.to_owned()
+    };
+    let folder = root().join("web").join("node_modules").join(".bin");
+    folder.join(file).to_string_lossy().into_owned()
+}
+
 /// Runs a program in the top folder and waits for it to succeed.
 pub fn run(program: &str, arguments: &[&str]) -> Result<(), String> {
     let status = command(program)
@@ -69,6 +87,8 @@ fn command(program: &str) -> Command {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     const LOCK: &str = "[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.131\"\n";
@@ -102,6 +122,15 @@ mod tests {
     fn names_a_program_that_is_not_installed() {
         let message = run("no-such-program", &[]).unwrap_err();
         assert!(message.contains("no-such-program") && message.contains("not installed"));
+    }
+
+    #[test]
+    fn installs_when_nothing_is_installed_or_the_lock_file_is_newer() {
+        let earlier = SystemTime::UNIX_EPOCH;
+        let later = earlier + Duration::from_secs(1);
+        assert!(needs_install(None, earlier));
+        assert!(needs_install(Some(earlier), later));
+        assert!(!needs_install(Some(later), earlier));
     }
 
     #[test]
