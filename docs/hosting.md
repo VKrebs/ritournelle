@@ -28,7 +28,7 @@ Go into the folder:
 
     cd ritournelle
 
-Make your settings file:
+Make your settings file. Do this only if there is no `.env` yet: the command replaces the file, and with it the passphrase in it.
 
     cp .env.example .env
 
@@ -89,7 +89,7 @@ Go into the folder:
 
     cd ritournelle
 
-Make your settings file:
+Make your settings file. Do this only if there is no `.env` yet: the command replaces the file, and with it the passphrase in it.
 
     cp .env.example .env
 
@@ -138,6 +138,10 @@ The backup holds your data in one file. First protect it: open `.env`, remove th
 
 Without a passphrase, the backup is not protected: anyone who gets the file can read the data.
 
+On Linux or a NAS, other users of the machine may be able to read `.env`, and the passphrase in it. Keep it to yourself:
+
+    chmod 600 .env
+
 After any change to `.env`, apply it. Without this step, the program keeps the old settings:
 
     docker compose up --detach --wait
@@ -153,6 +157,8 @@ On Windows:
     cmd /c "docker compose exec -T ritournelle ritournelle backup - > home.backup"
 
 It worked only if you read `The backup is complete`. If you also read `It is not protected`, the passphrase was not used.
+
+Other users of the machine may be able to read the backup file too. On Linux or a NAS, close it in the same way, with `chmod 600 home.backup`.
 
 Give every backup a new name, such as `home-2027-03-01.backup`: the `>` replaces a file that has the same name, even when the backup then fails. Copy the file away from this machine.
 
@@ -237,6 +243,16 @@ Build and start:
 When a new version changes the form of the data, the server first saves a copy named `before-upgrade-…`, then upgrades. If the upgrade fails, the data stays as it was. This shows what happened:
 
     docker compose logs ritournelle
+
+Each build leaves the old image and the layers that it was built from on the disk. To free that space, you can run these two commands. Each asks before it removes anything, and neither touches your data.
+
+This removes every image that has lost its name to a newer one and that no container uses, also those of other projects on this machine:
+
+    docker image prune
+
+This removes the build cache that is not in use, also that of other projects. The next build then takes as long as the first:
+
+    docker builder prune
 
 ### Go back
 
