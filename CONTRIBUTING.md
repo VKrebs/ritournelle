@@ -4,8 +4,8 @@
 
 | Folder | Holds | Never holds |
 |---|---|---|
-| `crates/core` | Domain rules and encryption, for the server and, as WebAssembly, for the browser | Input or output, a clock, its own randomness |
-| `crates/server` | The `ritournelle` program: HTTP, storage (all queries in one module), sign-in, notifications | A domain rule of its own, household content it can read |
+| `crates/core` | Domain rules and encryption. Compiled into the server and, as WebAssembly, for the browser, which applies the household rules | Input or output, a clock, its own randomness |
+| `crates/server` | The `ritournelle` program: HTTP, storage (all queries in one module), sign-in, notifications | A household rule: it cannot read household content, so it has none to apply |
 | `web` | The interface, in TypeScript and React | A domain rule, files loaded from another site |
 | [`openspec`](openspec) | What to build: proposals, requirements, designs and tasks | Code, implementation plans |
 
@@ -58,5 +58,5 @@ Tests come first: write a test, see it fail, then write the code. The exceptions
 ## Rules of the project
 
 - **Texts only in translation files.** Every text that people see is there, in English and French, never in the code. The translation files do not exist yet: the first page still has its English text in the code.
-- **Tell the truth on "What this server knows".** This page of the app says what the server can learn. A change that alters what the server learns updates the page too.
+- **Tell the truth on "What this server knows".** A change that lets the server or another company learn something new updates the page "What this server knows" in the same change. The page does not exist yet.
 - **Never edit a released data upgrade.** Servers have already run it. Add a new upgrade instead.
