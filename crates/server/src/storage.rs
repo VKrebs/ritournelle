@@ -1,6 +1,7 @@
 //! The data folder: who may use it, how it is upgraded and copied. Only this
 //! module contains SQL.
 
+use std::cmp::Ordering;
 use std::error::Error;
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
@@ -517,12 +518,14 @@ fn check_files(database: &Path) -> Result<()> {
         }
         false
     } else {
-        // A server that writes changes can leave the length behind for a
-        // moment: then `-wal` is there, or the length is right on a second look.
-        is_whole(database).with_context(cannot)?
+        // Longer than the header says loses nothing. A server that writes
+        // changes can leave the file shorter for a moment: then `-wal` is
+        // there, or the length is enough on a second look.
+        let holds_all = || compare_length(database).map(Ordering::is_ge);
+        holds_all().with_context(cannot)?
             || pending("-wal")
             || pending("-journal")
-            || is_whole(database).with_context(cannot)?
+            || holds_all().with_context(cannot)?
     };
     if !sound {
         bail!(refused(Flaw::Damaged, damaged_data(database)));
@@ -795,7 +798,8 @@ pub fn check_database(file: &Path) -> Result<()> {
         bail!(refused(Flaw::Foreign, not_ours(file)));
     }
     let damaged = || format!("{} is damaged. Use another copy.", file.display());
-    if !is_whole(file).with_context(|| cannot_open(file))? {
+    // Exactly: a copy has nothing to add to what its header says.
+    if compare_length(file).with_context(|| cannot_open(file))? != Ordering::Equal {
         bail!(refused(Flaw::Damaged, damaged()));
     }
     let connection =
@@ -824,14 +828,14 @@ fn refused(flaw: Flaw, message: String) -> Refused {
     Refused { flaw, message }
 }
 
-/// Whether a database file has the length that its own header gives. SQLite does
-/// not always notice that the end is missing.
-fn is_whole(file: &Path) -> io::Result<bool> {
+/// The length of a database file, compared with what its own header gives.
+/// SQLite does not always notice that the end is missing.
+fn compare_length(file: &Path) -> io::Result<Ordering> {
     let mut source = File::open(file)?;
     let length = source.metadata()?.len();
     let mut header = [0; 100];
     if length < header.len() as u64 {
-        return Ok(false);
+        return Ok(Ordering::Less);
     }
     source.read_exact(&mut header)?;
     let page = match u16::from_be_bytes([header[16], header[17]]) {
@@ -841,12 +845,16 @@ fn is_whole(file: &Path) -> io::Result<bool> {
     let pages = u32::from_be_bytes([header[28], header[29], header[30], header[31]]);
     // The number of pages is up to date only when these two counters agree.
     let counted = header[24..28] == header[92..96];
-    Ok(page != 0
-        && if counted {
-            length == page * u64::from(pages)
-        } else {
-            length % page == 0
-        })
+    Ok(if page == 0 {
+        Ordering::Less
+    } else if counted {
+        length.cmp(&(page * u64::from(pages)))
+    } else if length % page == 0 {
+        Ordering::Equal
+    } else {
+        // Ends within a page.
+        Ordering::Less
+    })
 }
 
 /// A file name for a copy made before something risky, unique by its time.

@@ -571,6 +571,36 @@ mod tests {
         format!("{error:#}")
     }
 
+    /// The header says how long the database is: what follows is not part of it.
+    #[test]
+    fn a_database_longer_than_its_header_says_is_served_and_backed_up() {
+        let folder = data();
+        let folder = folder.path();
+        let file = folder.join(DATABASE);
+        let whole = read(folder, DATABASE);
+        let page = usize::from(u16::from_be_bytes([whole[16], whole[17]]));
+        let longer = [whole.as_slice(), &vec![0; page]].concat();
+        fs::write(&file, &longer).unwrap();
+
+        let backup = backed_up(folder, None);
+        drop(Storage::open(folder).unwrap());
+
+        let new = tempfile::tempdir().unwrap();
+        restored(new.path(), &backup, None, false).unwrap();
+        assert_eq!(test_data::read_pair(new.path()).0, STORED);
+        // A backup file must have exactly the length that it says.
+        let message = refusal(new.path(), &longer, None, true);
+        assert!(message.contains("damaged"), "{message}");
+
+        let cut = &whole[..whole.len() - page];
+        fs::write(&file, cut).unwrap();
+        let message = not_backed_up(folder);
+        assert!(message.contains("is damaged"), "{message}");
+        let message = format!("{:#}", Storage::open(folder).err().unwrap());
+        assert!(message.contains("is damaged"), "{message}");
+        assert_eq!(read(folder, DATABASE), cut);
+    }
+
     #[test]
     fn damaged_data_gives_no_backup() {
         let silent = silently_damaged();
