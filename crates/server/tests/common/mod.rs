@@ -1,5 +1,7 @@
 //! Runs the real program for a test.
 
+// Each file of tests uses its own part of this.
+#![allow(dead_code)]
 // A panic fails the test. Clippy sees this only in the test functions themselves.
 #![allow(clippy::unwrap_used)]
 
@@ -19,7 +21,8 @@ pub fn program() -> Command {
     command
         .env_remove("RITOURNELLE_DATA")
         .env_remove("RITOURNELLE_LISTEN")
-        .env_remove("RITOURNELLE_LOG");
+        .env_remove("RITOURNELLE_LOG")
+        .env_remove("RITOURNELLE_BACKUP_PASSPHRASE");
     command
 }
 

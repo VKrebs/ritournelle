@@ -1,13 +1,17 @@
+mod backup;
 mod health;
 mod log;
 mod protection;
 mod storage;
 mod web;
 
+use std::env;
+use std::fs::File;
+use std::io::{self, IsTerminal};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 
 use storage::Storage;
@@ -45,6 +49,29 @@ enum Command {
         #[command(flatten)]
         listen: Listen,
     },
+    /// Make a backup of the data, also while the server runs.
+    ///
+    /// The backup is protected with the passphrase in
+    /// RITOURNELLE_BACKUP_PASSPHRASE, if that is set.
+    Backup {
+        #[command(flatten)]
+        data: Data,
+        /// The file to create, or - for standard output.
+        file: PathBuf,
+    },
+    /// Put the data of a backup in the data folder, with the server stopped.
+    ///
+    /// The passphrase of a protected backup is read from
+    /// RITOURNELLE_BACKUP_PASSPHRASE.
+    Restore {
+        #[command(flatten)]
+        data: Data,
+        /// Replace the data that is there. A copy of it is saved first.
+        #[arg(long)]
+        replace: bool,
+        /// The backup, or - for standard input.
+        file: PathBuf,
+    },
 }
 
 #[derive(Args)]
@@ -69,5 +96,82 @@ fn main() -> Result<()> {
             web::serve(listen.listen, Storage::open(&data.data)?)
         }
         Command::Health { listen } => health::check(listen.listen),
+        Command::Backup { data, file } => back_up(&data.data, &file),
+        Command::Restore {
+            data,
+            replace,
+            file,
+        } => restore(&data.data, &file, replace),
     }
+}
+
+/// Stands for standard input or output in place of a file name.
+const PIPE: &str = "-";
+
+fn back_up(folder: &Path, file: &Path) -> Result<()> {
+    let passphrase = passphrase()?;
+    let passphrase = passphrase.as_deref();
+    if file == Path::new(PIPE) {
+        let mut output = io::stdout().lock();
+        ensure!(
+            !output.is_terminal(),
+            "A backup cannot be shown in a terminal. Send it to a file, as in \
+             `ritournelle backup - > home.backup`, or name a file."
+        );
+        backup::create(folder, &mut output, passphrase)?;
+    } else {
+        backup::to_file(file, |output| backup::create(folder, output, passphrase))?;
+    }
+    eprintln!("The backup is complete. Keep a copy of it away from this machine.");
+    if passphrase.is_none() {
+        eprintln!(
+            "It is not protected: anyone who gets it can read the data. Set {} to protect the \
+             next one.",
+            backup::PASSPHRASE
+        );
+    }
+    Ok(())
+}
+
+fn restore(folder: &Path, file: &Path, replace: bool) -> Result<()> {
+    let passphrase = passphrase()?;
+    let passphrase = passphrase.as_deref();
+    if file == Path::new(PIPE) {
+        let mut input = io::stdin().lock();
+        ensure!(
+            !input.is_terminal(),
+            "A backup cannot be typed into a terminal. Redirect it, as in \
+             `ritournelle restore - < home.backup`, or name a file."
+        );
+        backup::restore(folder, &mut input, passphrase, replace)?;
+    } else {
+        let mut input = File::open(file).with_context(|| {
+            format!(
+                "Could not open {}. Check that it exists and can be read.",
+                file.display()
+            )
+        })?;
+        backup::restore(folder, &mut input, passphrase, replace)?;
+    }
+    eprintln!("The data is restored. Start the server with `ritournelle serve`.");
+    Ok(())
+}
+
+/// The passphrase of backups. Only from the environment: other users of a
+/// machine can see the arguments of a command.
+fn passphrase() -> Result<Option<String>> {
+    let Some(value) = env::var_os(backup::PASSPHRASE) else {
+        return Ok(None);
+    };
+    // The value itself is left out of the message.
+    let value = value
+        .into_string()
+        .ok()
+        .with_context(|| format!("{} is not valid text.", backup::PASSPHRASE))?;
+    ensure!(
+        !value.is_empty(),
+        "{} is empty. Set it to a passphrase, or remove it to work without one.",
+        backup::PASSPHRASE
+    );
+    Ok(Some(value))
 }

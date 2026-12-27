@@ -1,13 +1,16 @@
 //! The data folder: who may use it, how it is upgraded and copied. Only this
 //! module contains SQL.
 
+use std::error::Error;
+use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 use tracing::info;
 
@@ -27,6 +30,157 @@ const STEPS: &[&str] = &["CREATE TABLE server (
         created_at INTEGER NOT NULL
     ) STRICT;
     INSERT INTO server (id, created_at) VALUES (1, unixepoch());"];
+
+/// How the names of temporary files begin and end, and what SQLite adds to the
+/// names of the files that it puts beside a database.
+const TEMPORARY_WORK: [&str; 2] = ["backup-", "restore-"];
+const TEMPORARY_END: &str = ".partial";
+const BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+/// How the names of safety copies that are not finished begin and end.
+const SAFETY_COPIES: [&str; 2] = ["before-upgrade-", "before-restore-"];
+const UNFINISHED_SAFETY_COPY: &str = ".sqlite.partial";
+
+/// Old enough that no command can still be writing it.
+const LEFT_BY_A_CRASH: Duration = Duration::from_secs(24 * 3600);
+
+/// Why a file cannot be used as a database of ours.
+#[derive(Debug, Clone, Copy)]
+pub enum Flaw {
+    Foreign,
+    Damaged,
+    Newer,
+}
+
+/// A file that was refused, so that a caller can say why in its own words.
+#[derive(Debug)]
+pub struct Refused {
+    pub flaw: Flaw,
+    message: String,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl Error for Refused {}
+
+/// A file for the work of one run, readable by its owner only, and removed when
+/// dropped. Its name is its own, so that two commands never share one.
+pub struct Temporary(PathBuf);
+
+impl Temporary {
+    /// `work` is `backup` or `restore`.
+    pub fn new(folder: &Path, work: &str) -> Result<Self> {
+        let random: String = Connection::open_in_memory()?.query_row(
+            "SELECT lower(hex(randomblob(8)))",
+            [],
+            |row| row.get(0),
+        )?;
+        let path = folder.join(format!("{work}-{random}{TEMPORARY_END}"));
+        private_file()
+            .create_new(true)
+            .open(&path)
+            .with_context(|| {
+                format!(
+                    "Could not create {}. Check the path, its permissions and the free disk \
+                     space.",
+                    path.display()
+                )
+            })?;
+        Ok(Temporary(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        // What cannot be removed now is removed as a leftover later.
+        let _ = fs::remove_file(&self.0);
+        for end in BESIDE {
+            let _ = fs::remove_file(beside(&self.0, end));
+        }
+    }
+}
+
+/// Removes the temporary files that a crash left in a folder. Only names that
+/// this program makes: the folder of a backup may hold anything.
+pub fn remove_stale_temporaries(folder: &Path) {
+    // Tidying is no reason to fail what the owner asked for.
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let ours = entry.file_name().to_str().is_some_and(is_temporary);
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+            .is_some_and(|age| age > LEFT_BY_A_CRASH);
+        if ours && old {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn is_temporary(name: &str) -> bool {
+    let name = BESIDE
+        .iter()
+        .find_map(|end| name.strip_suffix(end))
+        .unwrap_or(name);
+    TEMPORARY_WORK
+        .iter()
+        .find_map(|work| name.strip_prefix(work))
+        .and_then(|rest| rest.strip_suffix(TEMPORARY_END))
+        .is_some_and(|random| {
+            random.len() == 16 && random.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
+/// Removes the safety copies that a crash left unfinished, however young. Only
+/// with the folder locked: then nobody can still be writing one.
+fn remove_unfinished_safety_copies(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(is_unfinished_safety_copy)
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn is_unfinished_safety_copy(name: &str) -> bool {
+    let name = BESIDE
+        .iter()
+        .find_map(|end| name.strip_suffix(end))
+        .unwrap_or(name);
+    SAFETY_COPIES.iter().any(|start| name.starts_with(start))
+        && name.ends_with(UNFINISHED_SAFETY_COPY)
+}
+
+/// Removes what a crash left in a data folder that the caller has locked.
+pub fn tidy(folder: &Path) {
+    remove_stale_temporaries(folder);
+    remove_unfinished_safety_copies(folder);
+}
+
+/// A file name with something added to its end.
+fn beside(file: &Path, end: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(end);
+    PathBuf::from(name)
+}
 
 /// The opened data folder. No other server can use it until this is dropped.
 pub struct Storage {
@@ -82,8 +236,9 @@ fn open_copying_with(
         )
     })?;
     let lock = lock(folder)?;
+    tidy(folder);
 
-    let database = folder.join(DATABASE);
+    let database = database_path(folder);
     // SQLite would create it readable by others. Its other files take the
     // permissions of this one.
     private_file()
@@ -205,9 +360,7 @@ pub fn lock(folder: &Path) -> Result<File> {
 /// file gets its name only once it is complete and on disk.
 pub fn copy_database(source: &Path, target: &Path) -> Result<()> {
     refuse_existing(target)?;
-    let mut partial = target.as_os_str().to_owned();
-    partial.push(".partial");
-    let partial = PathBuf::from(partial);
+    let partial = beside(target, TEMPORARY_END);
     // What is in the way of the temporary file is removed below. Resolved, as
     // one file can be written in several ways.
     let resolved = fs::canonicalize(source).ok();
@@ -251,7 +404,7 @@ pub fn copy_database(source: &Path, target: &Path) -> Result<()> {
     })
 }
 
-fn refuse_existing(target: &Path) -> Result<()> {
+pub fn refuse_existing(target: &Path) -> Result<()> {
     // Not `exists`, which says no for a link that leads nowhere.
     if target.symlink_metadata().is_ok() {
         bail!(
@@ -262,45 +415,271 @@ fn refuse_existing(target: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Gives a finished copy its real name.
-fn publish(partial: &Path, target: &Path) -> Result<()> {
-    OpenOptions::new().write(true).open(partial)?.sync_all()?;
+/// Gives a finished copy its real name, once it is on disk.
+pub fn publish(partial: &Path, target: &Path) -> Result<()> {
+    sync(partial)?;
     // Renaming replaces a file, so look again: the copy may have taken long.
     refuse_existing(target)?;
     fs::rename(partial, target)?;
-    // Makes the new name itself last through a power cut. Windows cannot open a
-    // folder for this, and not every file system can sync one.
+    sync_folder(folder_of(target));
+    Ok(())
+}
+
+fn sync(file: &Path) -> io::Result<()> {
+    OpenOptions::new().write(true).open(file)?.sync_all()
+}
+
+/// Makes new and removed names last through a power cut. Windows cannot open a
+/// folder for this, and not every file system can sync one.
+fn sync_folder(folder: &Path) {
     #[cfg(unix)]
-    if let Some(folder) = target.parent() {
-        let folder = if folder.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            folder
-        };
-        let _ = File::open(folder).and_then(|folder| folder.sync_all());
+    let _ = File::open(folder).and_then(|folder| folder.sync_all());
+    #[cfg(not(unix))]
+    let _ = folder;
+}
+
+/// The folder that a file is in.
+pub fn folder_of(file: &Path) -> &Path {
+    match file.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
     }
+}
+
+/// Where a data folder keeps its database.
+pub fn database_path(folder: &Path) -> PathBuf {
+    folder.join(DATABASE)
+}
+
+/// Copies a database into a temporary file, also while a server writes to it.
+pub fn snapshot(source: &Path, copy: &Temporary) -> Result<()> {
+    vacuum_into(source, copy.path())
+}
+
+/// The copy that a restore saved of the data it replaced.
+#[derive(Debug)]
+pub struct Saved {
+    pub copy: PathBuf,
+    /// Damaged data is copied as it was, not as a sound database.
+    pub damaged: bool,
+}
+
+/// Puts a checked database in place of the one in the folder, which the caller
+/// has locked.
+pub fn replace_database(folder: &Path, incoming: &Temporary) -> Result<Option<Saved>> {
+    replace_database_with(folder, incoming, copy_bytes, |from, to| {
+        fs::rename(from, to)
+    })
+}
+
+/// The ways to copy and to rename are parameters so that tests can make them fail.
+///
+/// SQLite applies a `-wal` or `-journal` file to whatever database has the name
+/// beside it, so none of the old data may be left once the new one has its name.
+/// A crash, between any two steps, leaves this:
+///
+/// 1. The new file is synced: the old data, and a temporary file.
+/// 2. The old data is saved, and the copy synced: the same, and perhaps the
+///    saved copy.
+/// 3. SQLite folds `-wal` into the old database and removes it, in a way that a
+///    crash cannot break: the old data, complete in one file or still with its
+///    `-wal`.
+/// 4. What is still beside it is removed, and that is synced: the old data,
+///    complete in one file.
+/// 5. The new file is renamed, which happens as a whole or not at all: the old
+///    data, or the new data with nothing beside it.
+///
+/// Damaged data cannot be folded into one file, so step 3 is left out, and step
+/// 2 has copied all its files. A crash during step 4 may leave the damaged
+/// database without some of them: they are in the saved copy, and restoring
+/// again puts the new data in place.
+fn replace_database_with(
+    folder: &Path,
+    incoming: &Temporary,
+    copy: fn(&Path, &Path) -> io::Result<()>,
+    rename: fn(&Path, &Path) -> io::Result<()>,
+) -> Result<Option<Saved>> {
+    let database = database_path(folder);
+    let unchanged = || {
+        format!(
+            "Could not put the restored data in place, so the data is unchanged. Check the free \
+             disk space and the permissions of {}, then restore again.",
+            folder.display()
+        )
+    };
+    sync(incoming.path()).with_context(unchanged)?;
+
+    let saved = if database.symlink_metadata().is_ok() {
+        let cannot_save = || {
+            format!(
+                "Could not save a copy of the data that is there, so nothing was replaced. Free \
+                 some disk space, check the permissions of {} and that no other program uses the \
+                 data, then restore again.",
+                folder.display()
+            )
+        };
+        let sound = save_before_restore(folder, &database)
+            .with_context(cannot_save)
+            .and_then(|copy| {
+                make_self_contained(&database).with_context(unchanged)?;
+                Ok(copy)
+            });
+        Some(match sound {
+            Ok(copy) => Saved {
+                copy,
+                damaged: false,
+            },
+            Err(error) if is_damage(&error) => Saved {
+                copy: save_damaged(folder, &database, copy).with_context(cannot_save)?,
+                damaged: true,
+            },
+            Err(error) => return Err(error),
+        })
+    } else {
+        None
+    };
+
+    for end in BESIDE {
+        match fs::remove_file(beside(&database, end)) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                return Err(error).with_context(unchanged);
+            }
+            _ => {}
+        }
+    }
+    sync_folder(folder);
+    rename(incoming.path(), &database).with_context(unchanged)?;
+    sync_folder(folder);
+    Ok(saved)
+}
+
+/// Copies a file as it is into one that exists, and syncs it.
+fn copy_bytes(source: &Path, target: &Path) -> io::Result<()> {
+    let mut target = OpenOptions::new().write(true).open(target)?;
+    io::copy(&mut File::open(source)?, &mut target)?;
+    target.sync_all()
+}
+
+fn save_before_restore(folder: &Path, database: &Path) -> Result<PathBuf> {
+    let target = safety_copy_path(folder, "before-restore")?;
+    let copy = Temporary::new(folder, "restore")?;
+    let source = connect(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    // Closing would fold `-wal` into the database, or remove it. If the data
+    // turns out to be damaged, its files are copied as they were.
+    source.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+    // Reading the schema says what is wrong with it; a failed copy may not.
+    source.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
+    vacuum(&source, copy.path())?;
+    publish(copy.path(), &target)?;
+    Ok(target)
+}
+
+/// Whether SQLite failed because of what the data holds, and not because it
+/// could not get at it.
+fn is_damage(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<rusqlite::Error>()
+        .is_some_and(|error| {
+            // SQLite has no code of its own for a format that it does not know.
+            flaw_of(error).is_some() || error.to_string().contains("unsupported file format")
+        })
+}
+
+/// Copies a database that SQLite cannot read, with the files beside it, byte for
+/// byte. Each gets its name once all of them are copied.
+fn save_damaged(
+    folder: &Path,
+    database: &Path,
+    copy: fn(&Path, &Path) -> io::Result<()>,
+) -> Result<PathBuf> {
+    let target = safety_copy_path(folder, "before-restore")?;
+    let stem = target.file_stem().unwrap_or_default().to_owned();
+    let mut name = stem;
+    name.push("-damaged.sqlite");
+    let target = target.with_file_name(name);
+
+    let mut copies = Vec::new();
+    // The database last: its copy is there only when the others are.
+    for end in BESIDE.into_iter().chain([""]) {
+        let source = beside(database, end);
+        if source.symlink_metadata().is_err() {
+            continue;
+        }
+        let temporary = Temporary::new(folder, "restore")?;
+        copy(&source, temporary.path())?;
+        copies.push((temporary, beside(&target, end)));
+    }
+    for (temporary, name) in &copies {
+        publish(temporary.path(), name)?;
+    }
+    Ok(target)
+}
+
+/// Folds what is beside a database into it. SQLite refuses while another
+/// program has it open. A server sets its own journal mode again when it starts.
+fn make_self_contained(database: &Path) -> Result<()> {
+    let connection = connect(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let mode: String =
+        connection.pragma_update_and_check(None, "journal_mode", "DELETE", |row| row.get(0))?;
+    ensure!(
+        mode == "delete",
+        "another program is using {}",
+        database.display()
+    );
+    connection.close().map_err(|(_, error)| error)?;
     Ok(())
 }
 
 /// Refuses a file that is not ours, is damaged, or comes from a newer version.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by `restore`"))]
 pub fn check_database(file: &Path) -> Result<()> {
     if first_bytes(file).with_context(|| cannot_open(file))? != SQLITE_HEADER {
-        bail!(not_ours(file));
+        bail!(refused(Flaw::Foreign, not_ours(file)));
+    }
+    let damaged = || format!("{} is damaged. Use another copy.", file.display());
+    if !is_whole(file).with_context(|| cannot_open(file))? {
+        bail!(refused(Flaw::Damaged, damaged()));
     }
     let connection =
         connect(file, OpenFlags::SQLITE_OPEN_READ_ONLY).with_context(|| cannot_open(file))?;
     if upgrades_done(&connection, file, STEPS.len())? == 0 {
-        bail!(not_ours(file));
+        bail!(refused(Flaw::Foreign, not_ours(file)));
     }
-    let damaged = || format!("{} is damaged. Use another copy.", file.display());
     let result: String = connection
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .with_context(damaged)?;
+        .with_context(|| refused(Flaw::Damaged, damaged()))?;
     if result != "ok" {
-        bail!(damaged());
+        bail!(refused(Flaw::Damaged, damaged()));
     }
     Ok(())
+}
+
+fn refused(flaw: Flaw, message: String) -> Refused {
+    Refused { flaw, message }
+}
+
+/// Whether a database file has the length that its own header gives. SQLite does
+/// not always notice that the end is missing.
+fn is_whole(file: &Path) -> io::Result<bool> {
+    let mut source = File::open(file)?;
+    let length = source.metadata()?.len();
+    let mut header = [0; 100];
+    if length < header.len() as u64 {
+        return Ok(false);
+    }
+    source.read_exact(&mut header)?;
+    let page = match u16::from_be_bytes([header[16], header[17]]) {
+        1 => 65536,
+        size => u64::from(size),
+    };
+    let pages = u32::from_be_bytes([header[28], header[29], header[30], header[31]]);
+    // The number of pages is up to date only when these two counters agree.
+    let counted = header[24..28] == header[92..96];
+    Ok(page != 0
+        && if counted {
+            length == page * u64::from(pages)
+        } else {
+            length % page == 0
+        })
 }
 
 /// A file name for a copy made before something risky, unique by its time.
@@ -322,22 +701,38 @@ fn upgrades_done(connection: &Connection, file: &Path, known: usize) -> Result<u
             .query_row(query, [], |row| row.get::<_, i64>(0))
             .map_err(|error| {
                 let message = read_failure(file, &error);
-                anyhow::Error::new(error).context(message)
+                let flaw = flaw_of(&error);
+                let error = anyhow::Error::new(error);
+                match flaw {
+                    Some(flaw) => error.context(refused(flaw, message)),
+                    None => error.context(message),
+                }
             })
     };
     let id = number("PRAGMA application_id")?;
     let version = number("PRAGMA user_version")?;
     let empty = id == 0 && version == 0 && number("SELECT count(*) FROM sqlite_schema")? == 0;
     if id != APPLICATION_ID && !empty {
-        bail!(not_ours(file));
+        bail!(refused(Flaw::Foreign, not_ours(file)));
     }
     match usize::try_from(version) {
         Ok(done) if done <= known => Ok(done),
-        _ => bail!(
-            "{} was written by a newer version of Ritournelle. Start that version, or a later \
-             one.",
-            file.display()
-        ),
+        _ => bail!(refused(
+            Flaw::Newer,
+            format!(
+                "{} was written by a newer version of Ritournelle. Start that version, or a later \
+                 one.",
+                file.display()
+            )
+        )),
+    }
+}
+
+fn flaw_of(error: &rusqlite::Error) -> Option<Flaw> {
+    match error.sqlite_error_code() {
+        Some(ErrorCode::NotADatabase) => Some(Flaw::Foreign),
+        Some(ErrorCode::DatabaseCorrupt) => Some(Flaw::Damaged),
+        _ => None,
     }
 }
 
@@ -411,14 +806,18 @@ fn configure(connection: &Connection) -> Result<()> {
 }
 
 fn vacuum_into(source: &Path, target: &Path) -> Result<()> {
+    vacuum(&connect(source, OpenFlags::SQLITE_OPEN_READ_WRITE)?, target)
+}
+
+fn vacuum(source: &Connection, target: &Path) -> Result<()> {
     let target = target.to_str().context("the file name is not valid text")?;
-    connect(source, OpenFlags::SQLITE_OPEN_READ_WRITE)?.execute("VACUUM INTO ?1", [target])?;
+    source.execute("VACUUM INTO ?1", [target])?;
     Ok(())
 }
 
 /// Creates the folder for its owner only. One that exists is left as it is: it
 /// may hold more than our data.
-fn create_folder(folder: &Path) -> io::Result<()> {
+pub fn create_folder(folder: &Path) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -447,6 +846,77 @@ fn not_ours(file: &Path) -> String {
         "{} is not a Ritournelle database. Check that you chose the right file or data folder.",
         file.display()
     )
+}
+
+/// What tests of other modules need to do to a database, which takes SQL.
+#[cfg(test)]
+pub mod test_data {
+    use super::*;
+
+    fn open(file: &Path) -> Connection {
+        connect(file, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap()
+    }
+
+    /// Stores one text twice, far apart in the file, in one transaction: a copy
+    /// that is not consistent can hold two different ones.
+    pub fn write_pair(folder: &Path, value: &str) {
+        let mut connection = open(&folder.join(DATABASE));
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        transaction
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS first (value TEXT);
+                 CREATE TABLE IF NOT EXISTS filler (value BLOB);
+                 CREATE TABLE IF NOT EXISTS second (value TEXT);
+                 INSERT INTO filler SELECT zeroblob(500000)
+                     WHERE NOT EXISTS (SELECT 1 FROM filler);
+                 DELETE FROM first;
+                 DELETE FROM second;",
+            )
+            .unwrap();
+        for table in ["first", "second"] {
+            let insert = format!("INSERT INTO {table} VALUES (?1)");
+            transaction.execute(&insert, [value]).unwrap();
+        }
+        transaction.commit().unwrap();
+    }
+
+    pub fn read_pair(folder: &Path) -> (String, String) {
+        open(&folder.join(DATABASE))
+            .query_row(
+                "SELECT first.value, second.value FROM first, second",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    /// Keeps the data open, as another program might, until dropped.
+    pub fn hold_open(folder: &Path) -> Connection {
+        let connection = open(&folder.join(DATABASE));
+        connection
+            .query_row("SELECT id FROM server", [], |_| Ok(()))
+            .unwrap();
+        connection
+    }
+
+    /// Makes the data look written by a version that is yet to come.
+    pub fn from_a_newer_version(file: &Path) {
+        open(file).pragma_update(None, "user_version", 99).unwrap();
+    }
+
+    pub fn version(file: &Path) -> i64 {
+        open(file)
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    /// A database of some other program.
+    pub fn foreign_database(file: &Path) {
+        let connection = Connection::open(file).unwrap();
+        connection.execute_batch("CREATE TABLE other (x)").unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -912,5 +1382,176 @@ mod tests {
         for name in names {
             assert_eq!(mode(&folder.join(&name)), 0o600, "{name}");
         }
+    }
+
+    #[test]
+    fn a_cut_database_does_not_pass_the_check() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        drop(Storage::open(folder).unwrap());
+        let whole = fs::read(folder.join(DATABASE)).unwrap();
+        check_database(&folder.join(DATABASE)).unwrap();
+        let cut = folder.join("cut.sqlite");
+
+        // Cuts in the last page too, where SQLite alone does not always look.
+        for length in [whole.len() - 1, whole.len() - 4096, whole.len() / 2, 20] {
+            fs::write(&cut, &whole[..length]).unwrap();
+
+            let error = check_database(&cut).unwrap_err().to_string();
+
+            assert!(error.contains("damaged"), "{length}: {error}");
+        }
+    }
+
+    #[test]
+    fn temporary_files_have_names_of_their_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+
+        let first = Temporary::new(folder, "backup").unwrap();
+        let second = Temporary::new(folder, "backup").unwrap();
+
+        assert_ne!(first.path(), second.path());
+        let names = files(folder);
+        assert_eq!(names.len(), 2);
+        for name in names {
+            assert!(
+                name.starts_with("backup-") && name.ends_with(".partial"),
+                "{name}"
+            );
+        }
+        drop((first, second));
+        assert_eq!(files(folder), Vec::<String>::new());
+    }
+
+    /// Writes a file and dates it this many hours back.
+    fn aged(folder: &Path, name: &str, hours: u64) {
+        let file = File::create(folder.join(name)).unwrap();
+        let then = SystemTime::now() - Duration::from_secs(hours * 3600);
+        file.set_modified(then).unwrap();
+    }
+
+    #[test]
+    fn only_old_leftovers_of_a_crash_are_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        let old = [
+            "backup-0123456789abcdef.partial",
+            "restore-0123456789abcdef.partial",
+            "restore-0123456789abcdef.partial-wal",
+            "restore-0123456789abcdef.partial-shm",
+            "restore-0123456789abcdef.partial-journal",
+        ];
+        let kept = [
+            // Not ours, though close: the folder of a backup may hold anything.
+            "backup-holidays.partial",
+            "backup-0123456789abcdef.partial.txt",
+            "movie.partial",
+            "ritournelle.sqlite",
+        ];
+        for name in old.iter().chain(&kept) {
+            aged(folder, name, 25);
+        }
+        aged(folder, "backup-fedcba9876543210.partial", 23);
+
+        remove_stale_temporaries(folder);
+
+        let mut expected = kept.to_vec();
+        expected.push("backup-fedcba9876543210.partial");
+        expected.sort_unstable();
+        assert_eq!(files(folder), expected);
+    }
+
+    #[test]
+    fn a_starting_server_removes_old_leftovers() {
+        let folder = tempfile::tempdir().unwrap();
+        aged(folder.path(), "restore-0123456789abcdef.partial", 25);
+
+        drop(Storage::open(folder.path()).unwrap());
+
+        assert_eq!(files(folder.path()), ["ritournelle.lock", DATABASE]);
+    }
+
+    #[test]
+    fn data_stays_when_the_restored_file_cannot_be_put_in_place() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        drop(Storage::open(folder).unwrap());
+        test_data::write_pair(folder, "kept");
+        let incoming = Temporary::new(folder, "restore").unwrap();
+        fs::copy(folder.join(DATABASE), incoming.path()).unwrap();
+
+        let error = replace_database_with(folder, &incoming, copy_bytes, |_, _| {
+            Err(io::Error::other("the disk says no"))
+        })
+        .unwrap_err();
+
+        let error = format!("{error:#}");
+        assert!(error.contains("unchanged"), "{error}");
+        assert!(error.contains("the disk says no"), "{error}");
+        drop(Storage::open(folder).unwrap());
+        assert_eq!(test_data::read_pair(folder).0, "kept");
+    }
+
+    #[test]
+    fn damaged_data_stays_when_its_files_cannot_be_copied() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        fs::write(folder.join(DATABASE), "damaged beyond reading").unwrap();
+        fs::write(folder.join(format!("{DATABASE}-wal")), "a log").unwrap();
+        let incoming = Temporary::new(folder, "restore").unwrap();
+        let before = files(folder);
+
+        // The first file is copied, the second one fails.
+        let error = replace_database_with(
+            folder,
+            &incoming,
+            |from, to| {
+                if from.to_str().unwrap().ends_with("-wal") {
+                    return Err(io::Error::from(ErrorKind::StorageFull));
+                }
+                copy_bytes(from, to)
+            },
+            |from, to| fs::rename(from, to),
+        )
+        .unwrap_err();
+
+        let error = format!("{error:#}");
+        assert!(error.contains("nothing was replaced"), "{error}");
+        // SQLite makes its index, `-shm`, anew for whoever reads the data.
+        let mut after = files(folder);
+        after.retain(|name| !name.ends_with("-shm"));
+        assert_eq!(after, before);
+        let kept = |name: &str| fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!(kept(DATABASE), "damaged beyond reading");
+        assert_eq!(kept(&format!("{DATABASE}-wal")), "a log");
+    }
+
+    #[test]
+    fn a_starting_server_removes_unfinished_safety_copies() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        let unfinished = [
+            "before-upgrade-1-20261227T000000.000Z.sqlite.partial",
+            "before-upgrade-1-20261227T000000.000Z.sqlite.partial-journal",
+            "before-restore-20261227T000000.000Z.sqlite.partial",
+        ];
+        let kept = [
+            "before-restore-20261227T000000.000Z-damaged.sqlite",
+            "before-restore-20261227T000000.000Z-damaged.sqlite-wal",
+            "before-upgrade-1-20261227T000000.000Z.sqlite",
+            "movie.partial",
+        ];
+        // Just made: with the folder locked, nobody can still be writing them.
+        for name in unfinished.iter().chain(&kept) {
+            fs::write(folder.join(name), "x").unwrap();
+        }
+
+        drop(Storage::open(folder).unwrap());
+
+        let mut expected = kept.to_vec();
+        expected.extend(["ritournelle.lock", DATABASE]);
+        expected.sort_unstable();
+        assert_eq!(files(folder), expected);
     }
 }

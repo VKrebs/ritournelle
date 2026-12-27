@@ -10,6 +10,8 @@ publish = false
 
 [workspace.dependencies]
 ritournelle-core = { path = "crates/core" }
+# Without armor, plugins and the other ways to encrypt: a passphrase is enough.
+age = { version = "0.13", default-features = false }
 anyhow = "1"
 axum = { version = "0.8", default-features = false }
 clap = { version = "4", features = ["derive"] }
