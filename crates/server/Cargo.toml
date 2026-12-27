@@ -1,0 +1,17 @@
+[package]
+name = "ritournelle-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ritournelle"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+ritournelle-core.workspace = true
+
+[lints]
+workspace = true
