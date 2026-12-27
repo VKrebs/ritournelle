@@ -8,6 +8,7 @@
 !crates
 !xtask
 !web/index.html
+!web/public
 !web/package.json
 !web/package-lock.json
 !web/tsconfig.json
