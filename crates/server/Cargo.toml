@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-axum.workspace = true
+axum = { workspace = true, features = ["matched-path"] }
 clap = { workspace = true, features = ["env"] }
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["http1", "server-graceful", "service", "tokio"] }
@@ -19,6 +19,9 @@ ritournelle-core.workspace = true
 rust-embed.workspace = true
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tower-http = { workspace = true, features = ["catch-panic"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

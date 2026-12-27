@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
+use tracing::info;
 
 const DATABASE: &str = "ritournelle.sqlite";
 const LOCK: &str = "ritournelle.lock";
@@ -118,6 +119,11 @@ fn open_copying_with(
             })?;
             Some(reuse_identical(folder, &purpose, target))
         };
+        if let Some(copy) = &saved {
+            // The name only: the folder's path may hold the owner's name.
+            let name = copy.file_name().unwrap_or_default().display();
+            info!("Upgrading the data. A copy made before is in the data folder: {name}");
+        }
         upgrade(&mut connection, &steps[done..], steps.len()).with_context(|| match &saved {
             Some(copy) => format!(
                 "Could not upgrade the data, so nothing was changed. A copy made before is \
@@ -509,6 +515,7 @@ mod tests {
         database(folder)
             .execute("UPDATE server SET created_at = 7", [])
             .unwrap();
+        let (log, _guard) = crate::log::captured::start("info");
 
         drop(open_with(folder, &two_steps()).unwrap());
 
@@ -517,6 +524,11 @@ mod tests {
         assert_eq!(version(&folder.join(DATABASE)), 2);
         let copies = safety_copies(folder);
         assert_eq!(copies.len(), 1, "{copies:?}");
+        let log = log.text();
+        assert!(log.contains("Upgrading the data"), "{log}");
+        assert!(log.contains(&copies[0]), "{log}");
+        // The folder's path may hold the owner's name.
+        assert!(!log.contains(folder.to_str().unwrap()), "{log}");
         assert!(copies[0].starts_with("before-upgrade-1-"), "{copies:?}");
         assert!(copies[0].ends_with(".sqlite"), "{copies:?}");
         let copy = folder.join(&copies[0]);

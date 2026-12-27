@@ -1,4 +1,6 @@
 mod health;
+mod log;
+mod protection;
 mod storage;
 mod web;
 
@@ -30,6 +32,13 @@ enum Command {
         data: Data,
         #[command(flatten)]
         listen: Listen,
+        /// How much to log: error, warn, info, debug, trace or off. Parts of the
+        /// program can be named too, as in `info,hyper=debug`.
+        // A level never lets libraries say more than warnings, since they may
+        // print what a request contains. Naming one of them lifts that: its
+        // lines may then hold request content, which whoever set it asked for.
+        #[arg(long, env = "RITOURNELLE_LOG", default_value = "info")]
+        log: String,
     },
     /// Succeed if the server answers and can read its data.
     Health {
@@ -54,7 +63,11 @@ struct Listen {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Serve { data, listen } => web::serve(listen.listen, Storage::open(&data.data)?),
+        Command::Serve { data, listen, log } => {
+            // Before the data is opened, which may log an upgrade.
+            log::start(&log)?;
+            web::serve(listen.listen, Storage::open(&data.data)?)
+        }
         Command::Health { listen } => health::check(listen.listen),
     }
 }

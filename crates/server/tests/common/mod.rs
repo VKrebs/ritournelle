@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -18,7 +18,8 @@ pub fn program() -> Command {
     // Settings of the person who runs the tests must not reach the program.
     command
         .env_remove("RITOURNELLE_DATA")
-        .env_remove("RITOURNELLE_LISTEN");
+        .env_remove("RITOURNELLE_LISTEN")
+        .env_remove("RITOURNELLE_LOG");
     command
 }
 
@@ -35,10 +36,23 @@ impl Server {
     }
 
     pub fn start_on(folder: &Path, listen: &str) -> Server {
-        let mut child = program()
+        let mut command = program();
+        command.env("RITOURNELLE_LISTEN", listen);
+        Server::run(command, folder)
+    }
+
+    pub fn start_logging(folder: &Path, log: &str) -> Server {
+        let mut command = program();
+        command
+            .env("RITOURNELLE_LISTEN", "127.0.0.1:0")
+            .env("RITOURNELLE_LOG", log);
+        Server::run(command, folder)
+    }
+
+    fn run(mut command: Command, folder: &Path) -> Server {
+        let mut child = command
             .arg("serve")
             .env("RITOURNELLE_DATA", folder)
-            .env("RITOURNELLE_LISTEN", listen)
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
@@ -48,7 +62,8 @@ impl Server {
         let log = thread::spawn(move || {
             let mut log = String::new();
             for line in BufReader::new(errors).lines().map_while(Result::ok) {
-                if let Some(address) = line.strip_prefix("Listening on http://") {
+                // The time and the level come first.
+                if let Some((_, address)) = line.split_once("Listening on http://") {
                     let _ = found.send(address.parse::<SocketAddr>());
                 }
                 log.push_str(&line);
@@ -132,4 +147,20 @@ pub fn wait(child: &mut Child) -> ExitStatus {
         }
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Sends the bytes, reads what comes back, and gives the port they came from.
+/// The server may close before it has read everything, so failures are fine.
+/// With `cut`, nothing more comes: what is unfinished was cut off.
+pub fn send(address: SocketAddr, bytes: &[u8], cut: bool) -> (u16, String) {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    let port = stream.local_addr().unwrap().port();
+    let _ = stream.write_all(bytes);
+    if cut {
+        let _ = stream.shutdown(Shutdown::Write);
+    }
+    let mut answer = Vec::new();
+    let _ = stream.read_to_end(&mut answer);
+    (port, String::from_utf8_lossy(&answer).into_owned())
 }

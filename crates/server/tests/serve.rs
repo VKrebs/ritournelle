@@ -9,7 +9,7 @@ use std::time::Duration;
 #[cfg(unix)]
 use std::time::Instant;
 
-use common::{Server, program, wait};
+use common::{Server, program, send, wait};
 
 #[test]
 fn starts_answers_and_stops_cleanly() {
@@ -83,6 +83,8 @@ fn a_second_server_on_the_same_folder_is_refused() {
     let mut second = program()
         .args(["serve", "--listen", "127.0.0.1:0", "--data"])
         .arg(folder.path())
+        // An error that ends the program is printed however little is logged.
+        .env("RITOURNELLE_LOG", "off")
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
@@ -114,4 +116,116 @@ fn data_is_still_there_after_a_restart() {
     assert_eq!(server.get("/api/health").0, 200);
     server.stop();
     assert_eq!(fs::read(&database).unwrap(), before);
+}
+
+#[test]
+fn the_log_holds_nothing_from_a_request() {
+    const MARKER: &str = "s3cret-marker";
+    let folder = tempfile::tempdir().unwrap();
+    let server = Server::start_logging(folder.path(), "trace");
+    let headers = format!(
+        "User-Agent: {MARKER}\r\nReferer: http://{MARKER}/{MARKER}\r\n\
+         Cookie: session={MARKER}\r\nAuthorization: Bearer {MARKER}\r\n\
+         X-Forwarded-For: {MARKER}\r\nConnection: close\r\n"
+    );
+    let to = |host: &str, line: String| {
+        format!("{line} HTTP/1.1\r\nHost: {host}\r\n{headers}\r\n").into_bytes()
+    };
+    let ask = |line: String| to("localhost", line);
+    let raw = |text: String| text.into_bytes();
+    let long = "a".repeat(8_000);
+    let too_long = "a".repeat(70_000);
+    let far_too_long = "a".repeat(1_000_000);
+
+    // Each with how its answer begins, so that none can go untried.
+    let requests = [
+        // Answered.
+        ("200", ask(format!("GET /api/health?{MARKER}={MARKER}"))),
+        ("404", ask(format!("GET /assets/{MARKER}"))),
+        // An address of the page: 503 when the program has no web page.
+        ("", ask(format!("GET /{MARKER}?{MARKER}"))),
+        // Refused.
+        ("404", ask(format!("GET /api/{MARKER}"))),
+        ("405", ask(format!("POST /api/health?{MARKER}"))),
+        ("405", ask(format!("{MARKER} /{MARKER}"))),
+        // A host that is not this server's.
+        (
+            "200",
+            to(&format!("{MARKER}.example"), "GET /api/health".into()),
+        ),
+        // Very long addresses, the second more than the server accepts.
+        ("404", ask(format!("GET /api/{MARKER}{long}"))),
+        ("414", ask(format!("GET /{MARKER}{too_long}"))),
+        // Not valid HTTP.
+        ("400", raw(format!("{MARKER}\r\n\r\n"))),
+        ("400", raw(format!("GET /{MARKER} {MARKER}\r\n\r\n"))),
+        (
+            "400",
+            raw(format!("GET /{MARKER} HTTP/1.1\r\n{MARKER}\r\n\r\n")),
+        ),
+        (
+            "400",
+            raw(format!(
+                "GET / HTTP/1.1\r\nContent-Length: {MARKER}\r\n\r\n"
+            )),
+        ),
+    ];
+    let mut ports = Vec::new();
+    for (status, bytes) in &requests {
+        let (port, answer) = send(server.address, bytes, false);
+        let expected = format!("HTTP/1.1 {status}");
+        assert!(answer.starts_with(&expected), "{status}: {answer}");
+        ports.push(port);
+    }
+    // Far more than the server reads: the connection may be reset before its
+    // answer arrives.
+    let endless = ask(format!("GET /{MARKER}{far_too_long}"));
+    ports.push(send(server.address, &endless, false).0);
+    // Cut off in the headers, and in the body.
+    for cut in [
+        format!("GET /{MARKER} HTTP/1.1\r\nCookie: {MARKER}"),
+        format!("POST /{MARKER} HTTP/1.1\r\nContent-Length: 999\r\n\r\n{MARKER}"),
+        format!("GET /{MARKER} HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{MARKER}\r\n"),
+    ] {
+        ports.push(send(server.address, cut.as_bytes(), true).0);
+    }
+    assert_eq!(server.get("/api/health").0, 200);
+
+    let (_, log) = server.stop();
+
+    // The requests were logged, so their absence below means something.
+    for line in [
+        "GET /api/health 200 ",
+        "GET (page) ",
+        "GET (unknown) 404 ",
+        "POST /api/health 405 ",
+        "(other) (page) 405 ",
+    ] {
+        assert!(log.contains(line), "{line}: {log}");
+    }
+    assert!(!log.to_lowercase().contains(MARKER), "{log}");
+    for port in ports {
+        assert!(!log.contains(&format!("127.0.0.1:{port}")), "{port}: {log}");
+    }
+}
+
+#[test]
+fn an_unusable_log_setting_stops_the_start() {
+    let folder = tempfile::tempdir().unwrap();
+
+    let mut server = program()
+        .args(["serve", "--listen", "127.0.0.1:0", "--data"])
+        .arg(folder.path())
+        .env("RITOURNELLE_LOG", "loud")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let status = wait(&mut server);
+
+    assert!(!status.success());
+    let mut message = String::new();
+    let mut errors = server.stderr.take().unwrap();
+    errors.read_to_string(&mut message).unwrap();
+    assert!(message.contains("RITOURNELLE_LOG"), "{message}");
+    assert!(message.contains("info,hyper=debug"), "{message}");
 }

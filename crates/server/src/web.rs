@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::future::Future;
-use std::io::{self, Write};
+use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::pin::pin;
@@ -21,8 +21,10 @@ use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use rust_embed::RustEmbed;
 use tokio::net::TcpListener;
+use tracing::{info, warn};
 
 use crate::storage::Storage;
+use crate::{log, protection};
 
 /// How long requests in progress may take once the server was asked to stop.
 const LAST_REQUESTS: Duration = Duration::from_secs(5);
@@ -47,10 +49,12 @@ struct App {
 }
 
 pub fn router(storage: Arc<Storage>, page: Page) -> Router {
-    Router::new()
+    let routes = Router::new()
         .route("/api/health", get(health))
         .fallback(other)
-        .with_state(App { storage, page })
+        .with_state(App { storage, page });
+    // The headers last, so that every answer has them.
+    protection::headers(log::requests(routes))
 }
 
 /// How long a client may take to send the headers of a request, and how long a
@@ -75,19 +79,18 @@ pub async fn serve(listen: SocketAddr, storage: Storage) -> Result<()> {
         .await
         .with_context(cannot_listen)?;
     let address = listener.local_addr().with_context(cannot_listen)?;
-    announce(&mut io::stderr(), embedded, address);
+    announce(embedded, address);
     let app = router(Arc::new(storage), embedded);
     answer(listener, app, stop, HEADER_TIME).await;
     Ok(())
 }
 
 /// What the person who runs the server needs to know once it listens.
-fn announce(out: &mut impl Write, page: Page, address: SocketAddr) {
-    // A log that cannot be written is no reason to stop serving.
+fn announce(page: Page, address: SocketAddr) {
     if page("index.html").is_none() {
-        let _ = writeln!(out, "{MISSING_PAGE}");
+        warn!("{MISSING_PAGE}");
     }
-    let _ = writeln!(out, "Listening on http://{address}");
+    info!("Listening on http://{address}");
 }
 
 /// Answers connections until `stop` completes, then lets the requests in
@@ -117,7 +120,7 @@ async fn answer(
         tokio::spawn(connection);
     }
 
-    eprintln!("Stopping.");
+    info!("Stopping.");
     drop(listener);
     // A connection that stays open must not keep the server running.
     let _ = tokio::time::timeout(LAST_REQUESTS, connections.shutdown()).await;
@@ -133,7 +136,7 @@ where
         match accept().await {
             Ok(connection) => return connection,
             Err(error) => {
-                eprintln!(
+                warn!(
                     "Could not accept a connection: {error}. Trying again. If this goes on, \
                      allow more open files or restart the server."
                 );
@@ -186,7 +189,7 @@ async fn health(State(app): State<App>) -> Response {
 async fn other(State(app): State<App>, method: Method, uri: Uri) -> Response {
     let path = uri.path();
     // Never the web page, so that a wrong address is not taken for an answer.
-    if path == "/api" || path.starts_with("/api/") {
+    if is_api(path) {
         return json(StatusCode::NOT_FOUND, r#"{"error":"not_found"}"#);
     }
     if method != Method::GET && method != Method::HEAD {
@@ -216,6 +219,11 @@ async fn other(State(app): State<App>, method: Method, uri: Uri) -> Response {
     }
 }
 
+/// Whether an address belongs to the programming interface, not to the page.
+pub fn is_api(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
+}
+
 fn file(name: &str, content: Cow<'static, [u8]>, cache: &'static str) -> Response {
     let headers = [
         (header::CONTENT_TYPE, content_type(name)),
@@ -224,7 +232,7 @@ fn file(name: &str, content: Cow<'static, [u8]>, cache: &'static str) -> Respons
     (headers, content).into_response()
 }
 
-fn json(status: StatusCode, body: &'static str) -> Response {
+pub fn json(status: StatusCode, body: &'static str) -> Response {
     let headers = [(header::CONTENT_TYPE, "application/json")];
     (status, headers, body).into_response()
 }
@@ -267,7 +275,7 @@ fn only_listed<T>(
 
 #[cfg(test)]
 mod tests {
-    use std::io::Read;
+    use std::io::{Read, Write};
     use std::net::TcpStream;
 
     use axum::body::{Body, to_bytes};
@@ -499,14 +507,18 @@ mod tests {
     #[test]
     fn a_server_without_its_page_says_so_in_the_log() {
         let said = |page: Page| {
-            let mut log = Vec::new();
-            announce(&mut log, page, "127.0.0.1:80".parse().unwrap());
-            String::from_utf8(log).unwrap()
+            let (log, _guard) = crate::log::captured::start("info");
+            announce(page, "127.0.0.1:80".parse().unwrap());
+            log.text()
         };
         let listening = "Listening on http://127.0.0.1:80\n";
 
-        assert_eq!(said(|_| None), format!("{MISSING_PAGE}\n{listening}"));
-        assert_eq!(said(fake_page), listening);
+        let without = said(|_| None);
+        assert!(without.contains(MISSING_PAGE), "{without}");
+        assert!(without.ends_with(listening), "{without}");
+        let with = said(fake_page);
+        assert!(!with.contains(MISSING_PAGE), "{with}");
+        assert!(with.ends_with(listening), "{with}");
     }
 
     /// Short, so that the tests do not take long.

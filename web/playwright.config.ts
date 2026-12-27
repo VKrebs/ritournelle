@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 
-const url = "http://127.0.0.1:4179";
+const url = "http://localhost:4179";
 const program = join(
   import.meta.dirname,
   "..",
@@ -40,7 +40,8 @@ export default defineConfig({
     command: `"${program}" serve`,
     env: {
       RITOURNELLE_DATA: process.env.RITOURNELLE_E2E_DATA,
-      RITOURNELLE_LISTEN: new URL(url).host,
+      // The server takes an address, not a name.
+      RITOURNELLE_LISTEN: `127.0.0.1:${new URL(url).port}`,
     },
     url: `${url}/api/health`,
     // A server left running could serve an older build.
