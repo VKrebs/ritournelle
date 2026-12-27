@@ -55,6 +55,8 @@ Every change goes through a pull request; `main` accepts nothing else. The steps
 
 Tests come first: write a test, see it fail, then write the code. The exceptions are configuration and purely visual styling. They get automated checks instead.
 
+Commits follow [Conventional Commits](https://www.conventionalcommits.org) in their short form: one line such as `fix(web): catch errors when calling rules`, without a body or footer. The title of a pull request has the same form, because it becomes the commit on `main`.
+
 ## Rules of the project
 
 - **Texts only in translation files.** Every text that people see is there, in English and French, never in the code. The translation files do not exist yet: the first page still has its English text in the code.

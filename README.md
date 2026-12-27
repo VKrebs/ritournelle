@@ -29,7 +29,7 @@ Changes are large, so each numbered group of tasks in `tasks.md` gets its own pl
 
 1. **Start** a branch named after the change and the group, such as `add-app-foundation-1`.
 2. **Plan** with the Superpowers skill `writing-plans`, from the change's specs, design and tasks. The plan goes to `docs/superpowers/plans/` and points to tasks by number instead of repeating requirements.
-3. **Build test-first** with `test-driven-development`: one failing test per scenario, then the least code that passes it, then tidying up. Each commit holds a test and its code.
+3. **Build test-first** with `test-driven-development`: one failing test per scenario, then the least code that passes it, then tidying up. Each commit holds a test and its code, and is [named by convention](CONTRIBUTING.md#how-a-change-is-made).
 4. **Learn something new?** Correct the spec first, in the same branch, then the code.
 5. **Review** with `requesting-code-review` and `verification-before-completion`, tick the tasks that were really verified, and open a pull request.
 6. **Archive** the change with `openspec archive <change>` once all its groups are accepted. Its requirements move to `openspec/specs/`, which always describes the app as built.
