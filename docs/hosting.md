@@ -4,7 +4,7 @@
 
 Ritournelle is young. Today it shows one page with its version, and nothing more: there are no accounts and no chores yet. Installing it is only useful for trying it.
 
-This guide is for a home server, a NAS or a small rented server, and for someone who has used Docker once. Type each command in a terminal on that machine, in the folder `ritournelle`.
+This guide is for a home server, a NAS or a small rented server, and for someone who has used Docker once. Type each command in a terminal on that machine. The installation makes a folder `ritournelle`; type all later commands in it. On Linux or a NAS, if Docker answers `permission denied`, put `sudo` before `docker`, or add your user to the group `docker` (which gives that user full control of the machine).
 
 Ritournelle will need HTTPS, the encrypted form of web addresses (`https://`), for passkeys, for notifications and for use without a connection.
 
@@ -14,6 +14,7 @@ Ritournelle will need HTTPS, the encrypted form of web addresses (`https://`), f
 - Docker Engine 25 or later, with Docker Compose.
 - Git 2.41 or later. The repository uses a newer format (SHA-256), which older versions cannot read.
 - An internet connection to build the program.
+- Memory and disk space to build it. In a trial of the build steps outside Docker, they used up to about 1 GB of memory by themselves, so a small server with 1 GB may not manage it. Disk space was not measured: allow several GB. Images to download, with nothing to build, will come later.
 - About 128 MB of free memory to make or open a backup that has a passphrase.
 - For the installation below: a domain name, such as `chores.example.org`, that leads to your machine, with ports 80 and 443 open to the internet and not used by another program. If you do not have this, read [Without a public address](#without-a-public-address) or [Behind a proxy you already have](#behind-a-proxy-you-already-have) first.
 
@@ -31,17 +32,26 @@ Make your settings file:
 
     cp .env.example .env
 
+### Before you choose the address
+
+**With the steps below, your address becomes publicly known, for good.** As soon as Caddy starts, it asks a public certificate authority for a certificate, the proof of your address that HTTPS needs. Every such certificate is written into public lists (certificate transparency), where anyone can read the name.
+
+To avoid this, do not continue here:
+
+- Use a private network tool: see [Without a public address](#without-a-public-address).
+- Or use a wildcard certificate (one for `*.example.org`, which does not show the name `chores`). This setup cannot get one. You need a proxy that can: see [Behind a proxy you already have](#behind-a-proxy-you-already-have).
+
+### Start
+
 Open `.env` in a text editor and write your address after `DOMAIN=`, without `https://`. It is the only setting that you must give.
 
 Build and start. The first time takes several minutes:
 
     docker compose up --detach --build --wait
 
-Then open `https://` followed by your address in a browser. You see the name Ritournelle and a version number.
+Then open `https://` followed by your address in a browser. You see the name Ritournelle and a version number. The certificate can take a minute.
 
-Two programs now run. `ritournelle` holds your data. `caddy` is a proxy: it stands in front, adds HTTPS, and passes requests on. It gets a certificate, the proof of your address that HTTPS needs, and this can take a minute.
-
-**Your address becomes publicly known.** For a public address, Caddy asks a public certificate authority, and every certificate they issue is written into public lists (certificate transparency). Anyone can read your name there. To avoid this, use a private network tool, or a wildcard certificate (one for `*.example.org`, which does not show the name `chores`) obtained by DNS validation.
+Two programs now run. `ritournelle` holds your data. `caddy` is a proxy: it stands in front, adds HTTPS, and passes requests on.
 
 To see whether both programs run:
 
@@ -55,19 +65,47 @@ To start them again:
 
     docker compose up --detach --wait
 
+### If your data seems gone
+
+Did you rename the folder `ritournelle`? Docker keeps the data in a volume, a storage space that it names after the folder. Under a new name you get a new, empty one. Your data is still in the old one, and `docker volume ls` shows both. To get back, run this in the renamed folder:
+
+    docker compose down
+
+Give the folder its old name again, then start from it:
+
+    docker compose up --detach --wait
+
 ## Without a public address
 
 A home connection often cannot receive visitors from the internet. You have three choices.
 
-**Try it on the machine itself.** Write `DOMAIN=localhost` in `.env` and open `https://localhost` on that machine. Caddy makes a certificate of its own, so the browser warns you.
+**Try it on the machine itself.** Follow [Install](#install) with `DOMAIN=localhost`, and open `https://localhost`. This works only in a browser on that same machine, so not for a NAS or server without a screen. Caddy makes a certificate of its own, so the browser warns you.
 
 **A private network tool.** Such a tool connects your devices to each other, and nobody else. If yours can give your machine an HTTPS address, follow [Behind a proxy you already have](#behind-a-proxy-you-already-have) and let the tool be that proxy.
 
-**Your own domain with DNS validation.** The certificate authority then checks a record of your domain, instead of visiting your machine. The Caddy of this setup cannot do that as it is: it needs an add-on made for the company that manages your domain. Use a proxy that can, or build Caddy with that add-on, following Caddy's documentation.
+**Your own domain with DNS validation.** The certificate authority then checks a record of your domain, instead of visiting your machine. The Caddy of this setup cannot do that. Use a proxy that can, as described next.
 
 ## Behind a proxy you already have
 
-Your proxy must reach port 8080 of Ritournelle, and Caddy must not start. Make a file named `compose.override.yaml` next to `compose.yaml`, with this in it:
+Here your proxy adds HTTPS, and Caddy must not start. If you already started Caddy, first remove the running programs. Your data stays:
+
+    docker compose down
+
+**1. Get the files,** if you do not have them yet:
+
+    git clone https://github.com/VKrebs/ritournelle
+
+Go into the folder:
+
+    cd ritournelle
+
+Make your settings file:
+
+    cp .env.example .env
+
+In `.env`, write the address that your proxy serves after `DOMAIN=`. Only Caddy uses it, but Docker Compose asks for it.
+
+**2. Say where your proxy is.** Make a file named `compose.override.yaml` next to `compose.yaml`. Docker Compose reads it by itself. For a proxy that runs on this same machine, outside Docker, write this in it:
 
     services:
       ritournelle:
@@ -76,22 +114,37 @@ Your proxy must reach port 8080 of Ritournelle, and Caddy must not start. Make a
       caddy:
         profiles: [unused]
 
-Docker Compose reads this file by itself. All the commands of this guide then work as written, without Caddy. `.env` must still give `DOMAIN`.
+For a proxy on another machine, replace `127.0.0.1` with the address of this machine on your home network, such as `192.168.1.10`. Never write `"8080:8080"` alone: that opens the port on every network of the machine, and ports published by Docker usually pass by its firewall. Port 8080 speaks plain HTTP, without encryption: never open it to the internet.
 
-`127.0.0.1` lets only programs on the same machine reach the port. If your proxy runs elsewhere, another machine or another container, change this so that it can reach the port. Port 8080 speaks plain HTTP: never open it to the internet.
+For a proxy in another container on this machine, publish no port. Put both on one Docker network instead, with this in the file. Replace `proxy` with the name of your proxy's network, which `docker network ls` shows:
 
-Set up your proxy like this:
+    services:
+      ritournelle:
+        networks: [default, proxy]
+      caddy:
+        profiles: [unused]
+    networks:
+      proxy:
+        external: true
+
+**3. Start:**
+
+    docker compose up --detach --build --wait
+
+**4. Set up your proxy.** It passes requests to `127.0.0.1:8080`, to port 8080 of the home network address, or to `ritournelle:8080` for a proxy in a container. Then open `https://` followed by your address.
 
 - It serves HTTPS.
 - It gives Ritournelle an address of its own, not a folder such as `/chores` of another site.
 - It closes an idle connection to Ritournelle after less than 10 seconds. Ritournelle closes it at 10 seconds, and a proxy that still uses it then shows errors.
 - If you want the same privacy as with Caddy here, it keeps no access log, the list of who asked for what.
 
+All the other commands of this guide work as written, without Caddy.
+
 ## Back up
 
 The backup holds your data in one file. First protect it: open `.env`, remove the `#` before `RITOURNELLE_BACKUP_PASSPHRASE`, and write a passphrase between the single quotes. Choose several words, since a short passphrase can be guessed. Do not use the character `'` in it.
 
-**If you lose the passphrase, nobody can open your backups. Nobody can help.** Keep it somewhere else than the backups.
+**If you lose the passphrase, nobody can open your backups. Nobody can help.** Keep a copy of it away from this machine: if the machine dies, `.env` is lost with it. Do not keep that copy together with the backups.
 
 Without a passphrase, the backup is not protected: anyone who gets the file can read the data.
 
@@ -99,21 +152,27 @@ After any change to `.env`, apply it. Without this step, the program keeps the o
 
     docker compose up --detach --wait
 
+**On Windows,** PowerShell has no `<`, and may change what passes through `>`: an old version ruins a backup while the program reports success. So each command here with `>` or `<` is followed by the one to use on Windows instead.
+
 Make the backup. The server can keep running:
 
     docker compose exec -T ritournelle ritournelle backup - > home.backup
+
+On Windows:
+
+    cmd /c "docker compose exec -T ritournelle ritournelle backup - > home.backup"
 
 It worked only if you read `The backup is complete`. If you also read `It is not protected`, the passphrase was not used.
 
 Give every backup a new name, such as `home-2027-03-01.backup`: the `>` replaces a file that has the same name, even when the backup then fails. Copy the file away from this machine.
 
-On Windows, PowerShell can damage the file, so use this instead:
-
-    cmd /c "docker compose exec -T ritournelle ritournelle backup - > home.backup"
-
 If the server is stopped, `exec` does not work. Use this:
 
     docker compose run --rm -T ritournelle backup - > home.backup
+
+On Windows:
+
+    cmd /c "docker compose run --rm -T ritournelle backup - > home.backup"
 
 Backups with a passphrase are in the age format, so other age programs can open them too.
 
@@ -129,13 +188,15 @@ On a new installation where the server never started, run:
 
     docker compose run --rm -T ritournelle restore - < home.backup
 
+On Windows:
+
+    cmd /c "docker compose run --rm -T ritournelle restore - < home.backup"
+
 If there is already data, which is the case once the server has started, run this instead. `--replace` first saves a copy of the data that is there:
 
     docker compose run --rm -T ritournelle restore --replace - < home.backup
 
-PowerShell has no `<`, so on Windows use one of these:
-
-    cmd /c "docker compose run --rm -T ritournelle restore - < home.backup"
+On Windows:
 
     cmd /c "docker compose run --rm -T ritournelle restore --replace - < home.backup"
 
@@ -149,7 +210,7 @@ To check, open `https://` followed by your address and `/api/health`. It shows `
 
 An older version of Ritournelle does not open data of a newer one.
 
-`--replace` leaves a file named `before-restore-…` with the data that was there. If that data was damaged, its files are kept as they were, with `-damaged` in their names. A damaged copy cannot be restored as it is; keep it if someone may try to recover something from it.
+`--replace` leaves a file named `before-restore-…` with the data that was there. If you restored the wrong backup, see [Safety copies](#safety-copies).
 
 ### Move to another machine
 
@@ -165,7 +226,7 @@ Then delete the data:
 
     docker volume rm ritournelle_data
 
-The data is in a volume, a storage space that Docker manages. Its name starts with the name of the folder. If you renamed the folder, find the name with `docker volume ls`, and use it wherever this guide says `ritournelle_data`.
+If your folder has another name, so has the volume: find it with `docker volume ls`, and use it wherever this guide says `ritournelle_data`.
 
 ## Upgrade
 
@@ -203,9 +264,9 @@ Build it:
 
     docker compose build
 
-If the log named a `before-upgrade-…` copy and the upgrade succeeded, put that copy back, with its real name. What was entered after the upgrade is then no longer in the data, only in the `before-restore-…` copy that this makes:
+If the upgrade succeeded and made a `before-upgrade-…` copy, put that copy back. The log names it, and so does the [list of copies](#safety-copies). Write its name in place of `FILE`. What was entered after the upgrade is then only in the `before-restore-…` copy that this makes:
 
-    docker compose run --rm -T ritournelle restore --replace /data/before-upgrade-NAME.sqlite
+    docker compose run --rm -T ritournelle restore --replace /data/FILE
 
 Start:
 
@@ -213,17 +274,35 @@ Start:
 
 To upgrade again later, first run `git checkout main`.
 
-### Remove old copies
+## Safety copies
 
-Ritournelle never deletes the `before-upgrade-…` and `before-restore-…` copies. They are not protected by your passphrase, and they use disk space.
+The server saves `before-upgrade-…` before it changes the form of the data, and `restore --replace` saves `before-restore-…`. Ritournelle never deletes them. They are not protected by your passphrase, and they use disk space.
 
 The `ritournelle` image holds only the program, with no tool to list or delete files. Borrow the tools of the Caddy image. This lists what is in the data volume:
 
     docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls -l /copies
 
-This deletes one copy. Replace `NAME` to give the exact name from the list:
+In the commands below, `FILE` stands for a whole name from that list, such as `before-restore-20270301T101500.000Z.sqlite`. Its date and time are in UTC.
 
-    docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine rm /copies/NAME
+### Get back what a restore replaced
+
+Stop the server:
+
+    docker compose stop ritournelle
+
+Put back the copy that the restore named:
+
+    docker compose run --rm -T ritournelle restore --replace /data/FILE
+
+Start:
+
+    docker compose up --detach --wait
+
+This also saves what it replaces, as a new `before-restore-…` copy, so nothing is lost. A copy with `-damaged` in its name cannot be restored as it is; keep it if someone may try to recover something from it.
+
+### Delete a copy
+
+    docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine rm /copies/FILE
 
 Delete only files that start with `before-`. The files that start with `ritournelle.` belong to the data in use.
 

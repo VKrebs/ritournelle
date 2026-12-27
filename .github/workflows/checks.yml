@@ -99,8 +99,8 @@ jobs:
         run: |
           guide() {
             grep -qxF "    $1" docs/hosting.md || { echo "Not in docs/hosting.md: $1"; exit 1; }
-            # NAME in the guide stands for the name of a copy.
-            eval "${1//NAME/${name:-NAME}}"
+            # FILE in the guide stands for the name of a copy.
+            eval "${1//FILE/${file:-FILE}}"
           }
           healthy() {
             curl --insecure --silent --show-error --fail --max-time 10 \
@@ -122,11 +122,16 @@ jobs:
           guide 'docker compose up --detach --wait'
           healthy
           guide 'docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls -l /copies'
-          name=$(docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls /copies \
+          file=$(docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls /copies \
             | grep '^before-restore-')
-          guide 'docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine rm /copies/NAME'
+          # Get back what the restore replaced, then delete that copy.
+          guide 'docker compose stop ritournelle'
+          guide 'docker compose run --rm -T ritournelle restore --replace /data/FILE'
+          guide 'docker compose up --detach --wait'
+          healthy
+          guide 'docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine rm /copies/FILE'
           left=$(docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls /copies)
-          if echo "$left" | grep '^before-restore-'; then echo "The copy is still there."; exit 1; fi
+          if echo "$left" | grep -xF "$file"; then echo "The copy is still there."; exit 1; fi
       - if: failure()
         run: docker compose logs
       - if: always()
