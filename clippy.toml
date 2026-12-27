@@ -1,0 +1,2 @@
+# A test that panics is a failed test, so unwrap() is fine there.
+allow-unwrap-in-tests = true
