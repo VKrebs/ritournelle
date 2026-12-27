@@ -4,6 +4,8 @@ const url = "http://localhost:4179";
 
 export default defineConfig({
   testDir: "e2e",
+  // A forgotten `test.only` would skip the other tests and still pass.
+  forbidOnly: !!process.env.CI,
   use: {
     baseURL: url,
     // An installed browser, where Playwright's own cannot be downloaded.
