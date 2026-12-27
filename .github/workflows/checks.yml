@@ -93,6 +93,40 @@ jobs:
             echo "The log of the proxy shows a visitor."
             exit 1
           fi
+      # The commands of docs/hosting.md. guide() fails when one is not in the guide
+      # word for word, so that the guide and what is tried here stay the same.
+      - name: Back up, delete the data and restore, as the guide says
+        run: |
+          guide() {
+            grep -qxF "    $1" docs/hosting.md || { echo "Not in docs/hosting.md: $1"; exit 1; }
+            # NAME in the guide stands for the name of a copy.
+            eval "${1//NAME/${name:-NAME}}"
+          }
+          healthy() {
+            curl --insecure --silent --show-error --fail --max-time 10 \
+              --retry 10 --retry-delay 1 --retry-all-errors https://localhost/api/health
+          }
+          echo "RITOURNELLE_BACKUP_PASSPHRASE='only for this check'" >> .env
+          guide 'docker compose up --detach --wait'
+          guide 'docker compose exec -T ritournelle ritournelle backup - > home.backup'
+          test "$(head -n 1 home.backup)" = age-encryption.org/v1
+          guide 'docker compose stop ritournelle'
+          guide 'docker compose down'
+          guide 'docker volume rm ritournelle_data'
+          guide 'docker compose run --rm -T ritournelle restore - < home.backup'
+          guide 'docker compose up --detach --wait'
+          healthy
+          # Once more over the data that is now there, which leaves a copy of it.
+          guide 'docker compose stop ritournelle'
+          guide 'docker compose run --rm -T ritournelle restore --replace - < home.backup'
+          guide 'docker compose up --detach --wait'
+          healthy
+          guide 'docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls -l /copies'
+          name=$(docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls /copies \
+            | grep '^before-restore-')
+          guide 'docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine rm /copies/NAME'
+          left=$(docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls /copies)
+          if echo "$left" | grep '^before-restore-'; then echo "The copy is still there."; exit 1; fi
       - if: failure()
         run: docker compose logs
       - if: always()

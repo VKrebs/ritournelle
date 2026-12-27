@@ -4,17 +4,17 @@
 
 - [x] 1.1 Create the Rust workspace (`core`, `server`) and the `web` project; verify that one documented command builds all three
 - [x] 1.2 Compile `core` to WebAssembly and call one function from `web`; verify that a test gets the same result natively and in a browser
-- [ ] 1.3 Set up continuous checks for formatting, linting, tests and WebAssembly size; verify that a deliberate failure of each blocks a merge
+- [x] 1.3 Set up continuous checks for formatting, linting, tests and WebAssembly size; verify that a deliberate failure of each blocks a merge
 - [x] 1.4 Add the AGPL-3.0 license and a contributor guide on what belongs in `core`, `server` and `web` and on writing tests first; verify that a new checkout builds by following it
 
 ## 2. Server and hosting
 
-- [ ] 2.1 Serve the built interface and a health address from the server; verify with an integration test
-- [ ] 2.2 Add the SQLite storage layer with ordered data upgrades and a copy taken first; verify success and failure cases with tests
-- [ ] 2.3 Add backup and restore commands with an optional passphrase; verify that a backup taken during writes restores on an empty server, and that a protected one is unreadable without its passphrase
-- [ ] 2.4 Build images for both processor types and a Docker example with a reverse proxy; verify a fresh installation on each
-- [ ] 2.5 Send the content security policy and keep personal data out of the log; verify that every screen contacts only the server, and that requests leave no address or secret in the log
-- [ ] 2.6 Document installation, HTTPS options, upgrades and backup; verify by following it from an empty machine
+- [x] 2.1 Serve the built interface and a health address from the server; verify with an integration test
+- [x] 2.2 Add the SQLite storage layer with ordered data upgrades and a copy taken first; verify success and failure cases with tests
+- [x] 2.3 Add backup and restore commands with an optional passphrase; verify that a backup taken during writes restores on an empty server, and that a protected one is unreadable without its passphrase
+- [x] 2.4 Build images for both processor types and a Docker example with a reverse proxy; verify a fresh installation on each
+- [x] 2.5 Send the content security policy and keep personal data out of the log; verify that every screen contacts only the server, and that requests leave no address or secret in the log
+- [x] 2.6 Document installation, HTTPS options, upgrades and backup; verify by following it from an empty machine
 
 ## 3. Interface shell
 

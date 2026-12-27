@@ -9,6 +9,8 @@ services:
     environment:
       # Passed on only when .env sets it: an empty passphrase is an error.
       - RITOURNELLE_BACKUP_PASSPHRASE
+      # Passed on only when .env sets it.
+      - RITOURNELLE_LOG
     volumes:
       - data:/data
 
