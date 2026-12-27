@@ -11,12 +11,16 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-clap.workspace = true
+axum.workspace = true
+clap = { workspace = true, features = ["env"] }
 ritournelle-core.workspace = true
+rust-embed.workspace = true
 rusqlite.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+tower.workspace = true
 
 [lints]
 workspace = true

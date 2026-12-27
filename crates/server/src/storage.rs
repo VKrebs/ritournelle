@@ -37,13 +37,11 @@ pub struct Storage {
 
 impl Storage {
     /// Creates the folder when missing and brings its data up to date.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by `serve`"))]
     pub fn open(folder: &Path) -> Result<Self> {
         open_with(folder, STEPS)
     }
 
     /// Whether the database answers.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by `health`"))]
     pub fn is_well(&self) -> bool {
         // A panic elsewhere cannot leave a connection half-changed: SQLite
         // rolls back what was not committed.
@@ -54,6 +52,15 @@ impl Storage {
         connection
             .query_row("SELECT id FROM server", [], |_| Ok(()))
             .is_ok()
+    }
+}
+
+#[cfg(test)]
+impl Storage {
+    /// Makes the database stop answering, for tests of what happens then.
+    pub fn break_database(&self) {
+        let connection = self.connection.lock().unwrap();
+        connection.execute_batch("DROP TABLE server").unwrap();
     }
 }
 

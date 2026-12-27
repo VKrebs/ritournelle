@@ -11,10 +11,14 @@ publish = false
 [workspace.dependencies]
 ritournelle-core = { path = "crates/core" }
 anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 clap = { version = "4", features = ["derive"] }
 flate2 = "1"
+rust-embed = "8"
 rusqlite = { version = "0.44", features = ["bundled"] }
 tempfile = "3"
+tokio = "1"
+tower = { version = "0.5", features = ["util"] }
 wasm-bindgen = "=0.2.131"
 
 [workspace.lints.rust]
