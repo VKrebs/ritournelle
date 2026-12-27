@@ -5,7 +5,7 @@ mod wasm;
 
 /// The version of these rules, so that a program can tell which ones it runs.
 pub fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+  env!("CARGO_PKG_VERSION")
 }
 
 #[cfg(test)]
