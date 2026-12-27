@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 
 const DATABASE: &str = "ritournelle.sqlite";
 const LOCK: &str = "ritournelle.lock";
@@ -99,7 +99,8 @@ fn open_copying_with(
         let saved = if done == 0 {
             None
         } else {
-            let target = safety_copy_path(folder, &format!("before-upgrade-{done}"))?;
+            let purpose = format!("before-upgrade-{done}");
+            let target = safety_copy_path(folder, &purpose)?;
             copy(&database, &target).with_context(|| {
                 format!(
                     "Could not save a copy of the data before upgrading it, so nothing was \
@@ -108,7 +109,7 @@ fn open_copying_with(
                     folder.display()
                 )
             })?;
-            Some(target)
+            Some(reuse_identical(folder, &purpose, target))
         };
         upgrade(&mut connection, &steps[done..], steps.len()).with_context(|| match &saved {
             Some(copy) => format!(
@@ -126,6 +127,40 @@ fn open_copying_with(
         connection: Mutex::new(connection),
         _lock: lock,
     })
+}
+
+/// Removes a new safety copy when an earlier one for the same purpose holds the
+/// same bytes, and gives that one instead. A server that is restarted again and
+/// again after a failed upgrade would otherwise fill the disk.
+fn reuse_identical(folder: &Path, purpose: &str, new: PathBuf) -> PathBuf {
+    match identical_copy(folder, purpose, &new) {
+        Some(earlier) => {
+            // One copy too many does no harm if it cannot be removed.
+            let _ = fs::remove_file(&new);
+            earlier
+        }
+        None => new,
+    }
+}
+
+/// Whatever cannot be read counts as different, so that nothing is lost.
+fn identical_copy(folder: &Path, purpose: &str, new: &Path) -> Option<PathBuf> {
+    let prefix = format!("{purpose}-");
+    let size = fs::metadata(new).ok()?.len();
+    let content = fs::read(new).ok()?;
+    fs::read_dir(folder)
+        .ok()?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            let name = path.file_name().and_then(|name| name.to_str());
+            name.is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".sqlite"))
+        })
+        .filter(|path| path != new)
+        .find(|path| {
+            // The size first, to read only what can match.
+            fs::metadata(path).is_ok_and(|other| other.len() == size)
+                && fs::read(path).is_ok_and(|other| other == content)
+        })
 }
 
 /// Keeps a second server, or a restore, away from the folder while the returned
@@ -160,6 +195,16 @@ pub fn copy_database(source: &Path, target: &Path) -> Result<()> {
     let mut partial = target.as_os_str().to_owned();
     partial.push(".partial");
     let partial = PathBuf::from(partial);
+    // What is in the way of the temporary file is removed below. Resolved, as
+    // one file can be written in several ways.
+    let resolved = fs::canonicalize(source).ok();
+    if resolved.is_some() && resolved == fs::canonicalize(&partial).ok() {
+        bail!(
+            "{} is where the copy to {} would be written first. Choose another file name.",
+            source.display(),
+            target.display()
+        );
+    }
     let cannot_create = || {
         format!(
             "Could not create {}. Check the path and its permissions.",
@@ -259,13 +304,17 @@ pub fn safety_copy_path(folder: &Path, purpose: &str) -> Result<PathBuf> {
 
 /// How many upgrade steps a database has been through; 0 for an empty one.
 fn upgrades_done(connection: &Connection, file: &Path, known: usize) -> Result<usize> {
-    let number = |query| connection.query_row(query, [], |row| row.get::<_, i64>(0));
-    // The first read fails on a file that is not a database at all.
-    let id = number("PRAGMA application_id").with_context(|| not_ours(file))?;
-    let version = number("PRAGMA user_version").with_context(|| not_ours(file))?;
-    let empty = id == 0
-        && version == 0
-        && number("SELECT count(*) FROM sqlite_schema").with_context(|| not_ours(file))? == 0;
+    let number = |query| {
+        connection
+            .query_row(query, [], |row| row.get::<_, i64>(0))
+            .map_err(|error| {
+                let message = read_failure(file, &error);
+                anyhow::Error::new(error).context(message)
+            })
+    };
+    let id = number("PRAGMA application_id")?;
+    let version = number("PRAGMA user_version")?;
+    let empty = id == 0 && version == 0 && number("SELECT count(*) FROM sqlite_schema")? == 0;
     if id != APPLICATION_ID && !empty {
         bail!(not_ours(file));
     }
@@ -274,6 +323,23 @@ fn upgrades_done(connection: &Connection, file: &Path, known: usize) -> Result<u
         _ => bail!(
             "{} was written by a newer version of Ritournelle. Start that version, or a later \
              one.",
+            file.display()
+        ),
+    }
+}
+
+/// What to tell the owner when a database cannot be read. Calling our own data
+/// foreign could make them move or delete it, so only SQLite's word counts.
+fn read_failure(file: &Path, error: &rusqlite::Error) -> String {
+    match error.sqlite_error_code() {
+        Some(ErrorCode::NotADatabase) => not_ours(file),
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => format!(
+            "Another program is using {}. Stop that program, then try again.",
+            file.display()
+        ),
+        _ => format!(
+            "{} cannot be read or written. Check its permissions, the free disk space and the \
+             disk itself.",
             file.display()
         ),
     }
@@ -701,6 +767,109 @@ mod tests {
         let error = check_database(&file).unwrap_err().to_string();
 
         assert!(error.contains("not a Ritournelle database"), "{error}");
+    }
+
+    #[test]
+    fn a_locked_database_is_not_called_foreign() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        drop(Storage::open(folder).unwrap());
+        let other = database(folder);
+        other
+            .execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;")
+            .unwrap();
+        let file = folder.join(DATABASE);
+        let connection = connect(&file, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+        // No need to wait for a lock that will not be released.
+        connection.busy_timeout(Duration::ZERO).unwrap();
+
+        let error = upgrades_done(&connection, &file, STEPS.len()).unwrap_err();
+
+        let error = format!("{error:#}");
+        assert!(!error.contains("not a Ritournelle database"), "{error}");
+        assert!(error.contains("Another program is using"), "{error}");
+        assert!(error.contains("Stop that program"), "{error}");
+    }
+
+    #[test]
+    fn only_sqlite_saying_so_makes_a_file_foreign() {
+        use rusqlite::ffi;
+
+        let say = |code| {
+            let error = rusqlite::Error::SqliteFailure(ffi::Error::new(code), None);
+            read_failure(Path::new("data.sqlite"), &error)
+        };
+
+        assert!(say(ffi::SQLITE_NOTADB).contains("not a Ritournelle database"));
+        for busy in [ffi::SQLITE_BUSY, ffi::SQLITE_LOCKED] {
+            assert!(say(busy).contains("Another program is using"));
+        }
+        for other in [ffi::SQLITE_IOERR, ffi::SQLITE_FULL, ffi::SQLITE_CANTOPEN] {
+            let message = say(other);
+            assert!(message.contains("cannot be read or written"), "{message}");
+            assert!(message.contains("disk space"), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_copy_never_removes_its_source() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        drop(Storage::open(folder).unwrap());
+        let source = folder.join("copy.sqlite.partial");
+        fs::rename(folder.join(DATABASE), &source).unwrap();
+        fs::create_dir(folder.join("other")).unwrap();
+        // The same file, written another way.
+        let roundabout = folder.join("other/../copy.sqlite.partial");
+
+        for source_as_given in [&source, &roundabout] {
+            let error = copy_database(source_as_given, &folder.join("copy.sqlite"))
+                .unwrap_err()
+                .to_string();
+
+            assert!(error.contains("Choose another file name"), "{error}");
+            check_database(&source).unwrap();
+        }
+    }
+
+    /// Opens a folder of one step with an upgrade that fails; gives the message.
+    fn fail_to_upgrade(folder: &Path) -> String {
+        // Copies are named by their time, to the millisecond.
+        std::thread::sleep(Duration::from_millis(5));
+        message(open_with(folder, &[STEPS[0], "this is not SQL;"]))
+    }
+
+    #[test]
+    fn failing_again_on_unchanged_data_adds_no_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        drop(open_with(folder, &one_step()).unwrap());
+
+        let first = fail_to_upgrade(folder);
+        let second = fail_to_upgrade(folder);
+
+        let copies = safety_copies(folder);
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert!(first.contains(&copies[0]), "{first}");
+        assert!(second.contains(&copies[0]), "{second}");
+    }
+
+    #[test]
+    fn failing_again_on_changed_data_keeps_both_copies() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        drop(open_with(folder, &one_step()).unwrap());
+
+        let first = fail_to_upgrade(folder);
+        database(folder)
+            .execute("UPDATE server SET created_at = 7", [])
+            .unwrap();
+        let second = fail_to_upgrade(folder);
+
+        let copies = safety_copies(folder);
+        assert_eq!(copies.len(), 2, "{copies:?}");
+        assert!(first.contains(&copies[0]), "{first}");
+        assert!(second.contains(&copies[1]), "{second}");
     }
 
     #[cfg(unix)]
