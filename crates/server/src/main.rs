@@ -1,3 +1,5 @@
+mod storage;
+
 use clap::Parser;
 
 /// Household chores tracker server.

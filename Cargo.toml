@@ -10,8 +10,11 @@ publish = false
 
 [workspace.dependencies]
 ritournelle-core = { path = "crates/core" }
+anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 flate2 = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+tempfile = "3"
 wasm-bindgen = "=0.2.131"
 
 [workspace.lints.rust]
