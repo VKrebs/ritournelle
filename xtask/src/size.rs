@@ -6,7 +6,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 
 /// The most bytes that browsers may have to download, after gzip.
-pub const BUDGET: u64 = 150_000;
+pub const BUDGET: u64 = 1;
 
 /// The number of bytes left after gzip at its highest level.
 pub fn compressed_size(content: &[u8]) -> io::Result<u64> {
