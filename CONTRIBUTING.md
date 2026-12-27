@@ -1,0 +1,62 @@
+# Contributing to Ritournelle
+
+## What goes where
+
+| Folder | Holds | Never holds |
+|---|---|---|
+| `crates/core` | Domain rules and encryption, for the server and, as WebAssembly, for the browser | Input or output, a clock, its own randomness |
+| `crates/server` | The `ritournelle` program: HTTP, storage (all queries in one module), sign-in, notifications | A domain rule of its own, household content it can read |
+| `web` | The interface, in TypeScript and React | A domain rule, files loaded from another site |
+| [`openspec`](openspec) | What to build: proposals, requirements, designs and tasks | Code, implementation plans |
+
+The build commands are in `xtask`. They are written in Rust, so that they work on Windows, macOS and Linux.
+
+## Set up
+
+Install:
+
+- Git.
+- Rust, through [rustup](https://rustup.rs). `rust-toolchain.toml` then picks the exact version and the browser target by itself.
+- A C linker, which Rust needs: `gcc` on Linux, the Xcode command line tools on macOS, the Visual Studio Build Tools on Windows.
+- [Node.js](https://nodejs.org) 22.12 or later. It comes with `npm`.
+
+Then, in the folder of your copy of the repository, install `wasm-bindgen`:
+
+    cargo install --locked wasm-bindgen-cli --version 0.2.131
+
+Its version must be the one of `wasm-bindgen` in `Cargo.lock`. If that version changes, the build stops and prints the right command.
+
+## Build and check
+
+Build first. This also installs the packages of `web` and generates the package that the web page imports. The web scripts (`npm --prefix web run …`) fail without it.
+
+    cargo xtask build
+
+The checks include browser tests, which need Chromium. Download it once, after the first build:
+
+    cd web
+    npx playwright install chromium
+    cd ..
+
+On Linux, if the browser then lacks system libraries, add `--with-deps` to the `npx` command. To use an installed Chrome instead, skip the download and set the environment variable `CHROME_PATH` to the Chrome program file.
+
+Run every check that a pull request must pass:
+
+    cargo xtask check
+
+It ends with `All checks passed`. To fix the formatting:
+
+    cargo fmt
+    npm --prefix web run format
+
+## How a change is made
+
+Every change goes through a pull request; `main` accepts nothing else. The steps are in [How a change is built](README.md#how-a-change-is-built).
+
+Tests come first: write a test, see it fail, then write the code. The exceptions are configuration and purely visual styling. They get automated checks instead.
+
+## Rules of the project
+
+- **Texts only in translation files.** Every text that people see is there, in English and French, never in the code. The translation files do not exist yet: the first page still has its English text in the code.
+- **Tell the truth on "What this server knows".** This page of the app says what the server can learn. A change that alters what the server learns updates the page too.
+- **Never edit a released data upgrade.** Servers have already run it. Add a new upgrade instead.

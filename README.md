@@ -2,7 +2,7 @@
 
 Ritournelle is a household chores tracker that keeps rare chores from being forgotten, shares effort fairly and visibly, and keeps a history of what was done. What a household writes is encrypted on its devices; the server cannot read it. Open source (AGPL-3.0), self-hosted, in English and French.
 
-This folder holds the agreed requirements in [OpenSpec](https://github.com/Fission-AI/OpenSpec) format. No application code exists yet.
+This folder holds the agreed requirements in [OpenSpec](https://github.com/Fission-AI/OpenSpec) format. The code so far is the build and a first page that shows the version; there are no features yet. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and check it.
 
 ## Build order
 

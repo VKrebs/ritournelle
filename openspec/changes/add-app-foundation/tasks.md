@@ -2,10 +2,10 @@
 
 ## 1. Repository and build
 
-- [ ] 1.1 Create the Rust workspace (`core`, `server`) and the `web` project; verify that one documented command builds all three
-- [ ] 1.2 Compile `core` to WebAssembly and call one function from `web`; verify that a test gets the same result natively and in a browser
+- [x] 1.1 Create the Rust workspace (`core`, `server`) and the `web` project; verify that one documented command builds all three
+- [x] 1.2 Compile `core` to WebAssembly and call one function from `web`; verify that a test gets the same result natively and in a browser
 - [ ] 1.3 Set up continuous checks for formatting, linting, tests and WebAssembly size; verify that a deliberate failure of each blocks a merge
-- [ ] 1.4 Add the AGPL-3.0 license and a contributor guide on what belongs in `core`, `server` and `web` and on writing tests first; verify that a new checkout builds by following it
+- [x] 1.4 Add the AGPL-3.0 license and a contributor guide on what belongs in `core`, `server` and `web` and on writing tests first; verify that a new checkout builds by following it
 
 ## 2. Server and hosting
 
