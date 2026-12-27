@@ -23,13 +23,6 @@ fn starts_answers_and_stops_cleanly() {
     let json = ("content-type".to_owned(), "application/json".to_owned());
     assert!(headers.contains(&json), "{headers:?}");
     assert_eq!(body, r#"{"status":"ok"}"#);
-    // The page may not be built, but no file outside it is ever sent.
-    for path in ["/../Cargo.toml", "/..%2fpackage.json", "//etc/passwd"] {
-        let (_, _, body) = server.get(path);
-        assert!(!body.contains("[package]"), "{path}: {body}");
-        assert!(!body.contains("devDependencies"), "{path}: {body}");
-        assert!(!body.contains("root:"), "{path}: {body}");
-    }
     #[cfg(unix)]
     {
         let asked = Instant::now();

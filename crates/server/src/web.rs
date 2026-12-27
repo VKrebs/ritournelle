@@ -2,9 +2,10 @@
 
 use std::borrow::Cow;
 use std::future::Future;
-use std::io;
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::Path;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,9 +15,12 @@ use axum::extract::State;
 use axum::http::{Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use hyper::server::conn::http1;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::server::graceful::GracefulShutdown;
+use hyper_util::service::TowerToHyperService;
 use rust_embed::RustEmbed;
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
 
 use crate::storage::Storage;
 
@@ -49,6 +53,13 @@ pub fn router(storage: Arc<Storage>, page: Page) -> Router {
         .with_state(App { storage, page })
 }
 
+/// How long a client may take to send the headers of a request, and how long a
+/// connection may stay idle between two.
+const HEADER_TIME: Duration = Duration::from_secs(10);
+
+/// How long to wait before accepting again after a failure.
+const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
+
 /// Serves until the program is asked to stop.
 #[tokio::main]
 pub async fn serve(listen: SocketAddr, storage: Storage) -> Result<()> {
@@ -64,28 +75,71 @@ pub async fn serve(listen: SocketAddr, storage: Storage) -> Result<()> {
         .await
         .with_context(cannot_listen)?;
     let address = listener.local_addr().with_context(cannot_listen)?;
-    if embedded("index.html").is_none() {
-        eprintln!("{MISSING_PAGE}");
-    }
-    eprintln!("Listening on http://{address}");
+    announce(&mut io::stderr(), embedded, address);
+    let app = router(Arc::new(storage), embedded);
+    answer(listener, app, stop, HEADER_TIME).await;
+    Ok(())
+}
 
-    let (stopping, stopped) = oneshot::channel();
-    let server = axum::serve(listener, router(Arc::new(storage), embedded)).with_graceful_shutdown(
-        async move {
-            stop.await;
-            eprintln!("Stopping.");
-            // Fails only if nobody waits any more.
-            let _ = stopping.send(());
-        },
-    );
+/// What the person who runs the server needs to know once it listens.
+fn announce(out: &mut impl Write, page: Page, address: SocketAddr) {
+    // A log that cannot be written is no reason to stop serving.
+    if page("index.html").is_none() {
+        let _ = writeln!(out, "{MISSING_PAGE}");
+    }
+    let _ = writeln!(out, "Listening on http://{address}");
+}
+
+/// Answers connections until `stop` completes, then lets the requests in
+/// progress finish. This is not `axum::serve`, which has no time limit for a
+/// client that says nothing.
+async fn answer(
+    listener: TcpListener,
+    router: Router,
+    stop: impl Future<Output = ()>,
+    header_time: Duration,
+) {
+    let mut http = http1::Builder::new();
+    // Without a timer, hyper ignores the limit. It runs while hyper waits for a
+    // request, so it also closes a connection that stays idle after an answer.
+    http.timer(TokioTimer::new())
+        .header_read_timeout(header_time);
+    let connections = GracefulShutdown::new();
+    let mut stop = pin!(stop);
+    loop {
+        let (stream, _) = tokio::select! {
+            connection = next_connection(|| listener.accept()) => connection,
+            () = &mut stop => break,
+        };
+        let service = TowerToHyperService::new(router.clone());
+        let connection = connections.watch(http.serve_connection(TokioIo::new(stream), service));
+        // An error here is the client's: it left, or it was too slow.
+        tokio::spawn(connection);
+    }
+
+    eprintln!("Stopping.");
+    drop(listener);
     // A connection that stays open must not keep the server running.
-    let too_long = async {
-        let _ = stopped.await;
-        tokio::time::sleep(LAST_REQUESTS).await;
-    };
-    tokio::select! {
-        served = server => served.context("The server stopped working. Start it again."),
-        () = too_long => Ok(()),
+    let _ = tokio::time::timeout(LAST_REQUESTS, connections.shutdown()).await;
+}
+
+/// The next connection. Accepting can fail, for example when too many files are
+/// open: the pause gives that time to pass instead of trying without rest.
+async fn next_connection<F, T>(mut accept: impl FnMut() -> F) -> T
+where
+    F: Future<Output = io::Result<T>>,
+{
+    loop {
+        match accept().await {
+            Ok(connection) => return connection,
+            Err(error) => {
+                eprintln!(
+                    "Could not accept a connection: {error}. Trying again. If this goes on, \
+                     allow more open files or restart the server."
+                );
+                tokio::time::sleep(ACCEPT_PAUSE).await;
+            }
+        }
     }
 }
 
@@ -191,23 +245,38 @@ fn content_type(name: &str) -> &'static str {
     }
 }
 
-/// A file of the built page. Only a name in its list is read: a debug build
-/// reads from the disk, where another name could lead elsewhere.
+/// A file of the built page.
 fn embedded(name: &str) -> Option<Cow<'static, [u8]>> {
-    if !Built::iter().any(|file| file == name) {
+    only_listed(Built::iter(), name, |name| {
+        Built::get(name).map(|file| file.data)
+    })
+}
+
+/// Reads a file only when its name is in the list: a debug build reads from the
+/// disk, where another name could lead elsewhere.
+fn only_listed<T>(
+    list: impl IntoIterator<Item = Cow<'static, str>>,
+    name: &str,
+    read: impl FnOnce(&str) -> Option<T>,
+) -> Option<T> {
+    if !list.into_iter().any(|file| file == name) {
         return None;
     }
-    Built::get(name).map(|file| file.data)
+    read(name)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+    use std::net::TcpStream;
+
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderMap, Method, Request, StatusCode, header};
     use tempfile::TempDir;
     use tower::ServiceExt;
 
     use super::*;
+    use axum::routing::get as get_route;
 
     const INDEX: &str = "<h1>the app</h1>";
 
@@ -401,17 +470,125 @@ mod tests {
     }
 
     #[test]
-    fn only_files_of_the_built_page_are_read() {
-        // In a debug build the files are read from the disk, where `..` would lead out.
-        for name in [
-            "../package.json",
-            "assets/../index.html",
-            "assets//index.html",
-            "/index.html",
-            "%2e%2e/package.json",
-            "..%2fpackage.json",
-        ] {
-            assert!(embedded(name).is_none(), "{name}");
+    fn only_names_in_the_list_are_read() {
+        let list = || ["index.html", "assets/app.js"].map(Cow::Borrowed);
+        // Reads whatever it is asked for, as a disk would.
+        let read = |name: &str| Some(name.to_owned());
+
+        for name in ["index.html", "assets/app.js"] {
+            assert_eq!(only_listed(list(), name, read).as_deref(), Some(name));
         }
+        for name in [
+            "..",
+            "../secret",
+            "assets/../index.html",
+            "assets//app.js",
+            "/index.html",
+            "/etc/passwd",
+            "%2e%2e/secret",
+            "..%2fsecret",
+            "assets%2fapp.js",
+            "assets\\app.js",
+            "..\\secret",
+            "C:\\secret",
+        ] {
+            assert_eq!(only_listed(list(), name, read), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_server_without_its_page_says_so_in_the_log() {
+        let said = |page: Page| {
+            let mut log = Vec::new();
+            announce(&mut log, page, "127.0.0.1:80".parse().unwrap());
+            String::from_utf8(log).unwrap()
+        };
+        let listening = "Listening on http://127.0.0.1:80\n";
+
+        assert_eq!(said(|_| None), format!("{MISSING_PAGE}\n{listening}"));
+        assert_eq!(said(fake_page), listening);
+    }
+
+    /// Short, so that the tests do not take long.
+    const HEADER_TIME: Duration = Duration::from_millis(300);
+
+    /// Answers with a short time for headers, and a route that takes longer than it.
+    async fn listening() -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let slow = get_route(|| async {
+            tokio::time::sleep(HEADER_TIME * 3).await;
+            "done"
+        });
+        let router = Router::new().route("/slow", slow);
+        tokio::spawn(answer(
+            listener,
+            router,
+            std::future::pending(),
+            HEADER_TIME,
+        ));
+        address
+    }
+
+    /// Sends, then reads until the server closes the connection.
+    fn until_closed(address: SocketAddr, sent: &str) -> String {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(sent.as_bytes()).unwrap();
+        let mut received = String::new();
+        stream
+            .read_to_string(&mut received)
+            .expect("the server did not close the connection");
+        received
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn half_a_request_line_is_disconnected() {
+        let address = listening().await;
+
+        assert_eq!(until_closed(address, "GET /sl"), "");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_idle_connection_is_disconnected() {
+        let address = listening().await;
+
+        // Answered, and then nothing more is asked.
+        let received = until_closed(address, "GET /none HTTP/1.1\r\nHost: x\r\n\r\n");
+
+        assert!(received.starts_with("HTTP/1.1 404 "), "{received}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_answer_is_not_cut() {
+        let address = listening().await;
+        let asked = "GET /slow HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+
+        let received = until_closed(address, asked);
+
+        assert!(received.starts_with("HTTP/1.1 200 "), "{received}");
+        assert!(received.ends_with("done"), "{received}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_accept_is_tried_again_after_a_pause() {
+        let start = tokio::time::Instant::now();
+        let mut failures = 2;
+
+        let connection = next_connection(|| {
+            let outcome = if failures > 0 {
+                failures -= 1;
+                Err(io::Error::other("Too many open files"))
+            } else {
+                Ok("connection")
+            };
+            std::future::ready(outcome)
+        })
+        .await;
+
+        assert_eq!(connection, "connection");
+        assert_eq!(start.elapsed(), ACCEPT_PAUSE * 2);
     }
 }
