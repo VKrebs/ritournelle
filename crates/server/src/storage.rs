@@ -33,7 +33,8 @@ const STEPS: &[&str] = &["CREATE TABLE server (
 
 /// How the names of temporary files begin and end, and what SQLite adds to the
 /// names of the files that it puts beside a database.
-const TEMPORARY_WORK: [&str; 2] = ["backup-", "restore-"];
+const RESTORE: &str = "restore-";
+const TEMPORARY_WORK: [&str; 2] = ["backup-", RESTORE];
 const TEMPORARY_END: &str = ".partial";
 const BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
 
@@ -171,9 +172,28 @@ fn is_unfinished_safety_copy(name: &str) -> bool {
         && name.ends_with(UNFINISHED_SAFETY_COPY)
 }
 
+/// Removes the temporary files of restores that were interrupted, however
+/// young: they hold data that is no longer protected. Only with the folder
+/// locked: every restore makes them under that lock.
+fn remove_unfinished_restores(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        if name
+            .to_str()
+            .is_some_and(|name| name.starts_with(RESTORE) && is_temporary(name))
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Removes what a crash left in a data folder that the caller has locked.
 pub fn tidy(folder: &Path) {
     remove_stale_temporaries(folder);
+    remove_unfinished_restores(folder);
     remove_unfinished_safety_copies(folder);
 }
 
@@ -1657,6 +1677,32 @@ mod tests {
         drop(Storage::open(folder.path()).unwrap());
 
         assert_eq!(files(folder.path()), ["ritournelle.lock", DATABASE]);
+    }
+
+    /// What it leaves holds the data of a backup, no longer protected.
+    #[test]
+    fn a_starting_server_removes_an_interrupted_restore_however_young() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        for end in ["", "-wal", "-shm", "-journal"] {
+            let name = format!("restore-0123456789abcdef.partial{end}");
+            fs::write(folder.join(name), "x").unwrap();
+        }
+        // A backup is made without the lock, so one may still be writing it.
+        let kept = [
+            "backup-0123456789abcdef.partial",
+            "restore-holidays.partial",
+        ];
+        for name in kept {
+            fs::write(folder.join(name), "x").unwrap();
+        }
+
+        drop(Storage::open(folder).unwrap());
+
+        let mut expected = kept.to_vec();
+        expected.extend(["ritournelle.lock", DATABASE]);
+        expected.sort_unstable();
+        assert_eq!(files(folder), expected);
     }
 
     #[test]
