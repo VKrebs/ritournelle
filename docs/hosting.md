@@ -65,16 +65,6 @@ To start them again:
 
     docker compose up --detach --wait
 
-### If your data seems gone
-
-Did you rename the folder `ritournelle`? Docker keeps the data in a volume, a storage space that it names after the folder. Under a new name you get a new, empty one. Your data is still in the old one, and `docker volume ls` shows both. To get back, run this in the renamed folder:
-
-    docker compose down
-
-Give the folder its old name again, then start from it:
-
-    docker compose up --detach --wait
-
 ## Without a public address
 
 A home connection often cannot receive visitors from the internet. You have three choices.
@@ -225,8 +215,6 @@ This cannot be undone. It also deletes the `before-…` copies, but not your bac
 Then delete the data:
 
     docker volume rm ritournelle_data
-
-If your folder has another name, so has the volume: find it with `docker volume ls`, and use it wherever this guide says `ritournelle_data`.
 
 ## Upgrade
 

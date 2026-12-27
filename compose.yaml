@@ -1,7 +1,13 @@
 # Ritournelle behind Caddy, which adds HTTPS. Set the values of .env.example in .env.
+# Without a name of its own, the project is named after the folder, and so are
+# its volumes: renaming the folder would start with no data.
+name: ritournelle
 services:
   ritournelle:
     build: .
+    # As the first process of a container, the program would not notice a stop
+    # during an upgrade: a small first process passes the signal on.
+    init: true
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
