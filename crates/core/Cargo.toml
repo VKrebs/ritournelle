@@ -5,5 +5,16 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+# cdylib for the browser package, rlib for the server.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Off for the server, which needs nothing made for browsers.
+wasm = ["dep:wasm-bindgen"]
+
+[dependencies]
+wasm-bindgen = { workspace = true, optional = true }
+
 [lints]
 workspace = true

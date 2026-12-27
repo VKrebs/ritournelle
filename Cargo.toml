@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 ritournelle-core = { path = "crates/core" }
 clap = { version = "4", features = ["derive"] }
+wasm-bindgen = "=0.2.131"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -23,3 +24,13 @@ unwrap_used = "warn"
 [profile.release]
 lto = "thin"
 strip = "symbols"
+
+# The package that browsers download, so size matters more than speed.
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+# wasm-bindgen reads a section that stripping removes.
+strip = "none"
