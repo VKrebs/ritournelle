@@ -1,3 +1,11 @@
+# These two loggers write what a request holds when it cannot be answered, such
+# as the address of the visitor. Errors about certificates are still shown.
+{
+	log default {
+		exclude http.log.error http.handlers.reverse_proxy
+	}
+}
+
 # Caddy gets a certificate for this address and passes requests on to Ritournelle.
 # Without a `log` directive, it keeps no access log.
 {$DOMAIN} {

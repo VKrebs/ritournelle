@@ -61,12 +61,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # First, so that the steps which show logs and clean up work after any failure.
+      - name: Configure Docker Compose
+        run: echo 'DOMAIN=localhost' > .env
       # For cargo xtask. Installs what rust-toolchain.toml names.
       - run: rustup toolchain install
       - run: docker build --tag ritournelle .
       - run: cargo xtask check-image ritournelle
-      - name: Configure Docker Compose
-        run: echo 'DOMAIN=localhost' > .env
       # For localhost, Caddy makes a certificate of its own, which curl cannot know.
       # It may still be making it when the containers are up, hence the retries.
       - name: Try it with Docker Compose
@@ -75,6 +76,23 @@ jobs:
           page=$(curl --insecure --silent --show-error --fail --max-time 10 \
             --retry 10 --retry-delay 1 --retry-all-errors https://localhost/)
           echo "$page" | grep Ritournelle
+      # With the server stopped, the proxy cannot answer. The marker in the address
+      # and the browser name shows whether the log keeps anything of the request.
+      - name: The proxy logs nothing of a visitor
+        run: |
+          docker compose stop ritournelle
+          status=$(curl --insecure --silent --show-error --max-time 30 --output /dev/null \
+            --write-out '%{http_code}' --user-agent s3cret-marker \
+            'https://localhost/s3cret-marker?s3cret-marker')
+          # Without a failed answer, a log without the marker would prove nothing.
+          test "$status" = 502 || { echo "Expected 502, got $status."; exit 1; }
+          # A moment for the line to reach the log.
+          sleep 2
+          logs=$(docker compose logs caddy)
+          if echo "$logs" | grep -E 's3cret-marker|remote_ip|client_ip'; then
+            echo "The log of the proxy shows a visitor."
+            exit 1
+          fi
       - if: failure()
         run: docker compose logs
       - if: always()

@@ -34,3 +34,10 @@ updates:
       interval: monthly
     commit-message:
       prefix: build
+  # The images that compose.yaml names, which `docker` does not read.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
