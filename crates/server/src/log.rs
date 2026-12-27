@@ -87,11 +87,34 @@ where
 /// Says where the program crashed. Never the message, which may hold what a
 /// request contained.
 fn report_crash(crash: &PanicHookInfo) {
-    let place = crash.location().map(ToString::to_string);
+    let place = crash.location().map(|at| {
+        let file = shorten(at.file());
+        format!("{file}:{}:{}", at.line(), at.column())
+    });
     error!(
         "A crash at {}. Please report this problem.",
         place.as_deref().unwrap_or("an unknown place")
     );
+}
+
+/// A source file as the log names it, the same on every system. The compiler
+/// gives files of libraries with their folder on the machine that built the
+/// program, which may hold a user name.
+fn shorten(file: &str) -> String {
+    let file = file.replace('\\', "/");
+    // From the root, or from a drive such as `C:`.
+    if !file.starts_with('/') && file.get(1..2) != Some(":") {
+        return file;
+    }
+    // A downloaded library: from its own folder, which follows the index's.
+    let library = file
+        .split_once("/registry/src/")
+        .and_then(|(_, rest)| rest.split_once('/'));
+    if let Some((_, library)) = library {
+        return library.to_owned();
+    }
+    let start = file.rfind("/src/").or_else(|| file.rfind('/'));
+    start.map_or(file.as_str(), |at| &file[at + 1..]).to_owned()
 }
 
 /// The answer to a request that crashed, which says nothing of why.
@@ -179,7 +202,10 @@ pub mod captured {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
     use std::panic;
+    use std::process::Command;
+    use std::sync::{Arc, Mutex, PoisonError};
     use std::thread;
 
     use axum::body::{Body, to_bytes};
@@ -212,24 +238,32 @@ mod tests {
         panic!("s3cret-marker")
     }
 
-    /// Reports crashes of this thread as the program does. The hook belongs to
-    /// the whole test process, so other tests keep the one they had.
-    fn report_crashes_of_this_thread() {
+    /// Reports crashes of this thread as the program does, until the returned
+    /// function is called. The hook belongs to the whole test process, so other
+    /// threads keep the one they had, and only one test at a time changes it.
+    fn report_crashes_of_this_thread() -> impl FnOnce() {
+        static CHANGING: Mutex<()> = Mutex::new(());
+        let turn = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
         let this = thread::current().id();
-        let previous = panic::take_hook();
+        let previous = Arc::new(panic::take_hook());
+        let others = previous.clone();
         panic::set_hook(Box::new(move |crash| {
             if thread::current().id() == this {
                 report_crash(crash);
             } else {
-                previous(crash);
+                others(crash);
             }
         }));
+        move || {
+            panic::set_hook(Box::new(move |crash| previous(crash)));
+            drop(turn);
+        }
     }
 
     #[tokio::test]
     async fn a_crash_in_a_request_is_contained() {
         let (log, _guard) = captured::start("trace");
-        report_crashes_of_this_thread();
+        let restore = report_crashes_of_this_thread();
         let router = requests(
             Router::new()
                 .route("/crash", get(crash))
@@ -238,15 +272,74 @@ mod tests {
 
         let (status, kind, body) = ask(&router, "GET", "/crash").await;
         let next = ask(&router, "GET", "/fine").await;
+        // Before the assertions, or a failing one would hide its message.
+        restore();
 
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(kind, "application/json");
         assert_eq!(body, r#"{"error":"internal"}"#);
         assert_eq!(next.0, StatusCode::OK);
         let log = log.text();
-        assert!(log.contains("src/"), "{log}");
+        // The same on every system, so that owners report the same text.
+        assert!(log.contains("at crates/server/src/log.rs:"), "{log}");
         assert!(log.contains("GET /crash 500 "), "{log}");
         assert!(!log.contains("s3cret-marker"), "{log}");
+    }
+
+    #[test]
+    fn starting_the_log_keeps_crash_messages_out() {
+        // The hook and the log are the whole process's, so they are tried in
+        // another one: this test again, which then crashes.
+        const CHILD: &str = "RITOURNELLE_TEST_CRASH";
+        if env::var_os(CHILD).is_some() {
+            start("info").unwrap();
+            panic!("s3cret-marker");
+        }
+        let name = "log::tests::starting_the_log_keeps_crash_messages_out";
+
+        let child = Command::new(env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+
+        assert!(!child.status.success(), "{child:?}");
+        let errors = String::from_utf8(child.stderr).unwrap();
+        assert!(
+            errors.contains("A crash at crates/server/src/log.rs:"),
+            "{errors}"
+        );
+        assert!(!errors.contains("s3cret-marker"), "{errors}");
+    }
+
+    #[test]
+    fn a_place_in_the_code_names_no_folder_of_this_machine() {
+        for (file, shown) in [
+            ("crates/server/src/web.rs", "crates/server/src/web.rs"),
+            (r"crates\server\src\web.rs", "crates/server/src/web.rs"),
+            (
+                "/home/alice/.cargo/registry/src/index.crates.io-1949cf8c/hyper-1.13.1/src/proto/h1/io.rs",
+                "hyper-1.13.1/src/proto/h1/io.rs",
+            ),
+            (
+                r"C:\Users\Alice\.cargo\registry\src\index.crates.io-1949cf8c\hyper-1.13.1\src\lib.rs",
+                "hyper-1.13.1/src/lib.rs",
+            ),
+            (
+                "/home/alice/.cargo/git/checkouts/axum-1a2b/3c4d/axum/src/lib.rs",
+                "src/lib.rs",
+            ),
+            (
+                "/rustc/1a2b3c/library/core/src/slice/index.rs",
+                "src/slice/index.rs",
+            ),
+            (r"D:\Alice\vendor\thing\src\lib.rs", "src/lib.rs"),
+            (r"\\server\Alice\src\lib.rs", "src/lib.rs"),
+            ("/home/alice/generated/table.rs", "table.rs"),
+            (r"C:\Users\Alice\table.rs", "table.rs"),
+        ] {
+            assert_eq!(shorten(file), shown, "{file}");
+        }
     }
 
     #[tokio::test]
