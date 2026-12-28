@@ -339,17 +339,26 @@ for (const [when, cut, mend] of [
   });
 }
 
-test("both choices work without storage until the page closes", async ({ page }) => {
+test("every choice works without storage until the page closes", async ({ page }) => {
   await refuseStorage(page);
   await open(page);
   await spoken(page, "Français").check();
   await country(page).selectOption("US");
+  await page.locator("summary").click();
+  const time = page.getByRole("combobox", { name: "Heure" });
+  await time.selectOption("24");
+  await expect(example(page)).toContainText("14:30");
   await area(page, "Aujourd’hui").click();
   await expect(heading(page)).toHaveText("Aujourd’hui");
   await area(page, "Foyer").click();
   await expect(spoken(page, "Français")).toBeChecked();
   await expect(country(page)).toHaveValue("US");
-  await expect(example(page)).toContainText("12/28/2026");
+  await expect(example(page)).toContainText("12/28/2026, 14:30");
+  // Open, as something is changed.
+  await expect(time).toHaveValue("24");
+  // Given back to the country, although nothing can be removed from the storage.
+  await time.selectOption("");
+  await expect(example(page)).toContainText("12/28/2026, 2:30 PM");
 });
 
 test("on the narrowest phone the list fits its column and is large enough", async ({ page }) => {

@@ -361,9 +361,9 @@ for (const locale of ["en-US", "fr-FR"]) {
   test.describe(`in ${locale}`, () => {
     test.use({ locale });
 
+    // 360 px with text at 100% is in `longer.spec.ts`, with longer texts.
     for (const [width, textSize] of [
       [320, "100%"],
-      [360, "100%"],
       [360, "200%"],
     ] as const) {
       test(`nothing is cut off or scrolls sideways, ${width} px, text at ${textSize}`, async ({

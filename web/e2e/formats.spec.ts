@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { cutChoices } from "./lists.ts";
-import { refuseStorage } from "./storage.ts";
 
 const regions: Record<string, { languages: string[]; firstDay: number; writesLike?: string }> =
   JSON.parse(readFileSync(join(import.meta.dirname, "..", "src", "regions.json"), "utf8"));
@@ -210,20 +209,6 @@ test("personal choices last and reach another tab", async ({ page, context }) =>
   await expect(example(page)).toHaveText(chosen);
   await expect(part(page)).toHaveAttribute("open");
   await expect(list(page, "Numbers")).toHaveValue("point-comma");
-});
-
-test("personal choices work without storage until the page closes", async ({ page }) => {
-  await refuseStorage(page);
-  await openSpain(page);
-  await choose(page, "Time", "2:30 PM");
-  await expect(example(page)).toContainText("2:30 PM");
-  const area = (name: string) => page.getByRole("navigation").getByRole("link", { name });
-  await area("Today").click();
-  await area("Household").click();
-  await expect(list(page, "Time")).toHaveValue("12");
-  await expect(part(page)).toHaveAttribute("open");
-  await choose(page, "Time", "14:30 (same as country)");
-  await expect(example(page)).toHaveText(spain);
 });
 
 test("a kept value that is no choice counts as none", async ({ page }) => {

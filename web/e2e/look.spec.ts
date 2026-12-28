@@ -97,32 +97,33 @@ async function open(page: Page, path: string) {
   });
 }
 
-// Every screen, and what an address without one shows.
+// Every screen, and what an address without one shows. Each is opened once in a language; the display
+// and the width change in place, which is much faster.
 for (const path of [...screenList.map((screen) => screen.path), "/nowhere"]) {
-  for (const display of displays) {
-    for (const [locale, language] of [
-      ["en-US", "en"],
-      ["fr-FR", "fr"],
-    ] as const) {
-      for (const width of [360, 1280]) {
-        test.describe(`in ${locale}, ${display}, ${width} px`, () => {
-          test.use({ colorScheme: display, locale, viewport: { width, height: 800 } });
+  for (const [locale, language] of [
+    ["en-US", "en"],
+    ["fr-FR", "fr"],
+  ] as const) {
+    test.describe(`in ${locale}`, () => {
+      test.use({ locale });
 
-          test(`the look of ${path}, ${display}, ${language}, ${width} px`, async ({
-            page,
-            baseURL,
-          }) => {
-            const fontHosts: string[] = [];
-            page.on("request", (request) => {
-              if (request.resourceType() === "font") {
-                fontHosts.push(new URL(request.url()).host);
-              }
-            });
-            await open(page, path);
+      test(`the look of ${path}, ${language}`, async ({ page, baseURL }) => {
+        const fontHosts: string[] = [];
+        page.on("request", (request) => {
+          if (request.resourceType() === "font") {
+            fontHosts.push(new URL(request.url()).host);
+          }
+        });
+        await open(page, path);
+        for (const width of [360, 1280]) {
+          await page.setViewportSize({ width, height: 800 });
+          for (const display of displays) {
+            await page.emulateMedia({ colorScheme: display });
+            const place = `${language}, ${display}, ${width} px`;
             const texts = await visibleTexts(page);
 
             await check(
-              "every text uses the two typefaces, four sizes and their weights",
+              `every text uses the two typefaces, four sizes and their weights, ${place}`,
               async (name) => {
                 // The largest size is smaller on phones.
                 const sizes = [width < 720 ? "40px" : "48px", "30px", "18px", "15px"];
@@ -140,7 +141,7 @@ for (const path of [...screenList.map((screen) => screen.path), "/nowhere"]) {
             );
 
             await check(
-              "Caveat appears only in headings, members' names and the product's name",
+              `Caveat appears only in headings, members' names and the product's name, ${place}`,
               async (name) => {
                 const written = texts.filter(({ typeface }) => typeface === hand);
                 // The screen's own heading at least, so that the check has something to look at.
@@ -154,27 +155,34 @@ for (const path of [...screenList.map((screen) => screen.path), "/nowhere"]) {
               },
             );
 
-            await check("the typefaces come from this server and are really used", async (name) => {
-              const loaded = await page.evaluate(() =>
-                [...document.fonts]
-                  .filter((font) => font.status === "loaded")
-                  .map((font) => font.family.replaceAll('"', "")),
-              );
-              expect.soft(loaded, name).toContain(plain);
-              expect.soft(loaded, name).toContain(hand);
-              expect.soft([...new Set(fontHosts)], name).toEqual([new URL(baseURL ?? "").host]);
-            });
+            await check(
+              `the typefaces come from this server and are really used, ${place}`,
+              async (name) => {
+                const loaded = await page.evaluate(async () => {
+                  await document.fonts.ready;
+                  return [...document.fonts]
+                    .filter((font) => font.status === "loaded")
+                    .map((font) => font.family.replaceAll('"', ""));
+                });
+                expect.soft(loaded, name).toContain(plain);
+                expect.soft(loaded, name).toContain(hand);
+                expect.soft([...new Set(fontHosts)], name).toEqual([new URL(baseURL ?? "").host]);
+              },
+            );
 
-            await check("the screen has no accessibility fault", async (name) => {
-              const { violations } = await new AxeBuilder({ page })
-                .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-                .analyze();
-              expect.soft(violations, name).toEqual([]);
-            });
-          });
-        });
-      }
-    }
+            // The slowest check. French has the same elements and colours, so once is enough there.
+            if (language === "en" || (width === 360 && display === "light")) {
+              await check(`the screen has no accessibility fault, ${place}`, async (name) => {
+                const { violations } = await new AxeBuilder({ page })
+                  .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+                  .analyze();
+                expect.soft(violations, name).toEqual([]);
+              });
+            }
+          }
+        }
+      });
+    });
   }
 }
 
