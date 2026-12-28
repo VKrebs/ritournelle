@@ -13,7 +13,7 @@
 - [ ] 2.2 Add household and member keys, locking them to members, and new household keys; verify that a removed member's keys open old content and no new content
 - [ ] 2.3 Add unlocking by password, passkey and recovery code; verify each, and a passkey that cannot unlock
 - [ ] 2.4 Add approval of a new device with the short code; verify that a swapped public key produces different codes
-- [ ] 2.5 Store household and member data as sealed, signed records, with names in a record of their own; verify with a test that searches the data folder and log for every name used, before and after deleting a member
+- [ ] 2.5 Store household and member data as sealed, signed records, with names in a record of their own; verify with a test that searches the data folder and log for every name used, before and after deleting a member; add members by name here, and send the signed list of members with each change of role
 
 ## 3. Sign-in
 
@@ -29,7 +29,7 @@
 
 - [ ] 4.1 Add profile changes with free colours, roles and the list of open invitations; verify each scenario, including the seventh member's colour
 - [ ] 4.2 Add managing sign-in methods with confirmation after 10 minutes; verify changing a password, the last method, and a session older than 10 minutes
-- [ ] 4.3 Add signing out and deleting an account; verify that no household data is left on the device, and the cases of the last manager and the only member
+- [ ] 4.3 Add signing out and deleting an account; verify that no household data is left on the device, and the cases of the last manager, also when only members without a login remain, and of the only member
 - [ ] 4.4 Add the household export with its documented format; verify that it contains everything the household wrote, and no passwords, keys or links
 
 ## 5. Screens

@@ -52,11 +52,16 @@ A member SHALL be able to mark themselves away and back again. A manager SHALL b
 - **THEN** every member sees that they are away, until they or a manager mark them as back
 
 ### Requirement: Leaving a household
-A manager SHALL be able to remove a member. What they did SHALL remain, under the member's name or anonymously, as the manager chooses.
+A manager SHALL be able to remove a member. What they did SHALL remain, under the member's name or anonymously, as the manager chooses. Open invitations that the removed member created SHALL stop working.
 
 #### Scenario: Remove and anonymise
 - **WHEN** a manager removes a member and chooses to anonymise
 - **THEN** the app shows "Former member" wherever they appeared, and their name and account are deleted from the server
+
+#### Scenario: Removed manager kept a link
+- **GIVEN** a manager who created an invitation and kept its link
+- **WHEN** another manager removes them
+- **THEN** the link no longer works
 
 ### Requirement: Household time zone
 A household SHALL have one time zone, which decides when a day starts for the whole household. A manager SHALL be able to change it.
@@ -67,7 +72,7 @@ A household SHALL have one time zone, which decides when a day starts for the wh
 - **THEN** the household's date is 1 January for both members
 
 ### Requirement: Own profile
-A member SHALL have a name and a colour, and SHALL be able to change their own. Two present members SHALL NOT share a colour while an unused one is left.
+A member SHALL have a name and a colour, and SHALL be able to change their own. Two present members SHALL NOT share a colour while an unused one is left. A manager SHALL be able to change the name and colour of a member without a login.
 
 #### Scenario: Choose a colour when joining
 - **GIVEN** a household where yellow and pink are taken
@@ -77,6 +82,11 @@ A member SHALL have a name and a colour, and SHALL be able to change their own. 
 #### Scenario: Rename
 - **WHEN** a member changes their name
 - **THEN** the new name appears everywhere, also for what they did before
+
+#### Scenario: Name of someone without a login
+- **GIVEN** a member added by name, with a spelling mistake
+- **WHEN** a manager corrects it
+- **THEN** the corrected name appears everywhere
 
 ### Requirement: Manage roles
 A manager SHALL be able to make any member with a login a manager, and to take that role away.
