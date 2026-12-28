@@ -1,4 +1,6 @@
 // The language of the app, and the country whose dates and numbers one is used to.
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { refuseStorage } from "./storage.ts";
 
@@ -14,6 +16,11 @@ const area = (page: Page, name: string) =>
 const countryNames = async (page: Page) =>
   (await country(page).locator("option").allTextContents()).slice(1);
 const storage = (page: Page) => page.evaluate(() => ({ ...localStorage }));
+
+/** A code for each language file, so that a contributed language needs no change here. */
+const languageFiles = readdirSync(join(import.meta.dirname, "..", "src", "languages"))
+  .filter((file) => file.endsWith(".json"))
+  .map((file) => file.slice(0, -".json".length));
 
 // The build gives the French texts a file of their own, named after them.
 const frenchFile = /\/fr-[^/]*\.js$/;
@@ -37,11 +44,20 @@ test("choosing French changes every text at once, and lasts", async ({ page }) =
   const loads = await countLoads(page);
   await open(page);
   // Each language is named in its own words, and marked as such.
-  await expect(language(page).locator("label")).toHaveText([
-    "English",
-    "Français",
-    "Same as device",
-  ]);
+  const labels = language(page).locator("label");
+  await expect(labels).toHaveCount(languageFiles.length + 1);
+  await expect(labels.last()).toHaveText("Same as device");
+  const offered = await labels.evaluateAll((all) =>
+    all.slice(0, -1).map((label) => ({
+      code: label.getAttribute("lang") ?? "",
+      name: label.textContent ?? "",
+    })),
+  );
+  expect(offered.map(({ code }) => code).sort()).toEqual([...languageFiles].sort());
+  // In the order of the app's language.
+  const names = offered.map(({ name }) => name);
+  expect(names).toEqual(names.toSorted(new Intl.Collator("en").compare));
+  await expect(language(page).locator("label", { hasText: "Français" })).toHaveText("Français");
   await expect(language(page).locator("label", { hasText: "Français" })).toHaveAttribute(
     "lang",
     "fr",

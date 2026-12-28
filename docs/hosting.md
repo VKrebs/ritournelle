@@ -2,7 +2,7 @@
 
 <!-- .github/workflows/checks.yml runs some of these commands word for word. -->
 
-Ritournelle is young. Today its screens are still empty: there are no accounts and no chores yet. Installing it is only useful for trying it.
+Ritournelle is young. Today there are no accounts and no chores yet. Installing it is only useful for trying it.
 
 This guide is for a home server, a NAS or a small rented server, and for someone who has used Docker once. Type each command in a terminal on that machine. The installation makes a folder `ritournelle`; type all later commands in it. On Linux or a NAS, if Docker answers `permission denied`, put `sudo` before `docker`, or add your user to the group `docker` (which gives that user full control of the machine).
 

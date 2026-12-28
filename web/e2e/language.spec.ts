@@ -19,11 +19,12 @@ async function expectLanguage(page: Page, language: "en" | "fr") {
 // The build gives the French texts a file of their own, named after them.
 const frenchFile = /\/fr-[^/]*\.js$/;
 
+// Klingon stands for a language that the app does not have: any other may be contributed.
 for (const [locale, language] of [
   ["fr-FR", "fr"],
   ["fr-CA", "fr"],
   ["en-GB", "en"],
-  ["de-DE", "en"],
+  ["tlh", "en"],
 ] as const) {
   test.describe(`a browser in ${locale}`, () => {
     test.use({ locale });
@@ -39,7 +40,7 @@ for (const [locale, language] of [
 test("the first supported language wins", async ({ page }) => {
   // Playwright gives a browser one language only.
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, "languages", { get: () => ["de", "fr", "en"] });
+    Object.defineProperty(navigator, "languages", { get: () => ["tlh", "fr", "en"] });
   });
   await open(page);
   await expectLanguage(page, "fr");
