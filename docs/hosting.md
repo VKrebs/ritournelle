@@ -356,3 +356,4 @@ Two warnings:
 - Its log holds no names and no addresses of visitors.
 - Caddy keeps no access log here, and is set to leave out the errors that would show a visitor's address.
 - The page loads nothing from other sites.
+- Neither program may change files outside its data, gain rights over the system, or use more than 512 MB of memory and 200 processes. Some NAS systems warn that they cannot apply a limit; this does no harm.

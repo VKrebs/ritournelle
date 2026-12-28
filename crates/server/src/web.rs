@@ -21,6 +21,7 @@ use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use rust_embed::RustEmbed;
 use tokio::net::TcpListener;
+use tokio::runtime::Builder;
 use tracing::{info, warn};
 
 use crate::storage::Storage;
@@ -64,9 +65,27 @@ const HEADER_TIME: Duration = Duration::from_secs(10);
 /// How long to wait before accepting again after a failure.
 const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 
+/// How many threads may wait for work such as the database at the same time.
+const WAITING_THREADS: usize = 64;
+
+/// How the server shares its work among threads.
+fn runtime() -> Builder {
+    let mut builder = Builder::new_multi_thread();
+    // Tokio would start up to 512, more than the container may have processes.
+    // More would not help: the database answers one request at a time.
+    builder.enable_all().max_blocking_threads(WAITING_THREADS);
+    builder
+}
+
 /// Serves until the program is asked to stop.
-#[tokio::main]
-pub async fn serve(listen: SocketAddr, storage: Storage) -> Result<()> {
+pub fn serve(listen: SocketAddr, storage: Storage) -> Result<()> {
+    runtime()
+        .build()
+        .context("Could not start the server. Check the free memory of this machine.")?
+        .block_on(run(listen, storage))
+}
+
+async fn run(listen: SocketAddr, storage: Storage) -> Result<()> {
     // Before the server says that it listens: from then on it may be stopped.
     let stop = stop_signal().context("Could not wait for the signal to stop.")?;
     let cannot_listen = || {
@@ -277,6 +296,8 @@ fn only_listed<T>(
 mod tests {
     use std::io::{Read, Write};
     use std::net::TcpStream;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
 
     use axum::body::{Body, to_bytes};
     use axum::http::{HeaderMap, Method, Request, StatusCode, header};
@@ -339,6 +360,37 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(value(&headers, header::CONTENT_TYPE), "application/json");
         assert_eq!(body, r#"{"status":"ok"}"#);
+    }
+
+    #[test]
+    fn many_slow_requests_at_once_are_all_answered_by_few_threads() {
+        let started = Arc::new(AtomicUsize::new(0));
+        let counter = started.clone();
+        let runtime = runtime()
+            .on_thread_start(move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+            })
+            .build()
+            .unwrap();
+        let (router, storage, _folder) = app(fake_page);
+
+        let busy = storage.hold_database();
+        let requests: Vec<_> = (0..200)
+            .map(|_| {
+                let router = router.clone();
+                runtime.spawn(async move { get(&router, "/api/health").await.0 })
+            })
+            .collect();
+        // Time for every request to reach the database.
+        thread::sleep(Duration::from_millis(200));
+        drop(busy);
+
+        for request in requests {
+            assert_eq!(runtime.block_on(request).unwrap(), StatusCode::OK);
+        }
+        // Tokio counts its workers among the threads that it starts.
+        let others = started.load(Ordering::Relaxed) - runtime.metrics().num_workers();
+        assert!(others <= 64, "{others} threads for work that waits");
     }
 
     #[tokio::test]

@@ -89,6 +89,45 @@ jobs:
           page=$(curl --ipv4 --insecure --silent --show-error --fail --max-time 10 \
             --retry 10 --retry-delay 1 --retry-all-errors https://localhost/)
           echo "$page" | grep Ritournelle
+      # What a container may do and use, read from outside it: our image has no
+      # shell to ask. Every difference is reported, not only the first.
+      - name: Both containers are restricted
+        run: |
+          failed=0
+          expect() {
+            [ "$2" = "$3" ] || { echo "$1: expected '$3', found '$2'."; failed=1; }
+          }
+          restricted() {
+            service=$1 program=$2 rights=$3
+            id=$(docker compose ps --quiet "$service")
+            # The program itself: with init, the first process is only a small one
+            # that starts it. A health check also runs the program, but not from there.
+            first=$(docker inspect --format '{{.State.Pid}}' "$id")
+            pid=$(ps -e -o pid=,ppid=,comm= | awk -v first="$first" -v name="$program" \
+              '($1 == first || $2 == first) && $3 == name { print $1 }')
+            expect "$service: NoNewPrivs" \
+              "$(awk '$1 == "NoNewPrivs:" { print $2 }' "/proc/$pid/status")" 1
+            expect "$service: CapBnd" \
+              "$(awk '$1 == "CapBnd:" { print $2 }' "/proc/$pid/status")" "$rights"
+            expect "$service: read-only, bytes of memory, processes" \
+              "$(docker inspect --format \
+                '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' "$id")" \
+              "true 536870912 200"
+          }
+          restricted ritournelle ritournelle 0000000000000000
+          # The one right left is to listen on ports 80 and 443.
+          restricted caddy caddy 0000000000000400
+          # A stopped container or a missing tool fails too, but says something else.
+          answer=$(docker compose exec -T caddy touch /etc/new 2>&1) && answer="the file was created"
+          case $answer in
+            *'Read-only file system'*) ;;
+            *) expect "caddy: a new file in /etc" "$answer" "Read-only file system" ;;
+          esac
+          # The trial replaces the list of ports, so look at the one of the example.
+          expect "Published ports" "$(docker compose -f compose.yaml config --format json \
+            | jq -r '[.services[].ports[]? | "\(.published):\(.target)/\(.protocol)"] | sort | join(" ")')" \
+            "443:443/tcp 443:443/udp 80:80/tcp"
+          exit "$failed"
       # With the server stopped, the proxy cannot answer. The marker in the address
       # and the browser name shows whether the log keeps anything of the request.
       - name: The proxy logs nothing of a visitor

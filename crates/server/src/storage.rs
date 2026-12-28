@@ -237,6 +237,11 @@ impl Storage {
 
 #[cfg(test)]
 impl Storage {
+    /// Makes every question to the database wait until the result is dropped.
+    pub fn hold_database(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.connection.lock().unwrap()
+    }
+
     /// Makes the database stop answering, for tests of what happens then.
     pub fn break_database(&self) {
         let connection = self.connection.lock().unwrap();
