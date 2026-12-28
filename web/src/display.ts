@@ -1,7 +1,7 @@
 // Blackboard or whiteboard: the member's choice. `public/display.js` applies it before the first
 // paint; this changes it afterwards. `styles/tokens.css` gives the colours of each.
 import { useSyncExternalStore } from "react";
-import { keep, kept } from "./device";
+import { followOtherTabs, keep, kept } from "./device";
 
 /** The blackboard, the whiteboard, or what the device says. */
 export type Display = "dark" | "light" | "device";
@@ -35,8 +35,7 @@ function show(): void {
   }
 }
 
-// Another tab has changed what is kept.
-window.addEventListener("storage", show);
+followOtherTabs(show);
 
 function subscribe(reader: () => void) {
   readers.add(reader);

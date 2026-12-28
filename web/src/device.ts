@@ -3,8 +3,23 @@
 
 const prefix = "ritournelle.";
 
-/** What the storage refused to take, which then lasts until the page closes. */
+/** What the storage refused to take, which then lasts for the visit. */
 const refused = new Map<string, string | null>();
+
+/**
+ * Calls `changed` when another tab keeps or removes something, or empties the storage. What was
+ * refused here is then forgotten, as the other tab's choice is the later one.
+ */
+export function followOtherTabs(changed: () => void): void {
+  window.addEventListener("storage", ({ key }) => {
+    if (key === null) {
+      refused.clear();
+    } else if (key.startsWith(prefix)) {
+      refused.delete(key.slice(prefix.length));
+    }
+    changed();
+  });
+}
 
 /** Keeps a value under a name, or removes it with `null`. */
 export function keep(name: string, value: string | null): void {

@@ -10,12 +10,21 @@
   text-decoration: none;
 }
 
-/* Phones. */
+/* Phones. The name, with the switch of the display at the end of its line. */
 @media (width < 720px) {
   .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-2);
     padding-block-start: var(--space-4);
     padding-inline: var(--gutter);
-    /* The switch of the display is at the end of this line. */
-    padding-inline-end: calc(var(--gutter) + var(--touch));
+  }
+}
+
+/* Not drawn, so the keyboard and screen readers pass it by too. */
+@media (width >= 720px) {
+  .display {
+    display: none;
   }
 }

@@ -14,6 +14,8 @@ export function Button(props: Props) {
       type="button"
       className={styles[props.variant ?? "plain"]}
       aria-label={props.variant === "icon" ? props.label : undefined}
+      // The same words for those who point at the picture.
+      title={props.variant === "icon" ? props.label : undefined}
       onClick={props.onClick}
     >
       {props.children}

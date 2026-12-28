@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keep, kept } from "./device.ts";
+import { followOtherTabs, keep, kept } from "./device.ts";
 
 /** A storage that refuses what it is told to. */
 function storage(refused: ("getItem" | "setItem" | "removeItem")[] = []) {
@@ -65,4 +65,30 @@ test("nothing is thrown when the storage itself cannot be had", () => {
   assert.equal(kept("fourth"), null);
   keep("fourth", "one");
   assert.equal(kept("fourth"), "one");
+});
+
+test("what was refused is forgotten when another tab changes it", () => {
+  const held = storage(["setItem"]);
+  const window = new EventTarget();
+  Object.assign(window, globalThis.window);
+  Object.assign(globalThis, { window });
+  const change = (key: string | null) =>
+    window.dispatchEvent(Object.assign(new Event("storage"), { key }));
+  let told = 0;
+  followOtherTabs(() => {
+    told += 1;
+  });
+  keep("fifth", "mine");
+  keep("sixth", "mine");
+  held.set("ritournelle.fifth", "theirs");
+  change("fifth");
+  change("ritournelle.other");
+  assert.equal(kept("fifth"), "mine");
+  change("ritournelle.fifth");
+  assert.equal(kept("fifth"), "theirs");
+  assert.equal(kept("sixth"), "mine");
+  // The whole storage was emptied.
+  change(null);
+  assert.equal(kept("sixth"), null);
+  assert.equal(told, 4);
 });

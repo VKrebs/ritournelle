@@ -194,6 +194,42 @@ test("two open tabs agree", async ({ page, context }) => {
   await expect(button(page)).toHaveAccessibleName(toWhiteboard);
 });
 
+test("storage emptied in another tab gives the decision back to the device", async ({
+  page,
+  context,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/household");
+  await button(page).click();
+  await expectBoard(page, whiteboard);
+  const other = await context.newPage();
+  await other.goto("/");
+  await other.evaluate(() => localStorage.clear());
+  await expectBoard(page, blackboard);
+  await expect(radio(page, "Same as device")).toBeChecked();
+});
+
+test("a later choice in another tab wins over one that storage refused here", async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Full.", "QuotaExceededError");
+    };
+  });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/household");
+  await button(page).click();
+  await expectBoard(page, whiteboard);
+  const other = await context.newPage();
+  await other.emulateMedia({ colorScheme: "light" });
+  await other.goto("/");
+  await button(other).click();
+  await expectBoard(page, blackboard);
+  await expect(radio(page, "Blackboard")).toBeChecked();
+});
+
 for (const width of [360, 1280]) {
   test(`the switch is an outlined picture with a name, ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -203,6 +239,8 @@ for (const width of [360, 1280]) {
     await expect(button(page)).toHaveCSS("border-top-width", "1px");
     await expect(button(page)).toHaveCSS("border-top-style", "solid");
     await expect(button(page)).toHaveText("");
+    // Its words, for those who point at it.
+    await expect(button(page)).toHaveAttribute("title", toBlackboard);
     const sign = button(page).locator("svg");
     await expect(sign).toHaveAttribute("aria-hidden", "true");
     expect(await sign.boundingBox()).toMatchObject({ width: 20, height: 20 });
@@ -229,6 +267,28 @@ async function boxes(page: Page) {
     "name" | "toggle" | "navigation" | "title",
     { x: number; y: number; end: number; bottom: number; height: number }
   >;
+}
+
+const areaNames = ["Today", "Calendar", "History", "Chores", "Household"];
+const theSwitch = toWhiteboard;
+
+for (const [device, width, order, inBanner] of [
+  ["phone", 360, ["Ritournelle", theSwitch, ...areaNames, "Same as device"], 1],
+  ["computer", 1280, ["Ritournelle", ...areaNames, theSwitch, "Same as device"], 0],
+] as const) {
+  test(`on a ${device} there is one switch, and Tab reaches it where it is seen`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/household");
+    await expect(button(page)).toHaveCount(1);
+    await expect(page.getByRole("banner").getByRole("button")).toHaveCount(inBanner);
+    for (const name of order) {
+      await page.keyboard.press("Tab");
+      await expect(page.locator(":focus"), name).toHaveAccessibleName(name);
+    }
+  });
 }
 
 test("on a computer the switch comes after the navigation", async ({ page }) => {

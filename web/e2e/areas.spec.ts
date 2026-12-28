@@ -267,7 +267,7 @@ test("what the keyboard is on is not hidden behind the navigation", async ({ pag
     main.style.paddingBlockEnd = "1000px";
     element.style.marginBlockStart = `${innerHeight - element.getBoundingClientRect().bottom}px`;
   });
-  // The name, the areas, the switch of the display, then the link.
+  // The name, the switch of the display, the areas, then the link.
   for (let step = 0; step < areas.length + 3; step += 1) {
     await page.keyboard.press("Tab");
   }
@@ -368,6 +368,8 @@ for (const viewport of [phone, computer]) {
       await expect(heading(page)).toBeVisible();
       const targets = await page.evaluate(() =>
         [...document.querySelectorAll("a, button, input, select, textarea")]
+          // The switch of the display is in two places, of which a width shows one.
+          .filter((element) => element.checkVisibility())
           // A radio button and its label are one target.
           .map((element) =>
             element.matches('[type="radio"]') ? (element.closest("label") ?? element) : element,
