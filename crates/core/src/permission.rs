@@ -179,8 +179,9 @@ mod tests {
 
     const KINDS: usize = 10;
 
-    /// Without `_`, so that a new action does not compile until it has a number
-    /// here, and with it rows in the table.
+    /// Without `_`, so that a new action does not compile until it is here. Give
+    /// it the next number, raise `KINDS`, and the tests ask for its rows. The
+    /// compiler cannot check those two steps.
     fn kind(action: Action) -> usize {
         match action {
             ChangeTimeZone => 0,
@@ -312,6 +313,16 @@ mod tests {
                 assert_eq!(may(id(by), &action, &members), Ok(()), "{action:?} by {by}");
             }
         }
+    }
+
+    #[test]
+    fn the_only_manager_does_not_leave_one_other_member_behind() {
+        let members = [
+            person(ME, Role::Manager, true),
+            person(SAM, Role::Member, true),
+        ];
+
+        assert_eq!(may(id(ME), &DeleteOwnAccount, &members), Err(LastManager));
     }
 
     #[test]
