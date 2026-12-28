@@ -17,19 +17,25 @@ export function Select<Value extends string>({ label, options, value, onChange }
   return (
     <div className={styles.select}>
       <label htmlFor={id}>{label}</label>
-      <select
-        id={id}
-        className={styles.field}
-        value={value}
-        // The list has these options only.
-        onChange={(event) => onChange(event.target.value as Value)}
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value} lang={option.lang}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+      <div className={styles.box}>
+        <select
+          id={id}
+          className={styles.field}
+          value={value}
+          // The list has these options only.
+          onChange={(event) => onChange(event.target.value as Value)}
+        >
+          {options.map((option) => (
+            <option key={option.value} value={option.value} lang={option.lang}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        {/* The browser's own arrow takes room that a long choice needs on a narrow phone. */}
+        <svg className={styles.arrow} viewBox="0 0 2 1" aria-hidden="true">
+          <path d="M0 0H2L1 1Z" fill="currentColor" />
+        </svg>
+      </div>
     </div>
   );
 }

@@ -10,7 +10,7 @@ import {
   regions,
 } from "../formats";
 import { type TextName, useFormats, useText } from "../language";
-import { capitalised, countriesByName, countryName } from "../names";
+import { capitalised, countriesByName } from "../names";
 import { Select } from "../parts/Select";
 import { usePersonal, useRegion } from "../region";
 import styles from "./Formats.module.css";
@@ -46,10 +46,12 @@ function Personalise() {
   // Open if something is changed as the part is drawn; then it stays as people leave it.
   const [openAtFirst] = useState(() => Object.keys(personal).length > 0);
   const country = formatsFor(language, region);
-  const name = countryName(region, language);
+  const changes = Object.keys(personal).length;
   return (
     <details open={openAtFirst}>
-      <summary className={styles.summary}>{text("formats.personalise")}</summary>
+      <summary className={styles.summary}>
+        {text("formats.personalise", { count: changes })}
+      </summary>
       <div className={styles.lists}>
         {parts.map(({ part, label, write }) => (
           <Select
@@ -58,7 +60,7 @@ function Personalise() {
             options={[
               {
                 value: "",
-                label: text("formats.countryGives", { country: name, example: write(country) }),
+                label: text("formats.sameAsCountry", { example: write(country) }),
               },
               ...personalChoices[part].map((choice) => ({
                 value: String(choice),
@@ -102,7 +104,6 @@ export function Formats() {
         value={region ?? ""}
         onChange={(chosen) => setRegion(chosen || null)}
       />
-      <Personalise />
       {/* Said politely when it changes. */}
       <p role="status">
         {text("formats.example", {
@@ -112,6 +113,7 @@ export function Formats() {
           first: weekday(firstDay),
         })}
       </p>
+      <Personalise />
     </section>
   );
 }

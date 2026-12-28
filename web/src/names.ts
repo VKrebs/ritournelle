@@ -14,25 +14,15 @@ export function capitalised<Name extends string>(name: Name, language: string): 
   return (first.toLocaleUpperCase(language) + rest.join("")) as Name;
 }
 
-function regionNames(language: string): (region: string) => Text {
-  const names = new Intl.DisplayNames([language], { type: "region" });
-  return (region) => (names.of(region) ?? region) as Text;
-}
-
-/** A country, named in this language. */
-export function countryName(region: string, language: string): Text {
-  return regionNames(language)(region);
-}
-
 /** These countries, named and sorted as the language does. */
 export function countriesByName(
   regions: readonly string[],
   language: string,
 ): { region: string; name: Text }[] {
-  const name = regionNames(language);
+  const names = new Intl.DisplayNames([language], { type: "region" });
   const collator = new Intl.Collator(language);
   return regions
-    .map((region) => ({ region, name: name(region) }))
+    .map((region) => ({ region, name: (names.of(region) ?? region) as Text }))
     .sort((a, b) => collator.compare(a.name, b.name));
 }
 

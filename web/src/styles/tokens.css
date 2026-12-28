@@ -74,6 +74,8 @@
   /* The drawing on the switch of the display, and the circle of a radio button. */
   --sign: 20px;
   --radio: 18px;
+  /* The width of the arrow of a list. */
+  --arrow: 8px;
   /* The widest a screen's content gets, and the room at its sides. */
   --width: 1240px;
   /* With the room that a phone on its side keeps for itself, at both sides for any direction. */

@@ -76,14 +76,19 @@ test("weeks can start on Sunday in Spain, and nothing else changes", async ({ pa
   await expect(part(page)).not.toHaveAttribute("open");
   await summary(page).click();
   await expect(summary(page)).toHaveText("Personalise");
-  // The country of the device is named too.
-  await expect(choices(page, "First day of the week").first()).toHaveText("United States: Sunday");
+  // Without a chosen country, it is the device's.
+  await expect(choices(page, "First day of the week").first()).toHaveText(
+    "Same as country: Sunday",
+  );
   await country(page).selectOption("ES");
   for (const [name, offered] of [
-    ["First day of the week", ["Spain: Monday", "Monday", "Saturday", "Sunday"]],
-    ["Short dates", ["Spain: 28/12/2026", "28/12/2026", "12/28/2026", "2026-12-28", "28.12.2026"]],
-    ["Time", ["Spain: 14:30", "14:30", "2:30 PM"]],
-    ["Numbers", ["Spain: 1000,5", "1 000,5", "1,000.5", "1.000,5", "1'000.5"]],
+    ["First day of the week", ["Same as country: Monday", "Monday", "Saturday", "Sunday"]],
+    [
+      "Short dates",
+      ["Same as country: 28/12/2026", "28/12/2026", "12/28/2026", "2026-12-28", "28.12.2026"],
+    ],
+    ["Time", ["Same as country: 14:30", "14:30", "2:30 PM"]],
+    ["Numbers", ["Same as country: 1000,5", "1 000,5", "1,000.5", "1.000,5", "1'000.5"]],
   ] as const) {
     await expect(choices(page, name)).toHaveText([...offered]);
     await expect(list(page, name)).toHaveValue("");
@@ -101,7 +106,9 @@ test("a personal choice stays with another country, until it is given back", asy
     "Wednesday 4 March, 04/03/2026, 14:30, 1 000,5. Weeks start on Sunday.",
   );
   await expect(list(page, "First day of the week")).toHaveValue("7");
-  await expect(choices(page, "First day of the week").first()).toHaveText("France: Monday");
+  await expect(choices(page, "First day of the week").first()).toHaveText(
+    "Same as country: Monday",
+  );
   await expect(list(page, "Numbers")).toHaveValue("");
 
   // The same as the country's is a choice too, and lasts when the country changes.
@@ -109,9 +116,61 @@ test("a personal choice stays with another country, until it is given back", asy
   await country(page).selectOption("US");
   await expect(example(page)).toContainText("Weeks start on Monday.");
 
-  await choose(page, "First day of the week", "United States: Sunday");
+  await choose(page, "First day of the week", "Same as country: Sunday");
   await expect(example(page)).toContainText("Weeks start on Sunday.");
   expect(await storage(page)).toEqual({ "ritournelle.region": "US" });
+});
+
+test("the example comes before the part, which says how much is changed", async ({ page }) => {
+  await openSpain(page);
+  const line = await example(page).elementHandle();
+  expect(
+    await summary(page).evaluate((summary, line) => line?.compareDocumentPosition(summary), line),
+  ).toBe(4); // Node.DOCUMENT_POSITION_FOLLOWING
+  await expect(summary(page)).toHaveText("Personalise");
+  await choose(page, "Time", "2:30 PM");
+  await expect(summary(page)).toHaveText("Personalise (1 change)");
+  await choose(page, "Numbers", "1,000.5");
+  await summary(page).click();
+  await expect(summary(page)).toHaveText("Personalise (2 changes)");
+
+  await page.getByRole("radio", { name: "Français" }).check();
+  await expect(summary(page)).toHaveText("Personnaliser (2 changements)");
+  await summary(page).click();
+  await choose(page, "Nombres", "Comme le pays : 1000,5");
+  await expect(summary(page)).toHaveText("Personnaliser (1 changement)");
+  await choose(page, "Heure", "Comme le pays : 14:30");
+  // French counts none as one, so none has a text of its own.
+  await expect(summary(page)).toHaveText("Personnaliser");
+});
+
+test("on the narrowest phone, every choice of every country is read whole", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await open(page);
+  await summary(page).click();
+  for (const language of ["English", "Français"]) {
+    await page.getByRole("radio", { name: language }).check();
+    await expect(summary(page)).toHaveText(/^Person(alise|naliser)$/);
+    const cut: string[] = [];
+    for (const region of Object.keys(regions)) {
+      await country(page).selectOption(region);
+      // A list that is left to take its own width is as wide as its longest choice needs.
+      const found = await part(page)
+        .locator("select")
+        .evaluateAll((fields) =>
+          (fields as HTMLSelectElement[]).flatMap((field) => {
+            const shown = field.offsetWidth;
+            field.style.width = "max-content";
+            field.style.maxWidth = "none";
+            const needed = field.offsetWidth;
+            field.removeAttribute("style");
+            return needed > shown ? [`${field.options[0]?.text}: ${needed} > ${shown}`] : [];
+          }),
+        );
+      cut.push(...found.map((list) => `${region} ${list}`));
+    }
+    expect(cut).toEqual([]);
+  }
 });
 
 test("each part changes the example and the date in words at once", async ({ page }) => {
@@ -161,7 +220,7 @@ test("personal choices work without storage until the page closes", async ({ pag
   await area("Household").click();
   await expect(list(page, "Time")).toHaveValue("12");
   await expect(part(page)).toHaveAttribute("open");
-  await choose(page, "Time", "Spain: 14:30");
+  await choose(page, "Time", "Same as country: 14:30");
   await expect(example(page)).toHaveText(spain);
 });
 
@@ -199,7 +258,7 @@ test("the part works with the keyboard, and stays as it is left", async ({ page 
   await expect(part(page)).not.toHaveAttribute("open");
   // Drawn again, in another language: still closed, although something is changed.
   await page.getByRole("radio", { name: "Français" }).check();
-  await expect(summary(page)).toHaveText("Personnaliser");
+  await expect(summary(page)).toHaveText("Personnaliser (1 changement)");
   await expect(part(page)).not.toHaveAttribute("open");
 });
 
@@ -211,14 +270,14 @@ test("in French, a day's name starts with a capital only where it stands alone",
   await country(page).selectOption("ES");
   await summary(page).click();
   await expect(choices(page, "Premier jour de la semaine")).toHaveText([
-    "Espagne : lundi",
+    "Comme le pays : lundi",
     "Lundi",
     "Samedi",
     "Dimanche",
   ]);
-  await expect(choices(page, "Dates courtes").first()).toHaveText("Espagne : 28/12/2026");
-  await expect(choices(page, "Heure")).toHaveText(["Espagne : 14:30", "14:30", "2:30 PM"]);
-  await expect(choices(page, "Nombres").first()).toHaveText("Espagne : 1000,5");
+  await expect(choices(page, "Dates courtes").first()).toHaveText("Comme le pays : 28/12/2026");
+  await expect(choices(page, "Heure")).toHaveText(["Comme le pays : 14:30", "14:30", "2:30 PM"]);
+  await expect(choices(page, "Nombres").first()).toHaveText("Comme le pays : 1000,5");
 });
 
 test("the lists stand below each other on a phone, and in two columns with room", async ({
@@ -227,12 +286,20 @@ test("the lists stand below each other on a phone, and in two columns with room"
   await page.setViewportSize({ width: 320, height: 700 });
   await openSpain(page);
   const places = () =>
-    Promise.all(lists.map(async (name) => (await list(page, name).boundingBox()) ?? undefined));
-  const columns = async () => new Set((await places()).map((box) => box?.x)).size;
+    Promise.all(
+      lists.map(async (name) => {
+        const box = await list(page, name).boundingBox();
+        if (box === null) {
+          throw new Error(`The list "${name}" is not on the screen.`);
+        }
+        return box;
+      }),
+    );
+  const columns = async () => new Set((await places()).map((box) => box.x)).size;
   expect(await columns()).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   for (const box of await places()) {
-    expect(box?.height).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   expect(await columns()).toBe(2);

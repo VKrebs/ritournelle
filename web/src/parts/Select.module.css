@@ -6,14 +6,32 @@
 }
 
 /* As wide as a list needs, and never wider than what holds it. */
-.field {
+.box {
+  position: relative;
   width: 100%;
   max-width: var(--field);
+}
+
+/* Little room at the sides, so that a long choice is read whole on the narrowest phone. */
+.field {
+  appearance: none;
+  width: 100%;
   min-height: var(--touch);
-  padding-inline: var(--space-3);
+  padding-inline: var(--space-2) calc(var(--arrow) + var(--space-1) + var(--stroke) * 2);
   border: var(--stroke) solid var(--edge);
   border-radius: var(--radius);
   background: var(--board);
   font-size: var(--size-3);
   cursor: pointer;
+}
+
+.arrow {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: var(--space-1);
+  width: var(--arrow);
+  height: calc(var(--arrow) / 2);
+  margin-block: auto;
+  /* A tap on it is a tap on the list. */
+  pointer-events: none;
 }

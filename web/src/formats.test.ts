@@ -121,6 +121,17 @@ test("a personal choice changes its part alone", () => {
   assert.deepEqual(shown(formatsFor("en", "US", { hours: 24 })), { ...states, time: "14:30" });
 });
 
+test("the 12-hour clock of a country that has it is written as there", () => {
+  for (const region of ["NZ", "AU", "US", "GR"]) {
+    for (const language of ["en", "fr"]) {
+      const own = formatsFor(language, region).time(day);
+      assert.equal(formatsFor(language, region, { hours: 12 }).time(day), own, region);
+    }
+  }
+  assert.equal(shown(formatsFor("en", "NZ", { hours: 12 })).time, "2:30 pm");
+  assert.equal(shown(formatsFor("en", "NZ", { hours: 24 })).time, "14:30");
+});
+
 test("every personal style writes what it is named after", () => {
   for (const dates of ["28/12/2026", "12/28/2026", "2026-12-28", "28.12.2026"] as const) {
     assert.equal(formatsFor("fr", "FR", { dates }).date(day, {}), dates);

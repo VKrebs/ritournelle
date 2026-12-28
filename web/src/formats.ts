@@ -32,7 +32,8 @@ const numberStyles = {
   "1.000,5": "de-DE",
   "1'000.5": "de-CH",
 } as const;
-// A chosen clock is written as American English writes it, in every country.
+// A chosen clock is written as American English writes it, except the 12-hour clock in a country
+// that has it already, which writes it its own way.
 const clock = { locale: "en-US", 12: "h12", 24: "h23" } as const;
 
 export type DateStyle = keyof typeof dateStyles;
@@ -189,10 +190,12 @@ export function formatsFor(language: string, wanted: string, personal: Personal 
   const numberLocale = personal.numbers ? numberStyles[personal.numbers] : locale;
   const dateStyle = personal.dates ? dateStyles[personal.dates] : undefined;
   const dateLocale = dateStyle?.locale ?? locale;
-  const timeLocale = personal.hours ? clock.locale : locale;
-  const hourCycle = personal.hours
-    ? clock[personal.hours]
-    : dateFormat(locale, { hour: "numeric" }).resolvedOptions().hourCycle;
+  const countryCycle = dateFormat(locale, { hour: "numeric" }).resolvedOptions().hourCycle;
+  const twelve = countryCycle === "h11" || countryCycle === "h12";
+  // The clock to write instead of the country's, if one that it has not was chosen.
+  const otherClock = personal.hours === 12 && twelve ? undefined : personal.hours;
+  const timeLocale = otherClock ? clock.locale : locale;
+  const hourCycle = otherClock ? clock[otherClock] : countryCycle;
 
   // As `Intl` writes, before the narrow spaces are replaced.
   const formats = {
