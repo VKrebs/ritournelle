@@ -41,7 +41,14 @@ jobs:
       # The browser must be the one of the locked Playwright, so its package comes first.
       - run: npm ci
         working-directory: web
-      - run: npx playwright install --with-deps chromium
+      # Downloading it has taken from seconds to a quarter of an hour. A new package
+      # list may only mean the same browser again, which costs one download.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
+      # Does nothing if the browser is there. GitHub's machines have what it needs.
+      - run: npx playwright install chromium
         working-directory: web
       - run: cargo xtask check
   image:
