@@ -15,7 +15,7 @@
   width: 100%;
   max-width: var(--width);
   margin-inline: auto;
-  padding-block-start: var(--space-4);
+  padding-block-start: var(--top-room);
   padding-inline: var(--gutter);
 }
 

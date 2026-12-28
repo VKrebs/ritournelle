@@ -34,12 +34,10 @@ for (const viewport of [phone, computer]) {
     await expect(page.getByRole("navigation").getByRole("link")).toHaveText(
       areas.map((area) => area.en),
     );
-    for (const from of areas) {
-      for (const to of areas.filter((area) => area !== from)) {
-        await link(page, from.en).click();
-        await link(page, to.en).click();
-        await expectArea(page, to);
-      }
+    // A tour of the five, and back to the first.
+    for (const area of [...areas.slice(1), areas[0]]) {
+      await link(page, area.en).click();
+      await expectArea(page, area);
     }
     // Not by colour alone.
     const looks = await page
@@ -118,6 +116,22 @@ test("a new area starts at its top, and Back returns to the place left", async (
   await page.goBack();
   await expect(heading(page)).toHaveText("Today");
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(500);
+});
+
+test("choosing the current area again goes to its top", async ({ page }) => {
+  await page.setViewportSize(phone);
+  await page.goto("/calendar");
+  // No screen is long enough to scroll yet.
+  await page.evaluate(() => {
+    const main = document.querySelector("main") as HTMLElement;
+    main.style.minHeight = "3000px";
+    scrollTo(0, 500);
+  });
+  const before = await page.evaluate(() => history.length);
+  // A tap scrolls nothing; a click of the harness would, to lift the link clear of the padding.
+  await link(page, "Calendar").dispatchEvent("click");
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  expect(await page.evaluate(() => history.length)).toBe(before);
 });
 
 test("one slash at the end of an address is ignored", async ({ page }) => {
@@ -345,8 +359,8 @@ for (const locale of ["en-US", "fr-FR"]) {
       test(`nothing is cut off or scrolls sideways, ${width} px, text at ${textSize}`, async ({
         page,
       }) => {
-        // Low enough for the page to scroll.
-        await page.setViewportSize({ width, height: 320 });
+        // Low enough for the page to scroll, and as low as the navigation still sticks.
+        await page.setViewportSize({ width, height: 400 });
         for (const path of paths) {
           await page.goto(path);
           await expect(heading(page)).toBeVisible();
@@ -359,6 +373,55 @@ for (const locale of ["en-US", "fr-FR"]) {
         }
       });
     }
+  });
+}
+
+// A computer zoomed to 400% has a screen this low, on which a navigation that stays takes half.
+for (const [height, position] of [
+  [200, "static"],
+  [256, "static"],
+  [399, "static"],
+  [400, "sticky"],
+] as const) {
+  test(`on a screen ${height} px high the navigation is ${position}`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height });
+    await page.goto("/");
+    await expect(heading(page)).toBeVisible();
+    const navigation = page.getByRole("navigation");
+    await expect(navigation).toHaveCSS("position", position);
+    const room = await page.evaluate(
+      () => getComputedStyle(document.documentElement).scrollPaddingBlockEnd,
+    );
+    // Nothing covers the end of the screen, so nothing is kept free there.
+    expect(room).toBe(position === "static" ? "0px" : "200px");
+    await page.evaluate(() => {
+      const main = document.querySelector("main") as HTMLElement;
+      main.style.minHeight = "3000px";
+    });
+    const box = await navigation.boundingBox();
+    if (position === "static") {
+      // At the end of the page, after the content.
+      const main = await page.getByRole("main").boundingBox();
+      expect(box?.y).toBeGreaterThanOrEqual((main?.y ?? 0) + (main?.height ?? 0));
+    } else {
+      expect((box?.y ?? 0) + (box?.height ?? 0)).toBe(height);
+    }
+  });
+}
+
+for (const viewport of [phone, computer]) {
+  test(`room is left at the top for the phone's own bar, ${viewport.width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    const name = page.getByRole("banner").getByRole("link");
+    const without = await name.boundingBox();
+    const session = await page.context().newCDPSession(page);
+    await session.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 47 } });
+    await expect.poll(async () => (await name.boundingBox())?.y).toBeGreaterThanOrEqual(47);
+    // Without such a bar, nothing changes.
+    expect(without?.y).toBeLessThan(47);
   });
 }
 

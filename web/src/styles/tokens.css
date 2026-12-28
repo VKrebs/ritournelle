@@ -76,6 +76,8 @@
   --width: 1240px;
   /* With the room that a phone on its side keeps for itself, at both sides for any direction. */
   --gutter: max(16px, 4vw, env(safe-area-inset-left), env(safe-area-inset-right));
+  /* The room above the name, which is at least what a phone keeps for its own bar. */
+  --top-room: max(16px, env(safe-area-inset-top));
   /* Less than the gutter at the sides of a phone's navigation, which needs the width. */
   --nav-gutter: max(8px, env(safe-area-inset-left), env(safe-area-inset-right));
   /* The height of the screen, without the bars that a phone's browser shows and hides. */

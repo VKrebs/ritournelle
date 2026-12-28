@@ -1,7 +1,7 @@
-// Run by `lint-texts.ts`. Refuses languages that are incomplete or broken, and texts written in the program code. Biome's
-// `noJsxLiterals` refuses plain words between tags; attributes, and strings in `{…}` between tags,
-// are refused here. Its `noStrings` option cannot do the latter: it also refuses the name in
-// `text("today.empty")`.
+// Run by `lint-texts.ts`. Refuses languages that are incomplete or broken, and texts written in
+// the program code. Biome's `noJsxLiterals` refuses plain words between tags; attributes, and
+// strings in `{…}` between tags, are refused here. Its `noStrings` option cannot do the latter: it
+// also refuses the name in `text("today.empty")`.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { type MessageFormatElement, TYPE } from "@formatjs/icu-messageformat-parser";
@@ -26,8 +26,11 @@ const counts = Array.from({ length: 1001 }, (_, count) => count);
 
 type Plural = { value: string; type: Intl.PluralRuleType; offset: number; forms: string[] };
 
-/** What a text takes: the names of its values, and its plural forms. */
-type Message = { values: Set<string>; plurals: Plural[] };
+/**
+ * What a text is made of: the names of its values, its plural forms, and the runs of words that
+ * people read, in every form.
+ */
+type Message = { values: Set<string>; plurals: Plural[]; words: string[] };
 
 /** Every problem with the texts of this web folder, one line each. */
 export function findProblems(web: string): string[] {
@@ -140,16 +143,17 @@ function readText(
     problems.push(`${place} ${typeof text === "string" ? "is empty" : "is not a text"}`);
     return undefined;
   }
-  // French sets these apart with a space, at which a line must not break.
-  if (language === "fr" && / [»:;!?]|« /.test(text)) {
-    problems.push(`${place} has an ordinary space beside « » : ; ! or ?; write \\u00a0 or \\u202f`);
-  }
-  const message: Message = { values: new Set(), plurals: [] };
+  const message: Message = { values: new Set(), plurals: [], words: [] };
   try {
     collect(readMessage(text, language).getAst(), message);
   } catch (error) {
     problems.push(`${place} cannot be read: ${(error as Error).message}`);
     return undefined;
+  }
+  // French sets these apart with a space, at which a line must not break. Only the words: a
+  // format, such as `::compact-short`, has its own punctuation.
+  if (language === "fr" && message.words.some((words) => / [»:;!?]|« /.test(words))) {
+    problems.push(`${place} has an ordinary space beside « » : ; ! or ?; write \\u00a0 or \\u202f`);
   }
   for (const plural of message.plurals) {
     for (const form of missingForms(plural, language)) {
@@ -161,7 +165,11 @@ function readText(
 
 function collect(elements: MessageFormatElement[], message: Message): void {
   for (const element of elements) {
-    if (element.type === TYPE.literal || element.type === TYPE.pound) {
+    if (element.type === TYPE.literal) {
+      message.words.push(element.value);
+      continue;
+    }
+    if (element.type === TYPE.pound) {
       continue;
     }
     if (element.type === TYPE.tag) {

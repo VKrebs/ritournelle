@@ -148,6 +148,7 @@ For a proxy in another container on this machine, publish no port. Put both on o
 - It serves HTTPS.
 - It does not ask for a login of its own in front of the app: that is not supported yet.
 - It gives Ritournelle an address of its own, not a folder such as `/chores` of another site.
+- It does not change the pages and files on the way, for example by adding a script or by rewriting them. If it does, devices do not keep the app, and it does not open without your server.
 - It closes an idle connection to Ritournelle after less than 10 seconds. Ritournelle closes it at 10 seconds, and a proxy that still uses it then shows errors.
 - If you want the same privacy as with Caddy here, it keeps no access log, the list of who asked for what.
 

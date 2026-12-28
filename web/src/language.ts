@@ -15,7 +15,8 @@ export type Text = string & { readonly [fromLanguageFiles]: true };
 type Texts = Record<TextName, string>;
 
 // English comes with the app, so that there is always a text to show. Every other file in the
-// folder is a language of its own, downloaded only by those who read it.
+// folder is a language of its own, which the page loads only for a browser that asks for it. The
+// service worker keeps them all on the device.
 const others = Object.fromEntries(
   Object.entries(
     import.meta.glob<Texts>(["./languages/*.json", "!./languages/en.json"], { import: "default" }),

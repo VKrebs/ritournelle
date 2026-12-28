@@ -253,18 +253,19 @@ for (const locale of ["en-US", "fr-FR"] as const) {
       await expectInTheFlow(page, hintName);
       await expectTarget(page, close);
     });
+  });
+}
 
-    for (const colorScheme of ["light", "dark"] as const) {
-      test(`the hint has no accessibility fault, ${colorScheme}`, async ({ page }) => {
-        await page.emulateMedia({ colorScheme });
-        await appleSays(page, false);
-        await page.goto("/");
-        await expect(page.getByText(hint)).toBeVisible();
-        const { violations } = await new AxeBuilder({ page })
-          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-          .analyze();
-        expect(violations).toEqual([]);
-      });
-    }
+// The words do not change what is checked, so one language is enough.
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the hint has no accessibility fault, ${colorScheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await appleSays(page, false);
+    await page.goto("/");
+    await expect(page.getByText(words["en-US"].hint)).toBeVisible();
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(violations).toEqual([]);
   });
 }

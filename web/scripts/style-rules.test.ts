@@ -218,6 +218,22 @@ test("refuses another screen width", async () => {
   }
 });
 
+test("takes one screen height, the one under which the navigation no longer sticks", async () => {
+  const at = (query: string) =>
+    refused(`@media ${query} {\n  .example {\n    padding: 0;\n  }\n}\n`);
+  assert.deepEqual(await at("(height < 400px)"), []);
+  for (const query of [
+    "(height < 401px)",
+    "(height <= 400px)",
+    "(height >= 400px)",
+    "(max-height: 399px)",
+    "(width < 720px) and (height < 400px)",
+    "(device-height < 400px)",
+  ]) {
+    assert.deepEqual(await at(query), ["1 ritournelle/screen-widths"], query);
+  }
+});
+
 test("refuses a style file that is neither a module nor one of the two shared files", async () => {
   assert.deepEqual(await refused(".example {\n  display: none;\n}\n", "parts/Example.css"), [
     "1 ritournelle/modules",

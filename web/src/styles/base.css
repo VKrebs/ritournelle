@@ -11,6 +11,13 @@
   html {
     scroll-padding-block-end: var(--nav-room);
   }
+
+  /* On a screen this low it does not stay there: see `Navigation.module.css`. */
+  @media (height < 400px) {
+    html {
+      scroll-padding-block-end: 0;
+    }
+  }
 }
 
 body {

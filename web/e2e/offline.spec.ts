@@ -172,7 +172,9 @@ test("the app opens when the server cannot be reached", async ({ page, build }) 
   // The worker's own tries to reach the server are expected to fail, and About asks it for the
   // address of the source.
   page.on("requestfailed", (request) => {
-    if (request.serviceWorker() === null && !request.url().endsWith("/api/about")) {
+    // The next page gives up what the one before was still loading.
+    const givenUp = request.failure()?.errorText === "net::ERR_ABORTED";
+    if (!givenUp && request.serviceWorker() === null && !request.url().endsWith("/api/about")) {
       failed.push(request.url());
     }
   });

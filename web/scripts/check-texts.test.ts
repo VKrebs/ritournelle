@@ -245,3 +245,8 @@ test("accepts French spaces that do not break, and leaves other languages alone"
   const english = "Say « yes » : no ; so ! what ?";
   assert.deepEqual(findProblems(languages({ a: english }, { a: french })), []);
 });
+
+test("leaves alone the spaces that are part of a format, not of the words", () => {
+  const formats = "{day, date, ::EEEEdMMMM} {n, number, ::compact-short}";
+  assert.deepEqual(findProblems(languages({ a: formats }, { a: formats })), []);
+});

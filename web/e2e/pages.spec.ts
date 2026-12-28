@@ -170,24 +170,29 @@ function noteWhenAnswerRead(page: Page) {
   });
 }
 
-for (const [what, body] of [
-  ["a script", '{"source":"javascript:alert(1)"}'],
-  ["no web address", '{"source":"example.org"}'],
-  ["no text", '{"source":7}'],
-  ["no source", "null"],
-  ["not JSON", "<!doctype html>"],
-] as const) {
-  test(`the page does not take ${what} as the source`, async ({ page }) => {
-    await page.route("**/api/about", (route) =>
-      route.fulfill({ body, contentType: "application/json" }),
-    );
-    await noteWhenAnswerRead(page);
+test("the page does not take what is no web address as the source", async ({ page }) => {
+  let body = "";
+  await page.route("**/api/about", (route) =>
+    route.fulfill({ body, contentType: "application/json" }),
+  );
+  await noteWhenAnswerRead(page);
+  for (const [what, answer] of [
+    ["a script", '{"source":"javascript:alert(1)"}'],
+    ["no web address", '{"source":"example.org"}'],
+    ["no text", '{"source":7}'],
+    ["no source", "null"],
+    ["not JSON", "<!doctype html>"],
+  ] as const) {
+    body = answer;
     await page.goto("/about");
-    await expect(page.locator("html")).toHaveAttribute("data-answer-read", "");
-    await expect(source(page)).toHaveAttribute("href", project);
-    expect(await page.evaluate(() => localStorage.getItem("ritournelle.source"))).toBeNull();
-  });
-}
+    await expect(page.locator("html"), what).toHaveAttribute("data-answer-read", "");
+    await expect.soft(source(page), what).toHaveAttribute("href", project);
+    const kept = await page.evaluate(() => localStorage.getItem("ritournelle.source"));
+    expect.soft(kept, what).toBeNull();
+    // What one answer left does not count against the next.
+    await page.evaluate(() => localStorage.clear());
+  }
+});
 
 test("a kept value that is no web address is not used", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("ritournelle.source", "javascript:alert(1)"));

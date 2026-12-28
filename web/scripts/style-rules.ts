@@ -11,6 +11,9 @@ const shared = ["tokens.css", "base.css"];
 /** The phone and everything wider: the two sides of one line. */
 const widths = ["(width < 720px)", "(width >= 720px)"];
 
+/** Under this height the navigation of a phone no longer stays on the screen. */
+const heights = ["(height < 400px)"];
+
 type Root = Parameters<ReturnType<Rule>>[0];
 type Refuse = (node: Parameters<typeof stylelint.utils.report>[0]["node"], message: string) => void;
 
@@ -64,6 +67,8 @@ export default [
     root.walkAtRules("media", (query) => {
       if (query.params.includes("width") && !widths.includes(query.params)) {
         refuse(query, `a screen width is ${widths.join(" or ")}, not ${query.params}`);
+      } else if (query.params.includes("height") && !heights.includes(query.params)) {
+        refuse(query, `a screen height is ${heights.join(" or ")}, not ${query.params}`);
       }
     });
   }),

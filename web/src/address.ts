@@ -24,9 +24,10 @@ export function useAddress(): string {
   return useSyncExternalStore(subscribe, address);
 }
 
-/** Shows another address, from its top. The current one again adds nothing to the history. */
+/** Shows an address from its top. The current one again adds nothing to the history. */
 export function goTo(path: string): void {
   if (path === address()) {
+    window.scrollTo(0, 0);
     return;
   }
   window.history.pushState(null, "", path);

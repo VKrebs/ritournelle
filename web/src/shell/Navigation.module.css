@@ -47,4 +47,14 @@
   .area {
     padding-inline: 0;
   }
+
+  /*
+   * A screen this low, such as a computer zoomed to 400%, would lose up to half of its height to a
+   * navigation that stays. It takes its place at the end of the page.
+   */
+  @media (height < 400px) {
+    .navigation {
+      position: static;
+    }
+  }
 }

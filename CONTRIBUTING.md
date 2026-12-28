@@ -98,6 +98,7 @@ Some changes are not in one place:
 - **A typeface, text size, weight or heading's line height:** `web/e2e/look.spec.ts` repeats them on purpose, so that a change of look is meant. Change it too.
 - **The colour of a board,** `--board`: `web/public/display.js` repeats both, for the browser's own bar before the styles load. `web/e2e/display.spec.ts` repeats them too. The blackboard's is also in `web/public/app.webmanifest`, `web/icon.svg` and `web/e2e/offline.spec.ts`.
 - **The width of phones,** 720 px: media queries cannot read a variable. It is in `tokens.css`, in every module that has a `@media`, in `web/scripts/style-rules.ts` and in `web/e2e/look.spec.ts`.
+- **The height under which the navigation of a phone no longer stays on the screen,** 400 px: in `styles/base.css`, `shell/Navigation.module.css`, `web/scripts/style-rules.ts` and `web/e2e/areas.spec.ts`.
 
 A value that only the code knows, such as a member's colour or the width of a band, is handed to the style as a variable: `style={{ "--member": colour }}`. Give it a default in `tokens.css`, which lists every variable.
 
@@ -112,7 +113,8 @@ A value that only the code knows, such as a member's colour or the width of a ba
 - `composes … from` another file;
 - in a `.tsx` file, a `style` attribute that sets anything but variables;
 - a style file that is not a module, other than `tokens.css` and `base.css`;
-- a screen width other than `(width < 720px)` for phones and `(width >= 720px)` for the rest.
+- a screen width other than `(width < 720px)` for phones and `(width >= 720px)` for the rest;
+- a screen height other than `(height < 400px)`.
 
 The browser tests in `web/e2e/look.spec.ts` check every screen on both displays: typefaces, sizes, contrast and accessibility. The handwriting is for headings and members' names. The one exception is the name of the product in the header, marked with `data-product-name`.
 
@@ -135,6 +137,8 @@ The look checks read that list, so the new screen is checked without anything el
 ## The service worker
 
 `web/src/service-worker.ts` keeps the page on the devices. A browser that has it looks for a newer one at the same address, `/service-worker.js`, so this address must never change or disappear: a device would keep the old worker, and its old copy of the app. To remove the worker, ship one at that address which takes over at once, deletes the caches and unregisters itself.
+
+A device keeps each file with the headers that it came with, so the page keeps its security policy. A change of the policy reaches devices only with a new version of the page: a release that changes the server alone does not reach them.
 
 ## Rules of the project
 
