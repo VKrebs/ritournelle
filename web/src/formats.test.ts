@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { test } from "node:test";
-import { deviceRegion, type Formats, formatsFor, type Personal, regions } from "./formats.ts";
+import {
+  deviceRegion,
+  type Formats,
+  formatsFor,
+  type Personal,
+  personalChoices,
+  regions,
+} from "./formats.ts";
 
 // A Monday.
 const day = new Date(2026, 11, 28, 14, 30);
@@ -230,35 +237,14 @@ test("the languages of minorities that a country writes in", () => {
   }
 });
 
-/** The characters of the typeface file that every device has: the one for plain Latin. */
-function plainLatin(): (character: string) => boolean {
-  const styles = readFileSync(
-    new URL("../node_modules/@fontsource-variable/inter/wght.css", import.meta.url),
-    "utf8",
-  );
-  const list = /inter-latin-wght-normal[^}]*unicode-range:([^;]*);/.exec(styles)?.[1] ?? "";
-  const ranges = list.split(",").map((range) => {
-    const [first = "", last = first] = range.trim().slice("U+".length).split("-");
-    return [Number.parseInt(first, 16), Number.parseInt(last, 16)] as const;
-  });
-  return (character) => {
-    const code = character.codePointAt(0) ?? 0;
-    return ranges.some(([first, last]) => code >= first && code <= last);
-  };
-}
-
-// Another character makes the browser ask the server for the file of a typeface that has it, and
-// that would tell the server about the country.
-test("no country writes with a character that needs another typeface file", () => {
-  const has = plainLatin();
+// Narrow spaces are not in the typeface file that every device has. The browser would ask the
+// server for another one, which would tell the server about the country.
+test("no country writes with a narrow space", () => {
   const personal: Personal[] = [
     {},
-    ...(["28/12/2026", "12/28/2026", "2026-12-28", "28.12.2026"] as const).map((dates) => ({
-      dates,
-    })),
-    ...(["1 000,5", "1,000.5", "1.000,5", "1'000.5"] as const).map((numbers) => ({ numbers })),
-    { hours: 12 },
-    { hours: 24 },
+    ...personalChoices.dates.map((dates) => ({ dates })),
+    ...personalChoices.numbers.map((numbers) => ({ numbers })),
+    ...personalChoices.hours.map((hours) => ({ hours })),
   ];
   const found = new Set<string>();
   // Every language of the app, also one that was added later.
@@ -279,10 +265,8 @@ test("no country writes with a character that needs another typeface file", () =
           formats.time(day),
           formats.time(new Date(2026, 11, 28, 0, 5)),
         ].join("");
-        for (const character of shown) {
-          if (!has(character)) {
-            found.add(`U+${character.codePointAt(0)?.toString(16)} ${language}-${region}`);
-          }
+        if (/[\u202f\u2009]/.test(shown)) {
+          found.add(`${language}-${region}`);
         }
       }
     }

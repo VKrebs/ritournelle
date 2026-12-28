@@ -1,10 +1,12 @@
 import { useId } from "react";
+import type { Formatted } from "../formats";
 import type { Text } from "../language";
 import styles from "./Select.module.css";
 
 type Props<Value extends string> = {
   label: Text;
-  options: readonly { value: Value; label: Text; lang?: string }[];
+  /** A label that is no text is what formats write, such as a date: the same in every language. */
+  options: readonly { value: Value; label: Text | Formatted; lang?: string }[];
   value: Value;
   onChange: (value: Value) => void;
 };

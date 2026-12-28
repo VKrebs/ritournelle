@@ -1,5 +1,6 @@
 // The language of the app, and the country whose dates and numbers one is used to.
 import { expect, type Page, test } from "@playwright/test";
+import { refuseStorage } from "./storage.ts";
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const html = (page: Page) => page.locator("html");
@@ -319,17 +320,6 @@ for (const [when, cut, mend] of [
     await mend(page);
     await spoken(page, "Français").click();
     await expect(heading(page)).toHaveText("Foyer");
-  });
-}
-
-/** As a browser that is told to keep nothing: `localStorage` cannot even be reached. */
-function refuseStorage(page: Page) {
-  return page.addInitScript(() => {
-    Object.defineProperty(window, "localStorage", {
-      get: () => {
-        throw new DOMException("Refused.", "SecurityError");
-      },
-    });
   });
 }
 

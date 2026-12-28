@@ -21,13 +21,14 @@ function formattersFor(formats: Formats): Formatters {
     // The library only calls `format`.
     getNumberFormat: (_, options) =>
       ({
-        format: (value: number) => formats.number(value, options as Intl.NumberFormatOptions),
+        format: (value: number): string =>
+          formats.number(value, options as Intl.NumberFormatOptions),
       }) as Intl.NumberFormat,
     getDateTimeFormat: (_, options) => {
       // A form of `{…, time}` asks for an hour; a date, also one without a form, does not.
       const clock = options?.hour !== undefined && options.day === undefined;
       return {
-        format: (value: number | Date) =>
+        format: (value: number | Date): string =>
           clock ? formats.time(value) : formats.date(value, options ?? {}),
       } as Intl.DateTimeFormat;
     },

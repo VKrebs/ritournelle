@@ -1,11 +1,86 @@
-// "Dates and numbers", a section of Household: the country whose habits the app follows, and what
-// that gives.
-import { regions } from "../formats";
-import { useFormats, useText } from "../language";
-import { countriesByName } from "../names";
+// "Dates and numbers", a section of Household: the country whose habits the app follows, what a
+// person changed of them, and what that gives.
+import { useState } from "react";
+import {
+  type Formats as CountryFormats,
+  type Formatted,
+  formatsFor,
+  type Personal,
+  personalChoices,
+  regions,
+} from "../formats";
+import { type TextName, useFormats, useText } from "../language";
+import { capitalised, countriesByName, countryName } from "../names";
 import { Select } from "../parts/Select";
-import { useRegion } from "../region";
+import { usePersonal, useRegion } from "../region";
 import styles from "./Formats.module.css";
+
+/** A day of the week, from 1 for Monday: 1 January 2024 was one. */
+const weekday = (day: number) => new Date(2024, 0, day);
+
+// The same whatever day it is, and with a day and a month that cannot be mistaken for each other.
+const sample = new Date(2026, 11, 28, 14, 30);
+const amount = 1000.5;
+
+/** Each part that can be changed, with what some formats write of it. */
+const parts: readonly {
+  part: keyof Personal;
+  label: TextName;
+  write: (formats: CountryFormats) => Formatted;
+}[] = [
+  {
+    part: "firstDay",
+    label: "formats.firstDay",
+    write: (formats) => formats.date(weekday(formats.firstDay), { weekday: "long" }),
+  },
+  { part: "dates", label: "formats.dates", write: (formats) => formats.date(sample, {}) },
+  { part: "hours", label: "formats.time", write: (formats) => formats.time(sample) },
+  { part: "numbers", label: "formats.numbers", write: (formats) => formats.number(amount) },
+];
+
+/** A list for each part, which shows the country's habit first: the way back to it. */
+function Personalise() {
+  const text = useText();
+  const { language, region } = useFormats();
+  const [personal, setPersonal] = usePersonal();
+  // Open if something is changed as the part is drawn; then it stays as people leave it.
+  const [openAtFirst] = useState(() => Object.keys(personal).length > 0);
+  const country = formatsFor(language, region);
+  const name = countryName(region, language);
+  return (
+    <details open={openAtFirst}>
+      <summary className={styles.summary}>{text("formats.personalise")}</summary>
+      <div className={styles.lists}>
+        {parts.map(({ part, label, write }) => (
+          <Select
+            key={part}
+            label={text(label)}
+            options={[
+              {
+                value: "",
+                label: text("formats.countryGives", { country: name, example: write(country) }),
+              },
+              ...personalChoices[part].map((choice) => ({
+                value: String(choice),
+                label: capitalised(
+                  write(formatsFor(language, region, { [part]: choice })),
+                  language,
+                ),
+              })),
+            ]}
+            value={String(personal[part] ?? "")}
+            // "" is none of the choices: the country's.
+            onChange={(chosen) =>
+              setPersonal({
+                [part]: personalChoices[part].find((choice) => String(choice) === chosen),
+              })
+            }
+          />
+        ))}
+      </div>
+    </details>
+  );
+}
 
 export function Formats() {
   const text = useText();
@@ -27,14 +102,14 @@ export function Formats() {
         value={region ?? ""}
         onChange={(chosen) => setRegion(chosen || null)}
       />
+      <Personalise />
       {/* Said politely when it changes. */}
       <p role="status">
         {text("formats.example", {
           day: today,
           time: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 14, 30),
-          amount: 1000.5,
-          // A day of the week that weeks start on: 1 January 2024 was a Monday.
-          first: new Date(2024, 0, firstDay),
+          amount,
+          first: weekday(firstDay),
         })}
       </p>
     </section>

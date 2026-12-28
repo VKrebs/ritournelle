@@ -5,7 +5,7 @@ import { followOtherTabs, keep, kept } from "./device";
 import { formatText } from "./format";
 import { deviceRegion, type Formats, formatsFor } from "./formats";
 import english from "./languages/en.json";
-import { chosenRegion } from "./region";
+import { chosenPersonal, chosenRegion } from "./region";
 
 export type TextName = keyof typeof english;
 
@@ -123,17 +123,18 @@ export function useLanguage(): [string | null, (language: string | null) => void
 
 let made: { key: string; formats: Formats } | undefined;
 
-/** The formats now in force: the same object until the language or the country changes. */
+/** The formats now in force: the same object until the language or a choice changes. */
 function currentFormats(): Formats {
   const region = chosenRegion() ?? deviceRegion([...navigator.languages, current.language]);
-  const key = `${current.language} ${region}`;
+  const personal = chosenPersonal();
+  const key = JSON.stringify([current.language, region, personal]);
   if (made?.key !== key) {
-    made = { key, formats: formatsFor(current.language, region) };
+    made = { key, formats: formatsFor(current.language, region, personal) };
   }
   return made.formats;
 }
 
-/** The formats of the chosen country, in the language of the app. */
+/** The formats of the chosen country, with the personal choices, in the language of the app. */
 export function useFormats(): Formats {
   return useSyncExternalStore(subscribe, currentFormats);
 }
@@ -142,7 +143,7 @@ function text(name: TextName, values?: Record<string, string | number | Date>): 
   return formatText(current.texts[name], currentFormats(), values) as Text;
 }
 
-/** Gives a text by its name. A hook, so that a change of language or country redraws its users. */
+/** Gives a text by its name. A hook, so that a change of language or formats redraws its users. */
 export function useText(): typeof text {
   useFormats();
   return text;

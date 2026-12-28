@@ -46,13 +46,31 @@ export type Personal = {
   numbers?: NumberStyle;
 };
 
+/** What each part can be changed to, in the order that it is offered. */
+export const personalChoices = {
+  firstDay: [1, 6, 7],
+  dates: Object.keys(dateStyles) as DateStyle[],
+  hours: [24, 12],
+  numbers: Object.keys(numberStyles) as NumberStyle[],
+} as const satisfies { [Part in keyof Personal]-?: readonly NonNullable<Personal[Part]>[] };
+
+declare const fromFormats: unique symbol;
+
+/**
+ * A date, a time or a number as it is written, or a day's name. It is no text to translate, so
+ * people may read it as it is.
+ */
+export type Formatted = string & { readonly [fromFormats]: true };
+
 export type Formats = {
   /** The language of the app, which the words are in. */
   language: string;
-  number(value: number | bigint, options?: Intl.NumberFormatOptions): string;
+  /** The country in use: the one asked for, or the one that replaced it. */
+  region: string;
+  number(value: number | bigint, options?: Intl.NumberFormatOptions): Formatted;
   /** A written-out date if `form` has the month or only the day's name in words, else digits. */
-  date(day: Date | number, form: Intl.DateTimeFormatOptions): string;
-  time(moment: Date | number): string;
+  date(day: Date | number, form: Intl.DateTimeFormatOptions): Formatted;
+  time(moment: Date | number): Formatted;
   /** From 1 for Monday to 7 for Sunday. */
   firstDay: number;
 };
@@ -176,14 +194,14 @@ export function formatsFor(language: string, wanted: string, personal: Personal 
     ? clock[personal.hours]
     : dateFormat(locale, { hour: "numeric" }).resolvedOptions().hourCycle;
 
-  const formats: Formats = {
-    language,
-    number: (value, options = {}) =>
+  // As `Intl` writes, before the narrow spaces are replaced.
+  const formats = {
+    number: (value: number | bigint, options: Intl.NumberFormatOptions = {}) =>
       kept(
         ["number", numberLocale, options],
         () => new Intl.NumberFormat(numberLocale, options),
       ).format(value),
-    date(day, form) {
+    date(day: Date | number, form: Intl.DateTimeFormatOptions) {
       const inWords =
         form.dateStyle !== undefined
           ? form.dateStyle !== "short"
@@ -208,19 +226,21 @@ export function formatsFor(language: string, wanted: string, personal: Personal 
       });
       return inLanguage(digits, wallClock(day), language);
     },
-    time: (moment) =>
+    time: (moment: Date | number) =>
       inLanguage(
         dateFormat(timeLocale, { hour: "numeric", minute: "2-digit", hourCycle }),
         wallClock(moment),
         language,
       ),
-    firstDay: personal.firstDay ?? country.firstDay,
   };
+  const written = (text: string) => wideSpaces(text) as Formatted;
   return {
-    ...formats,
-    number: (value, options) => wideSpaces(formats.number(value, options)),
-    date: (day, form) => wideSpaces(formats.date(day, form)),
-    time: (moment) => wideSpaces(formats.time(moment)),
+    language,
+    region,
+    number: (value, options) => written(formats.number(value, options)),
+    date: (day, form) => written(formats.date(day, form)),
+    time: (moment) => written(formats.time(moment)),
+    firstDay: personal.firstDay ?? country.firstDay,
   };
 }
 
