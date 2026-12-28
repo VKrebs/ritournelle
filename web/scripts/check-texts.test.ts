@@ -257,7 +257,7 @@ test("refuses a value whose kind or form is changed", () => {
     ["{n, number}", "{n}"],
     ["{n, number}", "{n, number, ::percent}"],
     ["{day, date, ::EEEEdMMMM}", "{day, date, ::EEEdMMMM}"],
-    ["{day, date, short}", "{day, time, short}"],
+    ["{day, date, short}", "{day, date, long}"],
     ["{time, time, short}", "{time, time}"],
   ] as const) {
     assert.deepEqual(
@@ -265,6 +265,25 @@ test("refuses a value whose kind or form is changed", () => {
       [`fr.json: a lacks ${wanted}`, `fr.json: a has ${written}, which en.json does not have`],
     );
   }
+});
+
+test("refuses a date that asks for a moment, and a time that asks for a day", () => {
+  // A day has no time and no zone, and a moment is not given to a date.
+  for (const [text, problem] of [
+    ["{day, date, ::jmm}", "{day} is a date, which has no time or time zone"],
+    ["{day, date, ::dMMMjmm}", "{day} is a date, which has no time or time zone"],
+    ["{day, date, ::yMdz}", "{day} is a date, which has no time or time zone"],
+    ["{at, time, ::dMMMM}", "{at} is a time, which has no date"],
+    ["{at, time, ::EEEEjmm}", "{at} is a time, which has no date"],
+    [
+      "{n, plural, one {{at, date, short}} other {{at, time, short}}}",
+      "{at} cannot be both a date and a time",
+    ],
+  ] as const) {
+    assert.deepEqual(beside(text, text), [`en.json: a: ${problem}`, `fr.json: a: ${problem}`]);
+  }
+  const fine = "{day, date, full} {day, date, ::GyMMMMEEEEd} {at, time, long} {to, time, ::Hmsz}";
+  assert.deepEqual(beside(fine, fine), []);
 });
 
 test("compares the values inside plural forms too", () => {
@@ -280,8 +299,8 @@ test("compares the values inside plural forms too", () => {
 
 test("accepts the values in another order, and an hour written as each language does", () => {
   const top = languages(
-    { a: "{day, date, ::EEEEdMMMM} at {day, time, ::jmm}: {n, number}" },
-    { a: "{n, number} à {day,time,::jmm}, {day,date,::EEEEdMMMM}" },
+    { a: "{day, date, ::EEEEdMMMM} at {at, time, ::jmm}: {n, number}" },
+    { a: "{n, number} à {at,time,::jmm}, {day,date,::EEEEdMMMM}" },
   );
   assert.deepEqual(findProblems(top), []);
 });

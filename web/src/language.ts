@@ -1,6 +1,7 @@
 // The language of the app: which one, the texts in it, and the formats that go with them.
 import { useSyncExternalStore } from "react";
 import { announce, subscribe } from "./changes";
+import type { Day } from "./day";
 import { followOtherTabs, keep, kept } from "./device";
 import { formatText } from "./format";
 import { deviceRegion, type Formats, formatsFor } from "./formats";
@@ -127,7 +128,7 @@ export function useFormats(): Formats {
   return useSyncExternalStore(subscribe, currentFormats);
 }
 
-function text(name: TextName, values?: Record<string, string | number | Date>): Text {
+function text(name: TextName, values?: Record<string, string | number | Date | Day>): Text {
   return formatText(current.texts[name], currentFormats(), values) as Text;
 }
 

@@ -1,6 +1,7 @@
 // Dates, times, numbers and weeks as people of a country write them, in the language of the app.
 // Nothing else calls `Intl` for what people read. Node runs it as it is, for the checks of the
 // texts.
+import type { Day } from "./day.ts";
 import table from "./regions.json" with { type: "json" };
 
 type Country = {
@@ -64,6 +65,9 @@ declare const fromFormats: unique symbol;
  */
 export type Formatted = string & { readonly [fromFormats]: true };
 
+/** How a date is written. It has no time zone: a day is the same in all of them. */
+type DateForm = Omit<Intl.DateTimeFormatOptions, "timeZone" | "timeZoneName">;
+
 export type Formats = {
   /** The language of the app, which the words are in. */
   language: string;
@@ -71,7 +75,7 @@ export type Formats = {
   region: string;
   number(value: number | bigint, options?: Intl.NumberFormatOptions): Formatted;
   /** A written-out date if `form` has the month or only the day's name in words, else digits. */
-  date(day: Date | number, form: Intl.DateTimeFormatOptions): Formatted;
+  date(day: Day, form: DateForm): Formatted;
   time(moment: Date | number): Formatted;
   /** From 1 for Monday to 7 for Sunday. */
   firstDay: number;
@@ -90,13 +94,19 @@ function kept<T>(key: unknown[], make: () => T): T {
   return found;
 }
 
-// A format holds on to the time zone that it was made in, and a phone travels. So every kept one is
-// in UTC, and is given `wallClock`, which follows the zone of the device.
+// A format holds on to the time zone that it was made in, and a phone travels. So every one that
+// writes is in UTC: it is given a day as its start there, and a time as its `wallClock`.
 function dateFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   return kept(
     ["date", locale, options],
     () => new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }),
   );
+}
+
+/** The moment at which this day starts in UTC. */
+function startInUtc({ year, month, day }: Day): number {
+  // Not `Date.UTC`, which takes a year before 100 as one of the 20th century.
+  return new Date(0).setUTCFullYear(year, month - 1, day);
 }
 
 /** The moment whose date and time in UTC are those that the device shows for this one. */
@@ -110,6 +120,33 @@ function wallClock(moment: Date | number): number {
     at.getMinutes(),
     at.getSeconds(),
   );
+}
+
+/** What finds the date in a time zone, or `null` for a zone that the device does not know. */
+function zoneFormat(zone: string): Intl.DateTimeFormat | null {
+  return kept(["zone", zone], () => {
+    try {
+      // Read by the program, so always in the same digits and calendar.
+      return new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", {
+        timeZone: zone,
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+      });
+    } catch (error) {
+      if (error instanceof RangeError) {
+        return null;
+      }
+      throw error;
+    }
+  });
+}
+
+/** The date that it is in this time zone, or `undefined` for a zone that the device does not know. */
+export function dateIn(zone: string, moment: Date): Day | undefined {
+  const parts = zoneFormat(zone)?.formatToParts(moment);
+  const number = (part: keyof Day) => Number(parts?.find(({ type }) => type === part)?.value);
+  return parts && { year: number("year"), month: number("month"), day: number("day") };
 }
 
 function languageOf(locale: string): string {
@@ -205,7 +242,8 @@ export function formatsFor(language: string, wanted: string, personal: Personal 
         ["number", numberLocale, options],
         () => new Intl.NumberFormat(numberLocale, options),
       ).format(value),
-    date(day: Date | number, form: Intl.DateTimeFormatOptions) {
+    date(day: Day, form: DateForm) {
+      const start = startInUtc(day);
       const inWords =
         form.dateStyle !== undefined
           ? form.dateStyle !== "short"
@@ -216,10 +254,7 @@ export function formatsFor(language: string, wanted: string, personal: Personal 
         const words = kept(["words", language, region, dateStyle?.words], () =>
           wordsLocale(language, region, dateStyle?.words ?? orderOf(locale)),
         );
-        // A form that names a time zone, or asks for its name, needs the moment as it is.
-        return (form.timeZone ?? form.timeZoneName)
-          ? new Intl.DateTimeFormat(words, form).format(day)
-          : dateFormat(words, form).format(wallClock(day));
+        return dateFormat(words, form).format(start);
       }
       // The parts that the form names, or else the whole date.
       const named = form.day ?? form.month ?? form.year;
@@ -230,7 +265,7 @@ export function formatsFor(language: string, wanted: string, personal: Personal 
         month: shows("month") ? padded : undefined,
         year: shows("year") ? "numeric" : undefined,
       });
-      return inLanguage(digits, wallClock(day), language);
+      return inLanguage(digits, start, language);
     },
     time: (moment: Date | number) =>
       inLanguage(

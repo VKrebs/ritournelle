@@ -33,14 +33,15 @@ test("counts and dates in a text follow the country", () => {
   assert.equal(formatText("{n, number}", france, { n: 1000.5 }), "1\u00a0000,5");
   assert.equal(formatText("{n, number, ::percent}", states, { n: 0.5 }), "50%");
 
-  const day = new Date(2026, 11, 28, 14, 30);
+  const day = { year: 2026, month: 12, day: 28 };
+  const time = new Date(2026, 11, 28, 14, 30);
   const written = "{day, date, ::EEEEdMMMM}";
   assert.equal(formatText(written, france, { day }), "Monday 28 December");
   assert.equal(formatText(written, states, { day }), "Monday, December 28");
   assert.equal(formatText("{day, date, short}", france, { day }), "28/12/2026");
   assert.equal(formatText("{day, date}", states, { day }), "12/28/2026");
-  assert.equal(formatText("{day, time}", france, { day }), "14:30");
-  assert.equal(formatText("{day, time, short}", states, { day }), "2:30\u00a0PM");
+  assert.equal(formatText("{time, time}", france, { time }), "14:30");
+  assert.equal(formatText("{time, time, short}", states, { time }), "2:30\u00a0PM");
 });
 
 // The typeface file that every device has lacks this space, so the browser would ask the server
