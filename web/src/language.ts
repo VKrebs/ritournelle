@@ -1,5 +1,6 @@
 // The language of the app: which one, and the texts in it.
 import { formatText } from "./format";
+import { deviceRegion, formatsFor } from "./formats";
 import english from "./languages/en.json";
 
 export type TextName = keyof typeof english;
@@ -26,6 +27,7 @@ const others = Object.fromEntries(
 export const languages: readonly string[] = ["en", ...Object.keys(others)];
 
 let current: { language: string; texts: Texts } = { language: "en", texts: english };
+let formats = formatsFor("en", "US");
 
 /** The first language of the browser that the app has: `fr` also serves `fr-CA`. */
 function preferredLanguage(): string {
@@ -53,10 +55,12 @@ export async function startLanguage(): Promise<void> {
     }
   }
   document.documentElement.lang = current.language;
+  const region = deviceRegion([...navigator.languages, current.language]);
+  formats = formatsFor(current.language, region);
 }
 
-function text(name: TextName, values?: Record<string, string | number>): Text {
-  return formatText(current.texts[name], current.language, values) as Text;
+function text(name: TextName, values?: Record<string, string | number | Date>): Text {
+  return formatText(current.texts[name], formats, values) as Text;
 }
 
 /** Gives a text by its name. A hook, so that a change of language can later redraw its users. */

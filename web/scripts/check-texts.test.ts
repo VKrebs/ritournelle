@@ -250,3 +250,13 @@ test("leaves alone the spaces that are part of a format, not of the words", () =
   const formats = "{day, date, ::EEEEdMMMM} {n, number, ::compact-short}";
   assert.deepEqual(findProblems(languages({ a: formats }, { a: formats })), []);
 });
+
+test("accepts date and number forms, and still compares the names of their values", () => {
+  const english = "{day, date, ::EEEEdMMMM}: {count, number} at {day, time, short}";
+  const french = "{count, number, ::percent} le {day, date} à {day, time}";
+  assert.deepEqual(findProblems(languages({ a: english }, { a: french })), []);
+  assert.deepEqual(
+    findProblems(languages({ a: english }, { a: "{jour, date}, {count, number}" })),
+    ["fr.json: a takes {count}, {jour}, but en.json takes {count}, {day}"],
+  );
+});
