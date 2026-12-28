@@ -24,6 +24,7 @@ use tokio::net::TcpListener;
 use tokio::runtime::Builder;
 use tracing::{info, warn};
 
+use crate::api::{self, Identify};
 use crate::storage::Storage;
 use crate::{log, protection};
 
@@ -83,10 +84,7 @@ fn is_web_address(address: &str) -> bool {
 
 /// The answer of `/api/about`.
 fn about_answer(source: &str) -> String {
-    // What a JSON text cannot hold as it is. Control characters, the third kind,
-    // are in no address that was accepted.
-    let source = source.replace('\\', r"\\").replace('"', r#"\""#);
-    format!(r#"{{"source":"{source}"}}"#)
+    serde_json::json!({ "source": source }).to_string()
 }
 
 /// The web page as Vite built it. It may be missing, so that the server and its
@@ -107,11 +105,18 @@ struct App {
     about: Arc<str>,
 }
 
+/// The router of the program, which accepts no caller yet.
 pub fn router(storage: Arc<Storage>, page: Page, source: &str) -> Router {
+    router_with(storage, page, source, api::nobody)
+}
+
+/// The same, with a way to say who asks.
+pub fn router_with(storage: Arc<Storage>, page: Page, source: &str, identify: Identify) -> Router {
     let about = about_answer(source).into();
     let routes = Router::new()
         .route("/api/health", get(health))
         .route("/api/about", get(about_this_server))
+        .merge(api::routes(storage.clone(), identify))
         .fallback(other)
         .with_state(App {
             storage,

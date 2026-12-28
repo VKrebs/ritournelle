@@ -9,10 +9,6 @@ use tracing::warn;
 use super::{BUSY_TIMEOUT, Storage};
 
 /// Who asks, as their session says.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the addresses, which come next")
-)]
 #[derive(Clone, Copy, Debug)]
 pub struct Caller {
     pub household: Id,
@@ -20,10 +16,6 @@ pub struct Caller {
 }
 
 /// An invitation that is still open.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the addresses, which come next")
-)]
 #[derive(Debug, PartialEq, Eq)]
 pub struct Invitation {
     pub id: Id,
@@ -33,15 +25,11 @@ pub struct Invitation {
 }
 
 /// Why nothing was read or changed.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the addresses, which come next")
-)]
 #[derive(Debug)]
 pub enum Denied {
     Refused(Refusal),
     NotFound,
-    Failed(#[expect(dead_code, reason = "the addresses, which come next, log it")] anyhow::Error),
+    Failed(anyhow::Error),
 }
 
 impl From<rusqlite::Error> for Denied {
@@ -65,10 +53,6 @@ impl From<Refusal> for Denied {
 impl Storage {
     /// The members, by identifier: an order that stays, and that tells nothing
     /// about when they joined or what they are called.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the addresses, which come next")
-    )]
     pub fn members(&self, caller: &Caller) -> Result<Vec<Person>, Denied> {
         let connection = self.connection();
         let members = members_of(&connection, caller.household)?;
@@ -79,10 +63,6 @@ impl Storage {
         Ok(members)
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the addresses, which come next")
-    )]
     pub fn change_role(&self, caller: &Caller, of: Id, to: Role) -> Result<(), Denied> {
         let mut connection = self.connection();
         let transaction = writing(&mut connection)?;
@@ -101,10 +81,6 @@ impl Storage {
 
     /// Deletes the member, their account, and the invitations that they created
     /// or that are for them.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the addresses, which come next")
-    )]
     pub fn remove_member(&self, caller: &Caller, of: Id) -> Result<(), Denied> {
         let mut connection = self.connection();
         let transaction = writing(&mut connection)?;
@@ -127,10 +103,6 @@ impl Storage {
     }
 
     /// Those that are still open at `now`, by identifier.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the addresses, which come next")
-    )]
     pub fn invitations(&self, caller: &Caller, now: i64) -> Result<Vec<Invitation>, Denied> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
@@ -152,10 +124,6 @@ impl Storage {
     }
 
     /// An invitation that has expired at `now` is not there any more.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the addresses, which come next")
-    )]
     pub fn cancel_invitation(&self, caller: &Caller, id: Id, now: i64) -> Result<(), Denied> {
         let mut connection = self.connection();
         let transaction = writing(&mut connection)?;
@@ -287,6 +255,13 @@ pub struct TestInvitation {
 
 #[cfg(test)]
 impl Storage {
+    /// Makes every question about a household fail, for tests of what happens
+    /// then.
+    pub fn break_households(&self) {
+        let rename = "ALTER TABLE member RENAME TO gone";
+        self.hold_database().execute_batch(rename).unwrap();
+    }
+
     /// Writes a household as it is described, without asking who may.
     pub fn add_test_household(&self, household: TestHousehold) {
         let mut connection = self.hold_database();
