@@ -1,0 +1,231 @@
+mod common;
+
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::process::Stdio;
+use std::thread;
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
+
+use common::{Server, program, send, wait};
+
+#[test]
+fn starts_answers_and_stops_cleanly() {
+    let folder = tempfile::tempdir().unwrap();
+    let server = Server::start(folder.path());
+    assert_ne!(server.address.port(), 0);
+
+    let (status, headers, body) = server.get("/api/health");
+
+    assert_eq!(status, 200);
+    let json = ("content-type".to_owned(), "application/json".to_owned());
+    assert!(headers.contains(&json), "{headers:?}");
+    assert_eq!(body, r#"{"status":"ok"}"#);
+    #[cfg(unix)]
+    {
+        let asked = Instant::now();
+        let (code, log) = server.stop();
+        assert_eq!(code, Some(0), "{log}");
+        assert!(asked.elapsed() < Duration::from_secs(5));
+        assert_eq!(log.matches("Stopping").count(), 1, "{log}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unfinished_request_does_not_keep_the_server_from_stopping() {
+    let folder = tempfile::tempdir().unwrap();
+    let server = Server::start(folder.path());
+    let mut stream = TcpStream::connect(server.address).unwrap();
+    stream.write_all(b"GET / HTTP/1.1\r\nHost: loc").unwrap();
+    // Lets the server start on the request.
+    thread::sleep(Duration::from_millis(200));
+
+    let asked = Instant::now();
+    let (code, log) = server.stop();
+
+    assert_eq!(code, Some(0), "{log}");
+    assert!(asked.elapsed() < Duration::from_secs(8), "{log}");
+}
+
+#[test]
+fn health_command_succeeds_only_while_the_server_runs() {
+    let health = |address: SocketAddr| {
+        program()
+            .args(["health", "--listen", &address.to_string()])
+            .output()
+            .unwrap()
+    };
+
+    for listen in ["127.0.0.1:0", "0.0.0.0:0"] {
+        let folder = tempfile::tempdir().unwrap();
+        let server = Server::start_on(folder.path(), listen);
+        let address = server.address;
+
+        let running = health(address);
+        assert!(running.status.success(), "{running:?}");
+
+        server.stop();
+        let stopped = health(address);
+        assert!(!stopped.status.success(), "{stopped:?}");
+        let message = String::from_utf8_lossy(&stopped.stderr);
+        assert!(message.contains("ritournelle serve"), "{message}");
+    }
+}
+
+#[test]
+fn a_second_server_on_the_same_folder_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let first = Server::start(folder.path());
+
+    let mut second = program()
+        .args(["serve", "--listen", "127.0.0.1:0", "--data"])
+        .arg(folder.path())
+        // An error that ends the program is printed however little is logged.
+        .env("RITOURNELLE_LOG", "off")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let status = wait(&mut second);
+
+    assert!(!status.success());
+    let mut message = String::new();
+    second
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut message)
+        .unwrap();
+    assert!(message.contains("already using"), "{message}");
+    assert_eq!(first.get("/api/health").0, 200);
+}
+
+#[test]
+fn data_is_still_there_after_a_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("ritournelle.sqlite");
+    Server::start(folder.path()).stop();
+    let before = fs::read(&database).unwrap();
+    // The database holds the second it was made, so a new one would differ.
+    thread::sleep(Duration::from_millis(1100));
+
+    let server = Server::start(folder.path());
+
+    assert_eq!(server.get("/api/health").0, 200);
+    server.stop();
+    assert_eq!(fs::read(&database).unwrap(), before);
+}
+
+#[test]
+fn the_log_holds_nothing_from_a_request() {
+    const MARKER: &str = "s3cret-marker";
+    let folder = tempfile::tempdir().unwrap();
+    let server = Server::start_logging(folder.path(), "trace");
+    let headers = format!(
+        "User-Agent: {MARKER}\r\nReferer: http://{MARKER}/{MARKER}\r\n\
+         Cookie: session={MARKER}\r\nAuthorization: Bearer {MARKER}\r\n\
+         X-Forwarded-For: {MARKER}\r\nConnection: close\r\n"
+    );
+    let to = |host: &str, line: String| {
+        format!("{line} HTTP/1.1\r\nHost: {host}\r\n{headers}\r\n").into_bytes()
+    };
+    let ask = |line: String| to("localhost", line);
+    let raw = |text: String| text.into_bytes();
+    let long = "a".repeat(8_000);
+    let too_long = "a".repeat(70_000);
+    let far_too_long = "a".repeat(1_000_000);
+
+    // Each with how its answer begins, so that none can go untried.
+    let requests = [
+        // Answered.
+        ("200", ask(format!("GET /api/health?{MARKER}={MARKER}"))),
+        ("404", ask(format!("GET /assets/{MARKER}"))),
+        // An address of the page: 503 when the program has no web page.
+        ("", ask(format!("GET /{MARKER}?{MARKER}"))),
+        // Refused.
+        ("404", ask(format!("GET /api/{MARKER}"))),
+        ("405", ask(format!("POST /api/health?{MARKER}"))),
+        ("405", ask(format!("{MARKER} /{MARKER}"))),
+        // A host that is not this server's.
+        (
+            "200",
+            to(&format!("{MARKER}.example"), "GET /api/health".into()),
+        ),
+        // Very long addresses, the second more than the server accepts.
+        ("404", ask(format!("GET /api/{MARKER}{long}"))),
+        ("414", ask(format!("GET /{MARKER}{too_long}"))),
+        // Not valid HTTP.
+        ("400", raw(format!("{MARKER}\r\n\r\n"))),
+        ("400", raw(format!("GET /{MARKER} {MARKER}\r\n\r\n"))),
+        (
+            "400",
+            raw(format!("GET /{MARKER} HTTP/1.1\r\n{MARKER}\r\n\r\n")),
+        ),
+        (
+            "400",
+            raw(format!(
+                "GET / HTTP/1.1\r\nContent-Length: {MARKER}\r\n\r\n"
+            )),
+        ),
+    ];
+    let mut ports = Vec::new();
+    for (status, bytes) in &requests {
+        let (port, answer) = send(server.address, bytes, false);
+        let expected = format!("HTTP/1.1 {status}");
+        assert!(answer.starts_with(&expected), "{status}: {answer}");
+        ports.push(port);
+    }
+    // Far more than the server reads: the connection may be reset before its
+    // answer arrives.
+    let endless = ask(format!("GET /{MARKER}{far_too_long}"));
+    ports.push(send(server.address, &endless, false).0);
+    // Cut off in the headers, and in the body.
+    for cut in [
+        format!("GET /{MARKER} HTTP/1.1\r\nCookie: {MARKER}"),
+        format!("POST /{MARKER} HTTP/1.1\r\nContent-Length: 999\r\n\r\n{MARKER}"),
+        format!("GET /{MARKER} HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{MARKER}\r\n"),
+    ] {
+        ports.push(send(server.address, cut.as_bytes(), true).0);
+    }
+    assert_eq!(server.get("/api/health").0, 200);
+
+    let (_, log) = server.stop();
+
+    // The requests were logged, so their absence below means something.
+    for line in [
+        "GET /api/health 200 ",
+        "GET (page) ",
+        "GET (unknown) 404 ",
+        "POST /api/health 405 ",
+        "(other) (page) 405 ",
+    ] {
+        assert!(log.contains(line), "{line}: {log}");
+    }
+    assert!(!log.to_lowercase().contains(MARKER), "{log}");
+    for port in ports {
+        assert!(!log.contains(&format!("127.0.0.1:{port}")), "{port}: {log}");
+    }
+}
+
+#[test]
+fn an_unusable_log_setting_stops_the_start() {
+    let folder = tempfile::tempdir().unwrap();
+
+    let mut server = program()
+        .args(["serve", "--listen", "127.0.0.1:0", "--data"])
+        .arg(folder.path())
+        .env("RITOURNELLE_LOG", "loud")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let status = wait(&mut server);
+
+    assert!(!status.success());
+    let mut message = String::new();
+    let mut errors = server.stderr.take().unwrap();
+    errors.read_to_string(&mut message).unwrap();
+    assert!(message.contains("RITOURNELLE_LOG"), "{message}");
+    assert!(message.contains("info,hyper=debug"), "{message}");
+}

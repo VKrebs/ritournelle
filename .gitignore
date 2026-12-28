@@ -4,5 +4,11 @@ web/dist
 web/src/core/pkg
 /data
 .env
+# The guide has people write these in the clone. A backup holds all the data
+# of a household.
+*.backup
+# A safety copy taken out with `docker compose cp`.
+before-*.sqlite*
+/compose.override.yaml
 web/test-results
 web/playwright-report

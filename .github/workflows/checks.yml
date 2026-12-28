@@ -44,3 +44,191 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: web
       - run: cargo xtask check
+  image:
+    name: image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    # One kind of machine failing says nothing about the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # First, so that the steps which show logs and clean up work after any failure.
+      - name: Configure Docker Compose
+        # On some of GitHub's machines, its outbound-proxy holds 127.0.0.2:443, so
+        # no program can have port 443 on all addresses. The trial only asks this
+        # machine, so Caddy gets 127.0.0.1. Without !override, these ports would be
+        # added to those of compose.yaml. curl gets --ipv4, as localhost can give
+        # the IPv6 address first, where nothing of ours listens now.
+        run: |
+          echo 'DOMAIN=localhost' > .env
+          cat > compose.override.yaml <<'END'
+          services:
+            caddy:
+              ports: !override
+                - "127.0.0.1:80:80"
+                - "127.0.0.1:443:443"
+          END
+      # For cargo xtask. Installs what rust-toolchain.toml names.
+      - run: rustup toolchain install
+      - run: docker build --tag ritournelle .
+      - run: cargo xtask check-image ritournelle
+      # For localhost, Caddy makes a certificate of its own, which curl cannot know.
+      # It may still be making it when the containers are up, hence the retries.
+      - name: Try it with Docker Compose
+        run: |
+          docker compose up --detach --wait --wait-timeout 60
+          page=$(curl --ipv4 --insecure --silent --show-error --fail --max-time 10 \
+            --retry 10 --retry-delay 1 --retry-all-errors https://localhost/)
+          echo "$page" | grep Ritournelle
+      # What a container may do and use, read from outside it: our image has no
+      # shell to ask. Every difference is reported, not only the first.
+      - name: Both containers are restricted
+        run: |
+          failed=0
+          expect() {
+            [ "$2" = "$3" ] || { echo "$1: expected '$3', found '$2'."; failed=1; }
+          }
+          restricted() {
+            service=$1 program=$2 rights=$3
+            id=$(docker compose ps --quiet "$service")
+            # The program itself: with init, the first process is only a small one
+            # that starts it. A health check also runs the program, but not from there.
+            first=$(docker inspect --format '{{.State.Pid}}' "$id")
+            pid=$(ps -e -o pid=,ppid=,comm= | awk -v first="$first" -v name="$program" \
+              '($1 == first || $2 == first) && $3 == name { print $1 }')
+            expect "$service: NoNewPrivs" \
+              "$(awk '$1 == "NoNewPrivs:" { print $2 }' "/proc/$pid/status")" 1
+            expect "$service: CapBnd" \
+              "$(awk '$1 == "CapBnd:" { print $2 }' "/proc/$pid/status")" "$rights"
+            expect "$service: read-only, bytes of memory, processes" \
+              "$(docker inspect --format \
+                '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' "$id")" \
+              "true 536870912 200"
+          }
+          restricted ritournelle ritournelle 0000000000000000
+          # The one right left is to listen on ports 80 and 443.
+          restricted caddy caddy 0000000000000400
+          # A stopped container or a missing tool fails too, but says something else.
+          answer=$(docker compose exec -T caddy touch /etc/new 2>&1) && answer="the file was created"
+          case $answer in
+            *'Read-only file system'*) ;;
+            *) expect "caddy: a new file in /etc" "$answer" "Read-only file system" ;;
+          esac
+          # The trial replaces the list of ports, so look at the one of the example.
+          expect "Published ports" "$(docker compose -f compose.yaml config --format json \
+            | jq -r '[.services[].ports[]? | "\(.published):\(.target)/\(.protocol)"] | sort | join(" ")')" \
+            "443:443/tcp 443:443/udp 80:80/tcp"
+          exit "$failed"
+      # A checkout with a strict umask: the file belongs to the owner alone, and
+      # root in the container, without root's rights, is someone else.
+      - name: A proxy that cannot read its settings fails the start
+        run: |
+          docker compose stop caddy
+          chmod 600 Caddyfile
+          # The command of the guide, which must end by itself: 124 is the time limit.
+          status=0
+          timeout 90 docker compose up --detach --wait || status=$?
+          if [ "$status" = 0 ] || [ "$status" = 124 ]; then
+            echo "Expected the start to fail, got $status."
+            exit 1
+          fi
+          # Failed for this reason, and no other.
+          docker compose logs caddy | grep 'Caddyfile: permission denied'
+          chmod 644 Caddyfile
+          # Stopped first, so that the start does not meet the failed state.
+          docker compose stop caddy
+          docker compose up --detach --wait --wait-timeout 60
+      # With the server stopped, the proxy cannot answer. The marker in the address
+      # and the browser name shows whether the log keeps anything of the request.
+      - name: The proxy logs nothing of a visitor
+        run: |
+          docker compose stop ritournelle
+          status=$(curl --ipv4 --insecure --silent --show-error --max-time 30 --output /dev/null \
+            --write-out '%{http_code}' --user-agent s3cret-marker \
+            'https://localhost/s3cret-marker?s3cret-marker')
+          # Without a failed answer, a log without the marker would prove nothing.
+          test "$status" = 502 || { echo "Expected 502, got $status."; exit 1; }
+          # A moment for the line to reach the log.
+          sleep 2
+          logs=$(docker compose logs caddy)
+          if echo "$logs" | grep -E 's3cret-marker|remote_ip|client_ip'; then
+            echo "The log of the proxy shows a visitor."
+            exit 1
+          fi
+      # The commands of docs/hosting.md. guide() fails when one is not in the guide
+      # word for word, so that the guide and what is tried here stay the same.
+      - name: Back up, delete the data and restore, as the guide says
+        run: |
+          guide() {
+            grep -qxF "    $1" docs/hosting.md || { echo "Not in docs/hosting.md: $1"; exit 1; }
+            # FILE in the guide stands for the name of a copy.
+            eval "${1//FILE/${file:-FILE}}"
+          }
+          healthy() {
+            curl --ipv4 --insecure --silent --show-error --fail --max-time 10 \
+              --retry 10 --retry-delay 1 --retry-all-errors https://localhost/api/health
+          }
+          echo "RITOURNELLE_BACKUP_PASSPHRASE='only for this check'" >> .env
+          guide 'docker compose up --detach --wait'
+          guide 'docker compose exec -T ritournelle ritournelle backup - > home.backup'
+          test "$(head -n 1 home.backup)" = age-encryption.org/v1
+          guide 'docker compose stop ritournelle'
+          guide 'docker compose down'
+          guide 'docker volume rm ritournelle_data'
+          guide 'docker compose run --rm -T ritournelle restore - < home.backup'
+          guide 'docker compose up --detach --wait'
+          healthy
+          # Once more over the data that is now there, which leaves a copy of it.
+          guide 'docker compose stop ritournelle'
+          guide 'docker compose run --rm -T ritournelle restore --replace - < home.backup'
+          guide 'docker compose up --detach --wait'
+          healthy
+          guide 'docker compose exec ritournelle ritournelle copies'
+          file=$(docker compose exec -T ritournelle ritournelle copies \
+            | grep -o '^before-restore-[^ ]*')
+          # Get back what the restore replaced.
+          guide 'docker compose stop ritournelle'
+          guide 'docker compose run --rm ritournelle copies'
+          guide 'docker compose run --rm -T ritournelle restore --replace /data/FILE'
+          guide 'docker compose up --detach --wait'
+          healthy
+          # Take that copy out, then delete it.
+          guide 'docker compose cp ritournelle:/data/FILE .'
+          test -s "$file"
+          # The database in use is no copy, so it must stay.
+          if refusal=$(docker compose exec -T ritournelle ritournelle copies delete ritournelle.sqlite 2>&1); then
+            echo "The database in use was deleted."
+            exit 1
+          fi
+          echo "$refusal" | grep 'Nothing was deleted'
+          healthy
+          guide 'docker compose exec ritournelle ritournelle copies delete FILE'
+          left=$(docker compose exec -T ritournelle ritournelle copies)
+          if echo "$left" | grep -F "$file"; then echo "The copy is still there."; exit 1; fi
+      - if: failure()
+        run: |
+          docker compose logs
+          # Should a port be taken on the machine, this names what holds it.
+          sudo ss --listening --tcp --numeric --processes
+      - if: always()
+        run: docker compose down --volumes
+  # Everything but the container must work on Windows too.
+  windows:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo test --locked --workspace

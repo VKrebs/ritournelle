@@ -21,6 +21,23 @@ updates:
       interval: monthly
     commit-message:
       prefix: build
+    ignore:
+      # Its major version is the one of the Node in use.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+  # The images that compose.yaml names, which `docker` does not read.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build

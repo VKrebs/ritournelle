@@ -23,7 +23,12 @@
       "type": "required_status_checks",
       "parameters": {
         "strict_required_status_checks_policy": true,
-        "required_status_checks": [{ "context": "specs" }, { "context": "checks" }]
+        "required_status_checks": [
+          { "context": "specs" },
+          { "context": "checks" },
+          { "context": "image (amd64)" },
+          { "context": "image (arm64)" }
+        ]
       }
     }
   ]

@@ -1,6 +1,30 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 
 const url = "http://localhost:4179";
+const program = join(
+  import.meta.dirname,
+  "..",
+  "target",
+  "release",
+  process.platform === "win32" ? "ritournelle.exe" : "ritournelle",
+);
+
+// A new data folder for each run. Test workers load this file again, with the environment of the
+// run, so they neither make a folder of their own nor remove this one.
+if (!process.env.RITOURNELLE_E2E_DATA) {
+  const folder = mkdtempSync(join(tmpdir(), "ritournelle-e2e-"));
+  process.env.RITOURNELLE_E2E_DATA = folder;
+  process.on("exit", () => {
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // Windows may still hold the files of the killed server. They are in the temporary folder.
+    }
+  });
+}
 
 export default defineConfig({
   testDir: "e2e",
@@ -12,10 +36,14 @@ export default defineConfig({
     launchOptions: { executablePath: process.env.CHROME_PATH },
   },
   webServer: {
-    // Playwright kills the server, so Vite's lock stays behind and can refuse the next run.
-    // The strict port already rules out a second server.
-    command: "vite preview --port 4179 --strictPort --bypass-lock",
-    url,
+    // The program that `cargo xtask build` made, with the page inside it.
+    command: `"${program}" serve`,
+    env: {
+      RITOURNELLE_DATA: process.env.RITOURNELLE_E2E_DATA,
+      // The server takes an address, not a name.
+      RITOURNELLE_LISTEN: `127.0.0.1:${new URL(url).port}`,
+    },
+    url: `${url}/api/health`,
     // A server left running could serve an older build.
     reuseExistingServer: false,
   },

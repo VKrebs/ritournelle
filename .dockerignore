@@ -1,0 +1,18 @@
+# Only what the build reads may enter the image, so that no data, secret or
+# earlier build slips in.
+*
+!.cargo
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates
+!xtask
+!web/index.html
+!web/public
+!web/package.json
+!web/package-lock.json
+!web/tsconfig.json
+!web/vite.config.ts
+!web/src
+# Left over by a build outside the container.
+web/src/core/pkg

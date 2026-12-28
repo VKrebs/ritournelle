@@ -32,7 +32,9 @@ Build first. This also installs the packages of `web` and generates the package 
 
     cargo xtask build
 
-The checks include browser tests, which need Chromium. Download it once, after the first build:
+Then `target/release/ritournelle serve` runs the server on http://127.0.0.1:8080, with its data in the folder `data`. The web page is carried inside the program, so build again after changing it.
+
+The checks include browser tests, which run against that program and need Chromium. Download it once, after the first build:
 
     cd web
     npx playwright install chromium

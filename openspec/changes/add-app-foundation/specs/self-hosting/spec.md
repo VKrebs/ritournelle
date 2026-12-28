@@ -33,6 +33,53 @@ The server SHALL provide a documented command that creates a consistent backup f
 - **WHEN** the owner restores it on a new installation
 - **THEN** it holds the same data as the first server
 
+### Requirement: Safety copies under the owner's control
+The server SHALL keep the copies it makes before an upgrade or a restore until the owner deletes them. It SHALL provide commands that list these copies and delete one, also in the container and while the server runs. These commands SHALL NOT touch the data in use.
+
+#### Scenario: See what is kept
+- **GIVEN** an upgrade and a restore that each left a copy
+- **WHEN** the owner lists the copies
+- **THEN** they see the name, date and size of both, and that a passphrase does not protect them
+
+#### Scenario: Delete a copy
+- **WHEN** the owner deletes one copy by its name while the server runs
+- **THEN** that copy is gone, and the other copies and the data in use are unchanged
+
+#### Scenario: Wrong name
+- **WHEN** the owner asks to delete the database in use, or a file outside the data folder
+- **THEN** nothing is deleted, and the message says which names can be deleted
+
+### Requirement: Messages that fit the installation
+Messages of the program that tell the owner to run a command SHALL name the command that works in their installation, with or without Docker Compose.
+
+#### Scenario: After a restore in Docker Compose
+- **GIVEN** a server installed with the documented Docker Compose example
+- **WHEN** a restore has finished
+- **THEN** the message names the `docker compose` command that starts the server, and says how to get at the copy of the old data
+
+### Requirement: Restricted containers
+In the documented Docker Compose example, every container SHALL run with a read-only file system except for its data, without any system right that it does not need, without a way to gain more, and with a limit on memory and processes.
+
+#### Scenario: Someone takes over a container
+- **GIVEN** the documented installation
+- **WHEN** a program inside one of the containers tries to change files outside its data folder, or to use a system right that the container does not need
+- **THEN** the system refuses it
+
+### Requirement: Known weaknesses are found
+The project SHALL check its libraries and images for published security weaknesses on every change and at least once a week, and SHALL refuse a change that adds a serious one with a known fix.
+
+#### Scenario: A weakness is published
+- **GIVEN** a library in use
+- **WHEN** a serious weakness in it is published
+- **THEN** the maintainers are told within a week, without any change to the project
+
+### Requirement: Verifiable images
+Published images SHALL be signed and carry a list of what they contain, and SHALL be built from base images fixed by their exact content.
+
+#### Scenario: Check an image before using it
+- **WHEN** an owner follows the guide to check a published image
+- **THEN** they can tell that the project built it from a named version of the source, and see which libraries it holds
+
 ### Requirement: Insecure setup warning
 The app SHALL show a warning when it is reached without HTTPS, naming the features that will not work.
 

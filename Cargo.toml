@@ -10,8 +10,23 @@ publish = false
 
 [workspace.dependencies]
 ritournelle-core = { path = "crates/core" }
+# Without armor, plugins and the other ways to encrypt: a passphrase is enough.
+age = { version = "0.13", default-features = false }
+anyhow = "1"
+axum = { version = "0.8", default-features = false }
 clap = { version = "4", features = ["derive"] }
 flate2 = "1"
+hyper = "1"
+hyper-util = "0.1"
+rust-embed = "8"
+rusqlite = { version = "0.44", features = ["bundled"] }
+tempfile = "3"
+tokio = "1"
+tower = { version = "0.5", features = ["util"] }
+tower-http = "0.7"
+tracing = "0.1"
+# Without colours or filters by field, which nothing here needs.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 wasm-bindgen = "=0.2.131"
 
 [workspace.lints.rust]
@@ -35,3 +50,10 @@ codegen-units = 1
 panic = "abort"
 # wasm-bindgen reads a section that stripping removes.
 strip = "none"
+
+# A passphrase is slow to turn into a key by design. Unoptimized, it takes tests
+# several seconds each time.
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3

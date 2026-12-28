@@ -87,7 +87,7 @@ pub fn run(program: &str, arguments: &[&str]) -> Result<(), String> {
     }
 }
 
-fn command(program: &str) -> Command {
+pub fn command(program: &str) -> Command {
     // On Windows npm is a script, which is only found with its full name.
     let file = match program {
         "npm" if cfg!(windows) => "npm.cmd",

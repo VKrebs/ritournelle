@@ -1,0 +1,67 @@
+# Ritournelle behind Caddy, which adds HTTPS. Set the values of .env.example in .env.
+# Without a name of its own, the project is named after the folder, and so are
+# its volumes: renaming the folder would start with no data.
+name: ritournelle
+services:
+  ritournelle:
+    build: .
+    # As the first process of a container, the program would not notice a stop
+    # during an upgrade: a small first process passes the signal on.
+    init: true
+    restart: unless-stopped
+    # Neither program can change files outside its data, use rights of the system
+    # or gain them, or take all the memory and processes of the machine.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 200
+    environment:
+      # Passed on only when .env sets it: an empty passphrase is an error.
+      - RITOURNELLE_BACKUP_PASSPHRASE
+      # Passed on only when .env sets it.
+      - RITOURNELLE_LOG
+      # So that messages of the program name docker compose commands.
+      - RITOURNELLE_COMPOSE=1
+    volumes:
+      - data:/data
+
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    # To listen on ports 80 and 443. Its program does not start without it.
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 200
+    # Where Caddy keeps a copy of its configuration, in memory only.
+    tmpfs: [/config]
+    # Without it, `up --wait` reports success for a Caddy that cannot start and
+    # restarts for ever. It asks Caddy itself, not for a page: a certificate can
+    # take minutes. Without the proxy that Docker may be set to use.
+    healthcheck:
+      test: [CMD, wget, -q, -Y, "off", -O, /dev/null, "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 1s
+    depends_on:
+      ritournelle:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env to the address of your server, such as DOMAIN=chores.example.org}
+    ports:
+      - "80:80"
+      - "443:443"
+      # HTTP/3.
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The certificates.
+      - caddy_data:/data
+
+volumes:
+  data:
+  caddy_data:

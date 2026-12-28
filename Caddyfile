@@ -1,0 +1,21 @@
+# The first two loggers write what a request holds when it cannot be answered,
+# such as the address of the visitor. Errors about certificates are still shown.
+# The third writes a line, with an address, for each health check.
+{
+	log default {
+		exclude http.log.error http.handlers.reverse_proxy admin.api
+	}
+}
+
+# Caddy gets a certificate for this address and passes requests on to Ritournelle.
+# Without a `log` directive, it keeps no access log.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy ritournelle:8080 {
+		transport http {
+			# The server closes idle connections after 10 seconds, so Caddy
+			# must give them up first.
+			keepalive 5s
+		}
+	}
+}
