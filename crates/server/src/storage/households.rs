@@ -629,6 +629,17 @@ mod tests {
         let (folder, storage) = home();
         let other = beside(folder.path());
         let (ada, sam) = (caller(100, ADA), caller(100, SAM));
+        // SQLite would sleep while it waits, and so let the other change finish
+        // all of its work first, even in more than one transaction.
+        for server in [&storage, &other] {
+            server
+                .hold_database()
+                .busy_handler(Some(|_| {
+                    std::thread::yield_now();
+                    true
+                }))
+                .unwrap();
+        }
 
         for _ in 0..50 {
             storage
@@ -738,12 +749,14 @@ mod tests {
     #[test]
     fn every_function_ignores_another_household() {
         let (_folder, storage) = home();
-        // It uses some of the same identifiers, and some of its own.
+        // It uses some of the same identifiers, and some of its own. A change
+        // that leaked would show: Sam's namesake is no manager there, and Ada's
+        // is one.
         storage.add_test_household(TestHousehold {
             id: id(200),
             members: vec![
                 TestMember::manager(id(ADA), "bo"),
-                TestMember::manager(id(SAM), "cleo"),
+                TestMember::member(id(SAM), "cleo"),
                 TestMember::without_login(id(4)),
             ],
             invitations: vec![
@@ -765,7 +778,12 @@ mod tests {
         not_found(storage.change_role(&ada, id(4), Role::Member));
         unchanged("change_role of theirs");
         storage.change_role(&ada, id(SAM), Role::Manager).unwrap();
-        unchanged("change_role");
+        unchanged("a promotion");
+        storage.change_role(&ada, id(ADA), Role::Member).unwrap();
+        unchanged("a demotion");
+        let sam = caller(100, SAM);
+        storage.change_role(&sam, id(ADA), Role::Manager).unwrap();
+        unchanged("the role given back");
         not_found(storage.remove_member(&ada, id(4)));
         unchanged("remove_member of theirs");
         storage.remove_member(&ada, id(SAM)).unwrap();
