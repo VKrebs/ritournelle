@@ -4,6 +4,7 @@ import { type Text, useText } from "../language";
 import { productName } from "../product";
 import { screens } from "../screens";
 import { Missing } from "../screens/Missing";
+import { DisplaySwitch } from "./DisplaySwitch";
 import { Header } from "./Header";
 import { Navigation } from "./Navigation";
 import styles from "./Shell.module.css";
@@ -39,7 +40,12 @@ export function Shell() {
     <div className={styles.shell}>
       <div className={styles.top}>
         <Header />
-        <Navigation />
+        <div className={styles.end}>
+          <Navigation />
+          <span className={styles.display}>
+            <DisplaySwitch />
+          </span>
+        </div>
       </div>
       <Screen />
     </div>

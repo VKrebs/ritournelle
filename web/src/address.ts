@@ -13,14 +13,20 @@ function subscribe(reader: () => void) {
   };
 }
 
+/** The path of the current address, with one slash at its end ignored: `/calendar/` is `/calendar`. */
+function address(): string {
+  const path = window.location.pathname;
+  return path !== "/" && path.endsWith("/") ? path.slice(0, -1) : path;
+}
+
 /** The path of the current address, such as `/calendar`. */
 export function useAddress(): string {
-  return useSyncExternalStore(subscribe, () => window.location.pathname);
+  return useSyncExternalStore(subscribe, address);
 }
 
 /** Shows another address, from its top. The current one again adds nothing to the history. */
 export function goTo(path: string): void {
-  if (path === window.location.pathname) {
+  if (path === address()) {
     return;
   }
   window.history.pushState(null, "", path);

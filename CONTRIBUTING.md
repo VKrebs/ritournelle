@@ -91,6 +91,7 @@ Some changes are not in one place:
 
 - **A typeface:** its package in `web/package.json`, then in `tokens.css` its `@import` and `--font-hand` or `--font-text`.
 - **A typeface, text size, weight or heading's line height:** `web/e2e/look.spec.ts` repeats them on purpose, so that a change of look is meant. Change it too.
+- **The colour of a board,** `--board`: `web/public/display.js` repeats both, for the browser's own bar before the styles load. `web/e2e/display.spec.ts` repeats them too.
 - **The width of phones,** 720 px: media queries cannot read a variable. It is in `tokens.css`, in every module that has a `@media`, in `web/scripts/style-rules.ts` and in `web/e2e/look.spec.ts`.
 
 A value that only the code knows, such as a member's colour or the width of a band, is handed to the style as a variable: `style={{ "--member": colour }}`. Give it a default in `tokens.css`, which lists every variable.

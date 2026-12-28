@@ -1,5 +1,7 @@
 /* At least as high as the screen, so that the navigation of a phone is at its bottom. */
 .shell {
+  /* The switch of the display on a phone is placed from here. */
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: var(--screen);
@@ -19,9 +21,28 @@
   padding-inline: var(--gutter);
 }
 
-/* Phones. The two are apart: without a box of its own, this lets the navigation go to the bottom. */
+/* The navigation, then the switch of the display. */
+.end {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+/*
+ * Phones. The name and the navigation are apart: without boxes of their own, the navigation can go
+ * to the bottom. The switch is then put at the end of the line of the name.
+ */
 @media (width < 720px) {
-  .top {
+  .top,
+  .end {
     display: contents;
+  }
+
+  .display {
+    position: absolute;
+    inset-block-start: var(--space-4);
+    inset-inline-end: var(--gutter);
   }
 }

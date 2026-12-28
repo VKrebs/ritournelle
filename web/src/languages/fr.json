@@ -10,6 +10,12 @@
   "chores.empty": "Aucune tâche pour l’instant.",
   "household.title": "Foyer",
   "household.empty": "Aucun membre pour l’instant.",
+  "household.appearance": "Apparence",
+  "display.blackboard": "Tableau noir",
+  "display.whiteboard": "Tableau blanc",
+  "display.device": "Comme l’appareil",
+  "display.toBlackboard": "Passer au tableau noir",
+  "display.toWhiteboard": "Passer au tableau blanc",
   "missing.title": "Cette page n’existe pas.",
   "version.loading": "…",
   "version.unavailable": "indisponible"

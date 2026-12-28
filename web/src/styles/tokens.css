@@ -67,6 +67,9 @@
   --mark-offset: 8px;
   /* The least a control measures, in both directions. */
   --touch: 44px;
+  /* The drawing on the switch of the display, and the circle of a radio button. */
+  --sign: 20px;
+  --radio: 18px;
   /* The widest a screen's content gets, and the room at its sides. */
   --width: 1240px;
   /* With the room that a phone on its side keeps for itself, at both sides for any direction. */
@@ -75,8 +78,17 @@
   --nav-gutter: max(8px, env(safe-area-inset-left), env(safe-area-inset-right));
   /* The height of the screen, without the bars that a phone's browser shows and hides. */
   --screen: 100dvh;
-  /* Kept free above the bottom of a phone when scrolling to something: three rows of navigation, as with text at 200%. */
-  --nav-room: 160px;
+  /* Kept free above the bottom of a phone when scrolling to something: three rows of navigation, as with text at 200%, and the phone's own bar. */
+  --nav-room: 200px;
+}
+
+/* A choice of the member, which `public/display.js` puts on the root. Without one, the device decides. */
+:root[data-display="light"] {
+  color-scheme: light;
+}
+
+:root[data-display="dark"] {
+  color-scheme: dark;
 }
 
 /* Phones. */

@@ -103,17 +103,33 @@ test("choosing the current area again adds nothing to the history", async ({ pag
 test("a new area starts at its top, and Back returns to the place left", async ({ page }) => {
   await page.setViewportSize(phone);
   await page.goto("/");
-  // No screen is long enough to scroll yet.
+  // No screen is long enough to scroll yet. Only Today is made so, to return to from a short one.
   await page.evaluate(() => {
-    document.body.style.minHeight = "3000px";
+    const tall = new CSSStyleSheet();
+    tall.replaceSync('body:has(a[href="/"][aria-current="page"]) main { min-height: 3000px; }');
+    document.adoptedStyleSheets = [tall];
     scrollTo(0, 500);
   });
-  await link(page, "Calendar").click();
+  // A tap scrolls nothing; a click of the harness would, to lift the link clear of the padding.
+  await link(page, "Calendar").dispatchEvent("click");
   await expect(heading(page)).toHaveText("Calendar");
   expect(await page.evaluate(() => scrollY)).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(phone.height);
   await page.goBack();
   await expect(heading(page)).toHaveText("Today");
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(500);
+});
+
+test("one slash at the end of an address is ignored", async ({ page }) => {
+  await page.goto("/calendar/");
+  await expect(heading(page)).toHaveText("Calendar");
+  await expect(link(page, "Calendar")).toHaveAttribute("aria-current", "page");
+  // It is the area that one is in, so choosing it adds nothing to the history.
+  const before = await page.evaluate(() => history.length);
+  await link(page, "Calendar").click();
+  expect(await page.evaluate(() => history.length)).toBe(before);
+  await page.goto("/calendar//");
+  await expect(heading(page)).toHaveText("This page does not exist.");
 });
 
 test("the name of the product leads to Today", async ({ page }) => {
@@ -251,13 +267,35 @@ test("what the keyboard is on is not hidden behind the navigation", async ({ pag
     main.style.paddingBlockEnd = "1000px";
     element.style.marginBlockStart = `${innerHeight - element.getBoundingClientRect().bottom}px`;
   });
-  for (let step = 0; step < 7; step += 1) {
+  // The name, the areas, the switch of the display, then the link.
+  for (let step = 0; step < areas.length + 3; step += 1) {
     await page.keyboard.press("Tab");
   }
   await expect(back).toBeFocused();
   const box = await back.boundingBox();
   const navigation = await page.getByRole("navigation").boundingBox();
   expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(navigation?.y ?? 0);
+});
+
+test.describe("with text at 200% and the phone's own bar", () => {
+  test.use({ locale: "fr-FR", viewport: { width: 320, height: 640 } });
+
+  test("the room kept above the navigation is as high as it is", async ({ page }) => {
+    const session = await page.context().newCDPSession(page);
+    await session.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } });
+    await page.goto("/");
+    await expect(heading(page)).toBeVisible();
+    const { navigation, room } = await page.evaluate(async () => {
+      document.documentElement.style.fontSize = "200%";
+      await document.fonts.ready;
+      return {
+        navigation: document.querySelector("nav")?.getBoundingClientRect().height ?? 0,
+        room: Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockEnd),
+      };
+    });
+    expect(navigation).toBeGreaterThan(160);
+    expect(room).toBeGreaterThanOrEqual(navigation);
+  });
 });
 
 const paths = [...screenList.map((screen) => screen.path), "/nowhere"];
@@ -330,6 +368,10 @@ for (const viewport of [phone, computer]) {
       await expect(heading(page)).toBeVisible();
       const targets = await page.evaluate(() =>
         [...document.querySelectorAll("a, button, input, select, textarea")]
+          // A radio button and its label are one target.
+          .map((element) =>
+            element.matches('[type="radio"]') ? (element.closest("label") ?? element) : element,
+          )
           // A link inside a sentence has the height of its line.
           .filter((element) => {
             const sentence = element.closest("p")?.textContent?.trim();

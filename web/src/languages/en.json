@@ -10,6 +10,12 @@
   "chores.empty": "No chores yet.",
   "household.title": "Household",
   "household.empty": "No members yet.",
+  "household.appearance": "Appearance",
+  "display.blackboard": "Blackboard",
+  "display.whiteboard": "Whiteboard",
+  "display.device": "Same as device",
+  "display.toBlackboard": "Switch to blackboard",
+  "display.toWhiteboard": "Switch to whiteboard",
   "missing.title": "This page does not exist.",
   "version.loading": "…",
   "version.unavailable": "unavailable"
