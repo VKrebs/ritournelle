@@ -27,14 +27,13 @@ pub struct Copy {
 
 /// The copies in the data folder, newest first.
 pub fn list(folder: &Path) -> Result<Vec<Copy>> {
-    list_with(folder, fs::DirEntry::metadata)
+    list_with(folder, |file| fs::symlink_metadata(file))
 }
 
 /// The way to look at a file is a parameter so that tests can delete it first.
-fn list_with(
-    folder: &Path,
-    look: fn(&fs::DirEntry) -> io::Result<fs::Metadata>,
-) -> Result<Vec<Copy>> {
+/// It gets the path: on Windows, `DirEntry::metadata` answers from the listing
+/// of the folder, also for a file that is gone since.
+fn list_with(folder: &Path, look: fn(&Path) -> io::Result<fs::Metadata>) -> Result<Vec<Copy>> {
     let cannot = || {
         format!(
             "Could not read the data folder {}. Check its path and permissions.",
@@ -59,7 +58,7 @@ fn list_with(
             continue;
         };
         // The type of a link is not that of what it leads to.
-        let metadata = match look(&entry) {
+        let metadata = match look(&entry.path()) {
             // Deleted since the folder was read.
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
             metadata => metadata.with_context(cannot)?,
@@ -273,11 +272,11 @@ mod tests {
             fs::write(folder.join(name), "data").unwrap();
         }
 
-        let copies = list_with(folder, |entry| {
-            if entry.file_name() == "before-restore-20261227T101500.000Z.sqlite" {
-                fs::remove_file(entry.path())?;
+        let copies = list_with(folder, |file| {
+            if file.ends_with("before-restore-20261227T101500.000Z.sqlite") {
+                fs::remove_file(file)?;
             }
-            entry.metadata()
+            fs::symlink_metadata(file)
         })
         .unwrap();
 

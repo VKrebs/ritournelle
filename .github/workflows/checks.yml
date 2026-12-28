@@ -63,7 +63,20 @@ jobs:
           persist-credentials: false
       # First, so that the steps which show logs and clean up work after any failure.
       - name: Configure Docker Compose
-        run: echo 'DOMAIN=localhost' > .env
+        # On some of GitHub's machines, its outbound-proxy holds 127.0.0.2:443, so
+        # no program can have port 443 on all addresses. The trial only asks this
+        # machine, so Caddy gets 127.0.0.1. Without !override, these ports would be
+        # added to those of compose.yaml. curl gets --ipv4, as localhost can give
+        # the IPv6 address first, where nothing of ours listens now.
+        run: |
+          echo 'DOMAIN=localhost' > .env
+          cat > compose.override.yaml <<'END'
+          services:
+            caddy:
+              ports: !override
+                - "127.0.0.1:80:80"
+                - "127.0.0.1:443:443"
+          END
       # For cargo xtask. Installs what rust-toolchain.toml names.
       - run: rustup toolchain install
       - run: docker build --tag ritournelle .
@@ -73,7 +86,7 @@ jobs:
       - name: Try it with Docker Compose
         run: |
           docker compose up --detach --wait --wait-timeout 60
-          page=$(curl --insecure --silent --show-error --fail --max-time 10 \
+          page=$(curl --ipv4 --insecure --silent --show-error --fail --max-time 10 \
             --retry 10 --retry-delay 1 --retry-all-errors https://localhost/)
           echo "$page" | grep Ritournelle
       # With the server stopped, the proxy cannot answer. The marker in the address
@@ -81,7 +94,7 @@ jobs:
       - name: The proxy logs nothing of a visitor
         run: |
           docker compose stop ritournelle
-          status=$(curl --insecure --silent --show-error --max-time 30 --output /dev/null \
+          status=$(curl --ipv4 --insecure --silent --show-error --max-time 30 --output /dev/null \
             --write-out '%{http_code}' --user-agent s3cret-marker \
             'https://localhost/s3cret-marker?s3cret-marker')
           # Without a failed answer, a log without the marker would prove nothing.
@@ -103,7 +116,7 @@ jobs:
             eval "${1//FILE/${file:-FILE}}"
           }
           healthy() {
-            curl --insecure --silent --show-error --fail --max-time 10 \
+            curl --ipv4 --insecure --silent --show-error --fail --max-time 10 \
               --retry 10 --retry-delay 1 --retry-all-errors https://localhost/api/health
           }
           echo "RITOURNELLE_BACKUP_PASSPHRASE='only for this check'" >> .env
@@ -146,7 +159,7 @@ jobs:
       - if: failure()
         run: |
           docker compose logs
-          # Port 443 was once taken by something on the machine: this names it.
+          # Should a port be taken on the machine, this names what holds it.
           sudo ss --listening --tcp --numeric --processes
       - if: always()
         run: docker compose down --volumes
