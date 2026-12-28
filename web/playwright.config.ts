@@ -28,6 +28,11 @@ if (!process.env.RITOURNELLE_E2E_DATA) {
 
 export default defineConfig({
   testDir: "e2e",
+  // Each test has its own browser context, and those that change files have a server of their
+  // own. None changes anything on the one server, so all can run side by side.
+  fullyParallel: true,
+  // The processors of the machine that checks on GitHub. More was no faster on a smaller one.
+  workers: 4,
   // A forgotten `test.only` would skip the other tests and still pass.
   forbidOnly: !!process.env.CI,
   use: {

@@ -1,5 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { screenList } from "../src/screen-list.ts";
+
+/** Opens a screen, and waits until it has asked for what it shows: its heading and typefaces. */
+async function open(page: Page, path: string) {
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+}
 
 test("the page contacts only its own server, and nothing is blocked", async ({ page }) => {
   const hosts = new Set<string>();
@@ -11,8 +18,7 @@ test("the page contacts only its own server, and nothing is blocked", async ({ p
     }
   });
   for (const { path } of screenList) {
-    await page.goto(path, { waitUntil: "networkidle" });
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await open(page, path);
   }
   // The shared rules are the last thing About loads.
   await page.goto("/about");
@@ -63,8 +69,7 @@ test.describe("with the service worker", () => {
       )
       .toBe("activated");
     for (const { path } of screenList) {
-      await page.goto(path, { waitUntil: "networkidle" });
-      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await open(page, path);
     }
     expect(byWorker).toBeGreaterThan(0);
     expect([...hosts]).toEqual(["localhost:4179"]);

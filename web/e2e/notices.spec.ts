@@ -1,6 +1,13 @@
 // The two notices: the warning about an address without HTTPS, and how to install on an iPhone.
 import AxeBuilder from "@axe-core/playwright";
-import { test as base, chromium, expect, type Page } from "@playwright/test";
+import {
+  type Browser,
+  type BrowserContext,
+  test as base,
+  chromium,
+  expect,
+  type Page,
+} from "@playwright/test";
 
 const words = {
   "en-US": {
@@ -42,23 +49,37 @@ const appleSays = (page: Page, standalone: boolean, fingers = 5) =>
     { standalone, fingers },
   );
 
+type Insecure = (locale?: keyof typeof words) => Promise<Page>;
+
 /** A browser that reaches this server under a name that is not this machine's, over plain HTTP. */
-const test = base.extend<{ insecure: (locale?: keyof typeof words) => Promise<Page> }>({
-  insecure: async ({ baseURL }, use) => {
-    const browser = await chromium.launch({
-      executablePath: process.env.CHROME_PATH,
-      args: ["--host-resolver-rules=MAP ritournelle.test 127.0.0.1", "--no-proxy-server"],
-    });
+const test = base.extend<{ insecure: Insecure }, { insecureBrowser: Browser }>({
+  // Starting a browser takes long, so each worker starts one, and each test has its own context.
+  insecureBrowser: [
+    async ({ browserName: _ }, use) => {
+      const browser = await chromium.launch({
+        executablePath: process.env.CHROME_PATH,
+        args: ["--host-resolver-rules=MAP ritournelle.test 127.0.0.1", "--no-proxy-server"],
+      });
+      await use(browser);
+      await browser.close();
+    },
+    { scope: "worker" },
+  ],
+  insecure: async ({ baseURL, insecureBrowser }, use) => {
+    const contexts: BrowserContext[] = [];
     await use(async (locale = "en-US") => {
-      const context = await browser.newContext({
+      const context = await insecureBrowser.newContext({
         baseURL: `http://ritournelle.test:${new URL(baseURL ?? "").port}`,
         locale,
         serviceWorkers: "block",
         viewport: { width: 360, height: 800 },
       });
+      contexts.push(context);
       return context.newPage();
     });
-    await browser.close();
+    for (const context of contexts) {
+      await context.close();
+    }
   },
 });
 

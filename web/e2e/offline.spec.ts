@@ -13,6 +13,13 @@ const test = base.extend<{ build: Awaited<ReturnType<typeof serveCopy>> }>({
 
 test.use({ serviceWorkers: "allow", locale: "en-US" });
 
+/**
+ * `expect.poll`, asking ten times a second to the end. By default the steps grow to a whole
+ * second, and the browser's worker is often ready just after a question.
+ */
+const soon = <T>(actual: () => T | Promise<T>, options: { timeout?: number } = {}) =>
+  expect.poll(actual, { intervals: [100], ...options });
+
 const nowText = textOfBuild(1);
 const nextText = textOfBuild(2);
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -34,7 +41,7 @@ function worker(page: Page) {
 /** Opens the app for the first time, and waits until it is kept on the device. */
 async function visit(page: Page, url: string) {
   await page.goto(url);
-  await expect.poll(async () => (await worker(page)).active).toBe("activated");
+  await soon(async () => (await worker(page)).active).toBe("activated");
 }
 
 /** A first visit, then an opening that the worker answers. */
@@ -53,8 +60,7 @@ async function countLoads(page: Page) {
   return () => page.evaluate(() => Number(sessionStorage.getItem("loads")));
 }
 
-const newBuildWaits = (page: Page) =>
-  expect.poll(async () => (await worker(page)).waiting).toBe(true);
+const newBuildWaits = (page: Page) => soon(async () => (await worker(page)).waiting).toBe(true);
 
 test("a browser accepts to install the app", async ({ baseURL }) => {
   // A browser that forgets everything, as in the other tests, installs nothing.
@@ -225,7 +231,7 @@ test("a new build is used at the next opening", async ({ page, context, build })
   // The second uses it, after loading once more by itself.
   await page.reload();
   await expect(page.getByText(nextText)).toBeVisible();
-  await expect.poll(async () => (await worker(page)).caches.length).toBe(2);
+  await soon(async () => (await worker(page)).caches.length).toBe(2);
   const after = await worker(page);
   expect(after).toMatchObject({ waiting: false, installing: false, active: "activated" });
   // Only the cache of this build is left, and those of others are not touched.
@@ -265,7 +271,7 @@ test("the new build is asked to take over only once the page has loaded", async 
   });
   await page.reload({ waitUntil: "domcontentloaded" });
   // Well past the wait that follows the loading.
-  await expect.poll(() => page.evaluate(() => performance.now())).toBeGreaterThan(1500);
+  await soon(() => page.evaluate(() => performance.now())).toBeGreaterThan(1500);
   release();
   await expect(page.getByText(nextText)).toBeVisible({ timeout: 40_000 });
   const sinceLoad = Number(await page.evaluate(() => sessionStorage.getItem("asked")));
@@ -335,8 +341,8 @@ for (const [when, use] of [
     const before = await loads();
     release();
     await held;
-    await expect.poll(async () => (await worker(page)).waiting).toBe(false);
-    await expect.poll(async () => (await worker(page)).active).toBe("activated");
+    await soon(async () => (await worker(page)).waiting).toBe(false);
+    await soon(async () => (await worker(page)).active).toBe("activated");
     // Loading a page takes at least as long as the reload that must not happen.
     await other.reload();
     await expect(other.getByText(nextText)).toBeVisible();
@@ -356,11 +362,13 @@ for (const [how, path] of [
     build.upgrade();
     build.spoil(path, how);
     await page.reload();
-    await expect.poll(() => build.requests.some((request) => request.path === path)).toBe(true);
-    await expect.poll(async () => (await worker(page)).caches).toEqual([earlier]);
-    await expect
-      .poll(() => worker(page))
-      .toMatchObject({ installing: false, waiting: false, active: "activated" });
+    await soon(() => build.requests.some((request) => request.path === path)).toBe(true);
+    await soon(async () => (await worker(page)).caches).toEqual([earlier]);
+    await soon(() => worker(page)).toMatchObject({
+      installing: false,
+      waiting: false,
+      active: "activated",
+    });
     await page.reload();
     await expect(page.getByText(nowText)).toBeVisible();
 
@@ -440,7 +448,7 @@ for (const [what, file] of [
     await emptyOrdinaryCache(page);
     await page.reload();
     await expect(heading(page)).toBeVisible();
-    await expect.poll(() => keptFiles(page)).toContain(url);
+    await soon(() => keptFiles(page)).toContain(url);
     await build.stop();
     await emptyOrdinaryCache(page);
     await page.reload();
@@ -460,46 +468,51 @@ test("a lost icon which the server does not have leaves the copy", async ({ page
   build.mend();
   await emptyOrdinaryCache(page);
   expect(await ask()).toBe(200);
-  await expect.poll(async () => (await keptFiles(page)).sort()).toEqual(whole);
+  await soon(async () => (await keptFiles(page)).sort()).toEqual(whole);
 });
 
-test("a copy that lost a file which the server no longer has is given up", async ({
-  page,
-  build,
-}) => {
-  await visitTwice(page, build.url);
-  const [earlier] = (await worker(page)).caches;
-  await lose(page, /^\/assets\/index-.*\.js$/);
-  build.upgrade();
-  await emptyOrdinaryCache(page);
-  // The kept page names a script that is nowhere any more.
-  await page.reload();
-  const keptPage = () =>
-    page.evaluate(
-      async (cacheName) => Boolean(await caches.match("/index.html", { cacheName })),
-      earlier ?? "",
-    );
-  await expect.poll(keptPage).toBe(false);
-  await page.reload();
-  await expect(page.getByText(nextText)).toBeVisible();
-  // The new build is then kept as usual: installed, and used from the next opening on.
-  const others = async () => (await worker(page)).caches.filter((name) => name !== earlier);
-  await expect.poll(others).toHaveLength(1);
-  await expect.poll(async () => (await worker(page)).installing).toBe(false);
-  await page.reload();
-  // The takeover reloads the page, which can cut off a question asked of it.
-  const state = () => worker(page).catch(() => undefined);
-  await expect.poll(state, { timeout: 40_000 }).toMatchObject({
-    active: "activated",
-    waiting: false,
-    installing: false,
-    caches: [expect.not.stringContaining(earlier ?? "")],
+for (const [what, file] of [
+  ["script", /^\/assets\/index-.*\.js$/],
+  ["rules", /^\/assets\/.*\.wasm$/],
+] as const) {
+  test(`a copy that lost its ${what}, which the server no longer has, is given up`, async ({
+    page,
+    build,
+  }) => {
+    await visitTwice(page, build.url);
+    const [earlier] = (await worker(page)).caches;
+    await lose(page, file);
+    build.upgrade();
+    await emptyOrdinaryCache(page);
+    // The kept copy names a file that is nowhere any more.
+    await page.reload();
+    const keptPage = () =>
+      page.evaluate(
+        async (cacheName) => Boolean(await caches.match("/index.html", { cacheName })),
+        earlier ?? "",
+      );
+    await soon(keptPage).toBe(false);
+    await page.reload();
+    await expect(page.getByText(nextText)).toBeVisible();
+    // The new build is then kept as usual: installed, and used from the next opening on.
+    const others = async () => (await worker(page)).caches.filter((name) => name !== earlier);
+    await soon(others).toHaveLength(1);
+    await soon(async () => (await worker(page)).installing).toBe(false);
+    await page.reload();
+    // The takeover reloads the page, which can cut off a question asked of it.
+    const state = () => worker(page).catch(() => undefined);
+    await soon(state, { timeout: 40_000 }).toMatchObject({
+      active: "activated",
+      waiting: false,
+      installing: false,
+      caches: [expect.not.stringContaining(earlier ?? "")],
+    });
+    await build.stop();
+    await emptyOrdinaryCache(page);
+    await page.reload();
+    await expect(page.getByText(nextText)).toBeVisible();
   });
-  await build.stop();
-  await emptyOrdinaryCache(page);
-  await page.reload();
-  await expect(page.getByText(nextText)).toBeVisible();
-});
+}
 
 test("a typeface for another alphabet is kept when first used", async ({ page, build }) => {
   await visitTwice(page, build.url);
@@ -538,10 +551,8 @@ test("the app works when the worker has no room to keep it", async ({ page, cont
   await page.goto(build.url);
   await expect(heading(page)).toHaveText("Today");
   // The installation fetches the files, cannot keep them, and leaves nothing behind.
-  await expect
-    .poll(() => build.requests.some(({ path }) => path === "/icons/icon-512.png"))
-    .toBe(true);
-  await expect.poll(() => worker(page)).toMatchObject({ caches: [], installing: false });
+  await soon(() => build.requests.some(({ path }) => path === "/icons/icon-512.png")).toBe(true);
+  await soon(() => worker(page)).toMatchObject({ caches: [], installing: false });
   expect((await worker(page)).active).toBeUndefined();
   await page.reload();
   await expect(heading(page)).toHaveText("Today");

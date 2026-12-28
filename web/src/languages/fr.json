@@ -30,7 +30,7 @@
   "about.source": "Code source de cette version",
   "serverKnows.title": "Ce que sait ce serveur",
   "serverKnows.can": "Ce qu’il peut lire",
-  "serverKnows.canDevices": "L’adresse réseau, le navigateur et la langue de chaque appareil, et ce qu’il demande, pendant que le serveur lui répond. Il n’en garde aucune trace.",
+  "serverKnows.canDevices": "L’adresse réseau, le navigateur et la langue de chaque appareil, et ce qu’il demande, pendant que le serveur lui répond. Il ne note rien qui permette de savoir qui a demandé.",
   "serverKnows.canSetup": "Le moment de son installation.",
   "serverKnows.cannot": "Ce qu’il ne peut pas lire",
   "serverKnows.cannotHousehold": "Quoi que ce soit sur votre foyer. Cette version n’a pas de comptes, et rien de ce que vous saisissez ne quitte cet appareil.",

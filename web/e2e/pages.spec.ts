@@ -21,7 +21,7 @@ const pages = {
       [
         "What it can read",
         [
-          "The network address, browser and language of each device, and what it asks for, while the server answers it. It writes none of this down.",
+          "The network address, browser and language of each device, and what it asks for, while the server answers it. It writes down nothing that says who asked.",
           "When it was set up.",
         ],
       ],
@@ -49,7 +49,7 @@ const pages = {
       [
         "Ce qu’il peut lire",
         [
-          "L’adresse réseau, le navigateur et la langue de chaque appareil, et ce qu’il demande, pendant que le serveur lui répond. Il n’en garde aucune trace.",
+          "L’adresse réseau, le navigateur et la langue de chaque appareil, et ce qu’il demande, pendant que le serveur lui répond. Il ne note rien qui permette de savoir qui a demandé.",
           "Le moment de son installation.",
         ],
       ],
@@ -141,12 +141,34 @@ test("the server is asked for the source only when About opens", async ({ page }
   page.on("request", (request) => {
     asked += new URL(request.url()).pathname === "/api/about" ? 1 : 0;
   });
-  await page.goto("/household", { waitUntil: "networkidle" });
+  await page.goto("/household");
+  await expect(heading(page)).toHaveText("Household");
+  await page.evaluate(() => document.fonts.ready);
   expect(asked).toBe(0);
   await main(page).getByRole("link", { name: "About" }).click();
   await expect(source(page)).toHaveAttribute("href", named);
-  expect(asked).toBeGreaterThan(0);
+  // Once, for About: a question asked by Household, even a late one, would make two.
+  expect(asked).toBe(1);
 });
+
+/** Marks the page once it has read the server's answer about the source, and acted on it. */
+function noteWhenAnswerRead(page: Page) {
+  return page.addInitScript(() => {
+    const json = Response.prototype.json;
+    Response.prototype.json = function () {
+      const read = json.call(this);
+      if (new URL(this.url).pathname === "/api/about") {
+        const mark = () => {
+          document.documentElement.dataset.answerRead = "";
+        };
+        // After what the page does with the answer, and the drawing that may follow.
+        const later = () => requestAnimationFrame(() => requestAnimationFrame(mark));
+        read.then(later, later);
+      }
+      return read;
+    };
+  });
+}
 
 for (const [what, body] of [
   ["a script", '{"source":"javascript:alert(1)"}'],
@@ -156,13 +178,12 @@ for (const [what, body] of [
   ["not JSON", "<!doctype html>"],
 ] as const) {
   test(`the page does not take ${what} as the source`, async ({ page }) => {
-    let answered = false;
-    await page.route("**/api/about", async (route) => {
-      await route.fulfill({ body, contentType: "application/json" });
-      answered = true;
-    });
-    await page.goto("/about", { waitUntil: "networkidle" });
-    await expect.poll(() => answered).toBe(true);
+    await page.route("**/api/about", (route) =>
+      route.fulfill({ body, contentType: "application/json" }),
+    );
+    await noteWhenAnswerRead(page);
+    await page.goto("/about");
+    await expect(page.locator("html")).toHaveAttribute("data-answer-read", "");
     await expect(source(page)).toHaveAttribute("href", project);
     expect(await page.evaluate(() => localStorage.getItem("ritournelle.source"))).toBeNull();
   });
