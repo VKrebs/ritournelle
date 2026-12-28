@@ -1,7 +1,7 @@
 import { type Display, useDisplay } from "../display";
 import { type TextName, useText } from "../language";
-import { Link } from "../parts/Link";
 import { Page } from "../parts/Page";
+import { StandaloneLink } from "../parts/StandaloneLink";
 import styles from "./Household.module.css";
 
 const displays: readonly { display: Display; name: TextName }[] = [
@@ -38,12 +38,8 @@ export function Household() {
       </fieldset>
       {/* The pages about the app itself, which is why they are not in the navigation. */}
       <div className={styles.pages}>
-        <Link to="/about" className={styles.link}>
-          {text("about.title")}
-        </Link>
-        <Link to="/server-knows" className={styles.link}>
-          {text("serverKnows.title")}
-        </Link>
+        <StandaloneLink to="/about">{text("about.title")}</StandaloneLink>
+        <StandaloneLink to="/server-knows">{text("serverKnows.title")}</StandaloneLink>
       </div>
     </Page>
   );

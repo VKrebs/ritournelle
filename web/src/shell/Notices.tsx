@@ -13,10 +13,11 @@ const hint = "install-hint";
 
 /**
  * Whether Apple's browser on an iPhone or iPad says that the app was not opened from the Home
- * Screen. No other browser says anything.
+ * Screen. No other browser says anything, but Safari on a Mac may, which has no touch screen.
  */
 function notInstalled(): boolean {
-  return (navigator as Navigator & { standalone?: boolean }).standalone === false;
+  const { standalone } = navigator as Navigator & { standalone?: boolean };
+  return standalone === false && navigator.maxTouchPoints > 1;
 }
 
 export function Notices() {

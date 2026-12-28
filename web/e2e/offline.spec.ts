@@ -175,7 +175,7 @@ test("the app opens when the server cannot be reached", async ({ page, build }) 
     await expect(heading(page)).toBeVisible();
   }
   await page.goto(`${build.url}/about`);
-  await expect(page.getByTestId("core-version")).toHaveText(/^\d/);
+  await expect(page.getByTestId("core-version")).toHaveText(/^Version \d/);
   await page.evaluate(() => document.fonts.ready);
   expect(failed).toEqual([]);
   // A file of the app is itself, also when opened in a tab.
@@ -290,7 +290,7 @@ test("another open tab keeps working on the earlier build", async ({ page, conte
   await session.send("Network.clearBrowserCache");
   await other.getByRole("navigation").getByRole("link", { name: "Household" }).click();
   await other.getByRole("main").getByRole("link", { name: "About" }).click();
-  await expect(other.getByTestId("core-version")).toHaveText(/^\d/);
+  await expect(other.getByTestId("core-version")).toHaveText(/^Version \d/);
   expect(await loads()).toBe(1);
 });
 
@@ -447,6 +447,21 @@ for (const [what, file] of [
     await expect(heading(page)).toBeVisible();
   });
 }
+
+test("a lost icon which the server does not have leaves the copy", async ({ page, build }) => {
+  await visitTwice(page, build.url);
+  const whole = (await keptFiles(page)).sort();
+  const url = await lose(page, /^\/icons\/icon-192\.png$/);
+  await emptyOrdinaryCache(page);
+  build.spoil(url, "gone");
+  const ask = () => page.evaluate((url) => fetch(url).then(({ status }) => status), url);
+  expect(await ask()).toBe(404);
+  // Once the server has it again, it is kept again, beside all the others.
+  build.mend();
+  await emptyOrdinaryCache(page);
+  expect(await ask()).toBe(200);
+  await expect.poll(async () => (await keptFiles(page)).sort()).toEqual(whole);
+});
 
 test("a copy that lost a file which the server no longer has is given up", async ({
   page,

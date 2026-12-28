@@ -1,7 +1,6 @@
 import { useText } from "../language";
-import { Link } from "../parts/Link";
 import { Page } from "../parts/Page";
-import styles from "./Missing.module.css";
+import { StandaloneLink } from "../parts/StandaloneLink";
 
 /** What an address without a screen shows, such as an old bookmark. */
 export function Missing() {
@@ -9,9 +8,7 @@ export function Missing() {
   return (
     <Page title="missing.title">
       <p>
-        <Link to="/" className={styles.back}>
-          {text("today.title")}
-        </Link>
+        <StandaloneLink to="/">{text("today.title")}</StandaloneLink>
       </p>
     </Page>
   );

@@ -2,10 +2,9 @@ import { useEffect, useState } from "react";
 import { loadCore } from "../core";
 import { keep, kept } from "../device";
 import { useText } from "../language";
-import { Link } from "../parts/Link";
 import { Page } from "../parts/Page";
+import { StandaloneLink } from "../parts/StandaloneLink";
 import { productName, projectAddress } from "../product";
-import styles from "./About.module.css";
 
 /** The name under which the address of the source is kept. */
 const keptSource = "source";
@@ -56,19 +55,16 @@ export function About() {
   return (
     <Page title="about.title">
       <p role="status" data-testid="core-version">
-        {version === undefined ? text("version.loading") : (version ?? text("version.unavailable"))}
+        {version === undefined && text("version.loading")}
+        {version === null && text("version.unavailable")}
+        {version && text("version.number", { version })}
       </p>
       <p>{text("about.licence", { name: productName })}</p>
       <p>
-        {/* Another site, so not a `Link`, which stays in the app. */}
-        <a href={source} className={styles.link} target="_blank" rel="noreferrer">
-          {text("about.source")}
-        </a>
+        <StandaloneLink href={source}>{text("about.source")}</StandaloneLink>
       </p>
       <p>
-        <Link to="/server-knows" className={styles.link}>
-          {text("serverKnows.title")}
-        </Link>
+        <StandaloneLink to="/server-knows">{text("serverKnows.title")}</StandaloneLink>
       </p>
     </Page>
   );

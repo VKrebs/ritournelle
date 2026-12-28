@@ -71,6 +71,8 @@ A text is in the [ICU message format](https://unicode-org.github.io/icu/userguid
     "{count, plural, one {# chore} other {# chores}}"
     "{count, plural, one {# tâche} other {# tâches}}"
 
+In `fr.json`, the space inside « » and before `:` is `\u00a0`, and before `;`, `!` and `?` it is `\u202f`, written like that so that it can be seen: a line does not break there, and the checks refuse an ordinary space.
+
 The name of the product, "Ritournelle", is not translated: it is `productName` in `web/src/product.ts`.
 
 A new language is a new file in `web/src/languages`, named after its code, such as `es.json`, with every text of `en.json`. Its `language.name` is the name of the language in that language. No code changes.
@@ -120,7 +122,7 @@ A building block used by several screens goes in `web/src/parts`: `Name.tsx`, wi
 
     import styles from "./Name.module.css";
 
-Then `className={styles.title}` uses the class `.title` of that file. A property that people read or hear is a `Text` or a `TextName`, as in [How to add a text](#how-to-add-a-text). `Page`, `Button`, `Link` and `Notice` are there already. A `Link` leads to an address of the app.
+Then `className={styles.title}` uses the class `.title` of that file. A property that people read or hear is a `Text` or a `TextName`, as in [How to add a text](#how-to-add-a-text). `Page`, `Button`, `Link`, `StandaloneLink` and `Notice` are there already. A `Link` leads to an address of the app; a link that stands alone, not in a sentence, is a `StandaloneLink`, also to another site.
 
 ## How to add a screen
 
@@ -132,7 +134,7 @@ The look checks read that list, so the new screen is checked without anything el
 
 ## The service worker
 
-`web/src/service-worker.ts` keeps the page on the devices. A browser that has it looks for a newer one at the same address, so `/service-worker.js` must never disappear or change: a device would keep the old worker, and its old copy of the app. To remove the worker, ship one at that address which takes over at once, deletes the caches and unregisters itself.
+`web/src/service-worker.ts` keeps the page on the devices. A browser that has it looks for a newer one at the same address, `/service-worker.js`, so this address must never change or disappear: a device would keep the old worker, and its old copy of the app. To remove the worker, ship one at that address which takes over at once, deletes the caches and unregisters itself.
 
 ## Rules of the project
 

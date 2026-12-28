@@ -68,7 +68,7 @@ export async function serveCopy() {
   cpSync(dist, folder, { recursive: true });
   /** Every request that reached the server, with what it was answered. */
   const requests: { path: string; status: number }[] = [];
-  const faults = new Map<string, "missing" | "different">();
+  const faults = new Map<string, "missing" | "different" | "gone">();
   const held = new Map<string, Promise<void>>();
   let delay = 0;
   const logins = new Map<string, { to: string; cookie: string }>();
@@ -100,6 +100,9 @@ export async function serveCopy() {
     if (faults.get(path) === "missing") {
       return answer(500, "text/plain", "Broken.");
     }
+    if (faults.get(path) === "gone") {
+      return answer(404, "text/plain", "Not found.");
+    }
     const under = path.startsWith("/assets/");
     let name = path === "/" ? "/index.html" : path;
     let content: Buffer;
@@ -130,8 +133,8 @@ export async function serveCopy() {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     requests,
     upgrade: () => upgrade(folder, ++builds),
-    /** From now on, this file is answered with an error, or with other content. */
-    spoil: (path: string, how: "missing" | "different") => faults.set(path, how),
+    /** From now on, this file is answered with an error, as not there, or with other content. */
+    spoil: (path: string, how: "missing" | "different" | "gone") => faults.set(path, how),
     mend: () => faults.clear(),
     /** An address of a proxy in front of the app: it sets a cookie, and sends the browser on. */
     login: (path: string, to: string, cookie: string) => logins.set(path, { to, cookie }),

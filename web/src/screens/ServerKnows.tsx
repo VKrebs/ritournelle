@@ -6,7 +6,7 @@ import styles from "./ServerKnows.module.css";
 
 // One name for each sentence, so that a change can add or remove one.
 const sections: readonly { title: TextName; sentences: readonly TextName[] }[] = [
-  { title: "serverKnows.can", sentences: ["serverKnows.canDevices", "serverKnows.canSetupDay"] },
+  { title: "serverKnows.can", sentences: ["serverKnows.canDevices", "serverKnows.canSetup"] },
   {
     title: "serverKnows.cannot",
     sentences: ["serverKnows.cannotHousehold", "serverKnows.cannotAppearance"],

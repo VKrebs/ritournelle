@@ -102,8 +102,9 @@ async function answer(event: FetchEvent, path: string): Promise<Response> {
 
 /** Makes good a file of this build that the device lost, given what the server answered. */
 async function restore(path: string, integrity: string, status: number): Promise<void> {
-  if (status === 404) {
-    // The server has another build now. Without this copy, the next opening takes all from there.
+  if (status === 404 && /^\/index\.html$|\.(js|css)$/.test(path)) {
+    // The server has another build now, and this copy cannot run without the file. Without the
+    // copy, the next opening takes all from there.
     await caches.delete(name);
   } else if (status === 200) {
     // Only the content of this build passes, so another build never gets in, even into a cache

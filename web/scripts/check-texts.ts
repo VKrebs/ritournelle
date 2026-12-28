@@ -140,6 +140,10 @@ function readText(
     problems.push(`${place} ${typeof text === "string" ? "is empty" : "is not a text"}`);
     return undefined;
   }
+  // French sets these apart with a space, at which a line must not break.
+  if (language === "fr" && / [»:;!?]|« /.test(text)) {
+    problems.push(`${place} has an ordinary space beside « » : ; ! or ?; write \\u00a0 or \\u202f`);
+  }
   const message: Message = { values: new Set(), plurals: [] };
   try {
     collect(readMessage(text, language).getAst(), message);

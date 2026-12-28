@@ -29,11 +29,18 @@ const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const link = (page: Page, name: string) =>
   page.getByRole("navigation").getByRole("link", { name, exact: true });
 
-/** Makes the browser say what Apple's says: whether the app was opened from the Home Screen. */
-const appleSays = (page: Page, standalone: boolean) =>
-  page.addInitScript((value) => {
-    Object.defineProperty(navigator, "standalone", { get: () => value });
-  }, standalone);
+/**
+ * Makes the browser say what Apple's says: whether the app was opened from the Home Screen, and how
+ * many fingers its screen feels, which is none on a Mac.
+ */
+const appleSays = (page: Page, standalone: boolean, fingers = 5) =>
+  page.addInitScript(
+    (said) => {
+      Object.defineProperty(navigator, "standalone", { get: () => said.standalone });
+      Object.defineProperty(navigator, "maxTouchPoints", { get: () => said.fingers });
+    },
+    { standalone, fingers },
+  );
 
 /** A browser that reaches this server under a name that is not this machine's, over plain HTTP. */
 const test = base.extend<{ insecure: (locale?: keyof typeof words) => Promise<Page> }>({
@@ -178,6 +185,26 @@ for (const [what, standalone] of [
     await expect(heading(page)).toBeVisible();
     expect(await page.evaluate(() => "standalone" in navigator)).toBe(standalone !== undefined);
     await expect(page.getByText(words["en-US"].hint)).toHaveCount(0);
+  });
+}
+
+test("Apple's browser on a device without a touch screen shows no hint", async ({ page }) => {
+  await appleSays(page, false, 0);
+  await page.goto("/");
+  await expect(heading(page)).toBeVisible();
+  await expect(page.getByText(words["en-US"].hint)).toHaveCount(0);
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the warning has no accessibility fault, ${colorScheme}`, async ({ insecure }) => {
+    const page = await insecure();
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/");
+    await expect(page.getByText(words["en-US"].warning)).toBeVisible();
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(violations).toEqual([]);
   });
 }
 

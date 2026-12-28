@@ -219,3 +219,29 @@ test("the command fails for faulty texts and prints each problem", () => {
   assert.equal(stderr, "fr.json lacks a\nfr.json lacks b\n");
   assert.equal(status, 1);
 });
+
+test("refuses an ordinary space where French needs one that does not break", () => {
+  const texts = {
+    opening: "Choisissez « Partager\u00a0»",
+    closing: "Choisissez «\u00a0Partager »",
+    colon: "Voici : oui",
+    semicolon: "Oui ; non",
+    exclamation: "Oui !",
+    question: "Oui ?",
+    inside: "{count, plural, one {# tâche : oui} other {# tâches}}",
+  };
+  const english = { ...texts, inside: "{count, plural, one {#} other {#}}" };
+  assert.deepEqual(
+    findProblems(languages(english, texts)),
+    Object.keys(texts).map(
+      (name) =>
+        `fr.json: ${name} has an ordinary space beside « » : ; ! or ?; write \\u00a0 or \\u202f`,
+    ),
+  );
+});
+
+test("accepts French spaces that do not break, and leaves other languages alone", () => {
+  const french = "«\u00a0Oui\u00a0»\u00a0: non\u202f; si\u202f! quoi\u202f?";
+  const english = "Say « yes » : no ; so ! what ?";
+  assert.deepEqual(findProblems(languages({ a: english }, { a: french })), []);
+});

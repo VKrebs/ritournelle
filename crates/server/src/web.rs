@@ -47,7 +47,7 @@ pub fn source(named: Option<String>) -> Result<String> {
         is_web_address(&address),
         "RITOURNELLE_SOURCE, or --source, is not a web address. Give one that starts with \
          https:// or http://, without spaces, user name or password, such as \
-         https://example.org/ritournelle."
+         https://example.org/ritournelle. Write an international host name in its xn-- form."
     );
     Ok(address)
 }
@@ -71,11 +71,11 @@ fn is_web_address(address: &str) -> bool {
         .any(|character| character.is_whitespace() || character.is_control());
     let host_alone = address.parse::<Uri>().is_ok_and(|parsed| {
         parsed.authority().is_some_and(|authority| {
-            let host = authority.host();
-            let after_host = authority.as_str().strip_prefix(host);
-            // Nothing before the host, and nothing after it but a port number.
-            !host.is_empty()
-                && after_host.is_some_and(|port| port.is_empty() || authority.port_u16().is_some())
+            let (whole, host) = (authority.as_str(), authority.host());
+            // `@` ends a user name. Without one, only a port may follow the host.
+            !whole.contains('@')
+                && !host.is_empty()
+                && (whole == host || authority.port_u16().is_some())
         })
     });
     starts_well && unbroken && host_alone
@@ -622,8 +622,12 @@ mod tests {
 
     #[test]
     fn a_source_that_is_not_a_web_address_is_refused() {
+        // The same whatever was refused, so that nothing of a value is echoed.
+        let refusal = source(Some(String::new())).unwrap_err().to_string();
+        for part in ["RITOURNELLE_SOURCE", "xn--"] {
+            assert!(refusal.contains(part), "{refusal}");
+        }
         for address in [
-            "",
             "javascript:alert(1)",
             "example.org",
             "//example.org",
@@ -640,11 +644,17 @@ mod tests {
             "https://example.org/\u{a0}",
             "https://someone@example.org",
             "https://someone:s3cret@example.org",
+            // With a port, and a user name that is the host's own, so that the
+            // address begins with the host.
+            "https://git:s3cret@git:3000/me/repo",
+            "https://example.org:s3cret@example.org:443/",
+            "https://x@x:80",
+            // Not in the form that a host name takes in an address.
+            "https://ex\u{e4}mple.org/",
         ] {
-            let error = source(Some(address.into())).unwrap_err().to_string();
+            let error = source(Some(address.into())).map_err(|error| error.to_string());
 
-            assert!(error.contains("RITOURNELLE_SOURCE"), "{address:?}: {error}");
-            assert!(!error.contains("s3cret"), "{error}");
+            assert_eq!(error, Err(refusal.clone()), "{address:?}");
         }
         for address in [
             "https://example.org",

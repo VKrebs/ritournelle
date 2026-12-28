@@ -15,13 +15,14 @@ const pages = {
     source: "Source code of this version",
     knows: "What this server knows",
     household: "Household",
-    unavailable: "unavailable",
+    version: /^Version \d+\.\d+\.\d+-dev$/,
+    unavailable: "The version is not available.",
     sections: [
       [
         "What it can read",
         [
-          "The network address, browser and language of each device, while it answers that device. It writes none of this down.",
-          "The day it was set up.",
+          "The network address, browser and language of each device, and what it asks for, while the server answers it. It writes none of this down.",
+          "When it was set up.",
         ],
       ],
       [
@@ -42,13 +43,14 @@ const pages = {
     source: "Code source de cette version",
     knows: "Ce que sait ce serveur",
     household: "Foyer",
-    unavailable: "indisponible",
+    version: /^Version \d+\.\d+\.\d+-dev$/,
+    unavailable: "La version n’est pas disponible.",
     sections: [
       [
         "Ce qu’il peut lire",
         [
-          "L’adresse réseau, le navigateur et la langue de chaque appareil, pendant qu’il lui répond. Il n’en garde aucune trace.",
-          "Le jour de son installation.",
+          "L’adresse réseau, le navigateur et la langue de chaque appareil, et ce qu’il demande, pendant que le serveur lui répond. Il n’en garde aucune trace.",
+          "Le moment de son installation.",
         ],
       ],
       [
@@ -77,7 +79,7 @@ for (const locale of ["en-US", "fr-FR"] as const) {
       await main(page).getByRole("link", { name: words.about, exact: true }).click();
       await expect(page).toHaveURL(/\/about$/);
       await expect(heading(page)).toHaveText(words.about);
-      await expect(page.getByTestId("core-version")).toHaveText(/^\d+\.\d+\.\d+-dev$/);
+      await expect(page.getByTestId("core-version")).toHaveText(words.version);
       await expect(main(page)).toContainText(words.licence);
       await expect(source(page)).toHaveAttribute("href", named);
       await expect(source(page)).toHaveAttribute("target", "_blank");

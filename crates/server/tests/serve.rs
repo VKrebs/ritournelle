@@ -263,6 +263,7 @@ fn a_source_that_is_not_a_web_address_stops_the_start() {
         "example.org",
         "",
         "https://someone:s3cret-marker@example.org/",
+        "https://git:s3cret-marker@git:3000/me/repo",
     ] {
         let folder = tempfile::tempdir().unwrap();
         let data = folder.path().join("data");

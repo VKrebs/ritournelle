@@ -10,7 +10,8 @@ async function open(page: Page): Promise<string[]> {
 }
 
 async function expectLanguage(page: Page, language: "en" | "fr") {
-  const word = language === "fr" ? "indisponible" : "unavailable";
+  const word =
+    language === "fr" ? "La version n’est pas disponible." : "The version is not available.";
   await expect(page.getByTestId("core-version")).toHaveText(word);
   await expect(page.locator("html")).toHaveAttribute("lang", language);
 }
