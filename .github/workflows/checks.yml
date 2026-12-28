@@ -133,7 +133,10 @@ jobs:
           left=$(docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls /copies)
           if echo "$left" | grep -xF "$file"; then echo "The copy is still there."; exit 1; fi
       - if: failure()
-        run: docker compose logs
+        run: |
+          docker compose logs
+          # Port 443 was once taken by something on the machine: this names it.
+          sudo ss --listening --tcp --numeric --processes
       - if: always()
         run: docker compose down --volumes
   # Everything but the container must work on Windows too.
