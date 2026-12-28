@@ -202,9 +202,17 @@ fn list_copies(folder: &Path) -> Result<()> {
         )
         .context("Could not write the list.")?;
     }
+    let installation = advice::installation();
+    for copy in copies.iter().filter(|copy| copies::is_damaged(&copy.name)) {
+        eprintln!(
+            "{} is of damaged data. {}",
+            copy.name,
+            advice::keep_every_file(installation, &copy.files)
+        );
+    }
     eprintln!(
         "A passphrase does not protect these copies. To delete one, run `{} delete <NAME>`.",
-        advice::copies(advice::installation())
+        advice::copies(installation)
     );
     Ok(())
 }

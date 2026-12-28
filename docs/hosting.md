@@ -308,9 +308,11 @@ This also saves what it replaces, as a new `before-restore-…` copy, so nothing
 
 ### Take a copy out, or delete it
 
-After `docker compose down`, start the server first. To get a copy into the folder where you are (the files beside a `-damaged` copy, ending in `-wal`, `-shm` or `-journal`, come one at a time):
+To get a copy into the folder where you are, once the server has been started:
 
     docker compose cp ritournelle:/data/FILE .
+
+A copy with `-damaged` in its name can be several files, and recent data can be in any of them. The command that lists the copies also names each of these files. Run the command once for each of them, with its name as `FILE`, before you delete the copy. Sometimes none of them has exactly the name of the copy, only that name with an ending such as `-wal`.
 
 To delete a copy:
 

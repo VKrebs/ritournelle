@@ -10,8 +10,8 @@ use age::secrecy::SecretString;
 use age::{DecryptError, Decryptor, Encryptor, scrypt};
 use anyhow::{Context, Result, anyhow, ensure};
 
-use crate::advice;
 use crate::storage::{self, Flaw, Kind, Temporary};
+use crate::{advice, copies};
 
 /// The setting that holds the passphrase.
 pub const PASSPHRASE: &str = "RITOURNELLE_BACKUP_PASSPHRASE";
@@ -162,16 +162,29 @@ pub fn restore(
     receive(input, passphrase, &incoming)?;
     storage::check_database(incoming.path()).map_err(as_a_backup)?;
     if let Some(saved) = storage::replace_database(folder, &incoming)? {
+        let installation = advice::installation();
         let name = saved.copy.file_name().unwrap_or_default().to_string_lossy();
-        let saved_as = advice::saved_as(advice::installation(), &name);
+        // Every file is named: a copy of one of them alone may hold little.
+        let damaged = || {
+            format!(
+                "saved as they were {}, as the copy {}. {}",
+                advice::data_folder(installation),
+                copies::copy_of(&name).unwrap_or(&name),
+                advice::keep_every_file(installation, &saved.files)
+            )
+        };
         match saved.kind {
-            Kind::Data => eprintln!("The data that was there is saved {saved_as}"),
+            Kind::Data => eprintln!(
+                "The data that was there is saved {}",
+                advice::saved_as(installation, &name)
+            ),
             Kind::Damaged => eprintln!(
-                "The data that was there is damaged. Its files are saved as they were {saved_as}"
+                "The data that was there is damaged. Its files are {}",
+                damaged()
             ),
             Kind::Leftovers => eprintln!(
-                "There was no database, but files were left beside one. They are saved as they \
-                 were {saved_as}"
+                "There was no database, but files were left beside one. They are {}",
+                damaged()
             ),
         }
     }

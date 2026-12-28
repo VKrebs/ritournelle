@@ -127,6 +127,112 @@ fn a_damaged_copy_is_one_entry_with_its_files() {
 }
 
 #[test]
+fn copies_of_the_same_minute_are_listed_newest_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let first = "before-restore-20261228T062310.000Z.sqlite";
+    let second = "before-upgrade-1-20261228T062330.000Z.sqlite";
+    let third = "before-restore-20261228T062350.500Z-damaged.sqlite";
+    for name in [first, second, third] {
+        write(folder.path(), name, 10);
+    }
+
+    let output = copies(folder.path(), &[]);
+
+    assert_eq!(listed(&output), [third, second, first]);
+}
+
+/// What the owner needs to get all of a damaged copy: a command for each of its
+/// files in Docker Compose, where they cannot be seen, and else their names.
+fn assert_names_every_file(said: &str, files: &[String], compose: bool) {
+    for file in files {
+        let line = if compose {
+            format!("\n    docker compose cp ritournelle:/data/{file} .\n")
+        } else {
+            format!("\n    {file}\n")
+        };
+        assert!(said.contains(&line), "{line:?}: {said}");
+    }
+    assert!(said.contains("any of them"), "{said}");
+    assert_eq!(said.contains("docker"), compose, "{said}");
+    assert_eq!(said.contains("server has been started"), compose, "{said}");
+}
+
+#[test]
+fn every_file_of_a_damaged_copy_is_named() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let backup = elsewhere.path().join("home.backup");
+    let source = tempfile::tempdir().unwrap();
+    Server::start(source.path()).stop();
+    let made = program()
+        .arg("backup")
+        .arg(&backup)
+        .env("RITOURNELLE_DATA", source.path())
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+
+    for compose in [false, true] {
+        // A damaged database with its changes beside it, and changes alone.
+        for database in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let folder = folder.path();
+            if database {
+                write(folder, DATABASE, 0);
+                fs::write(folder.join(DATABASE), "SQLite").unwrap();
+            }
+            write(folder, "ritournelle.sqlite-wal", 100);
+            let mut command = program();
+            command
+                .args(["restore", "--replace"])
+                .arg(&backup)
+                .env("RITOURNELLE_DATA", folder);
+
+            let restored = said_by(command, compose);
+
+            let mut files: Vec<String> = everything(folder)
+                .into_iter()
+                .map(|(name, _)| name)
+                .filter(|name| name.starts_with("before-restore-"))
+                .collect();
+            files.sort();
+            assert_eq!(files.len(), if database { 2 } else { 1 }, "{restored}");
+            let copy = files[0].strip_suffix("-wal").unwrap_or(&files[0]);
+            assert!(restored.contains(&format!("the copy {copy}")), "{restored}");
+            assert_names_every_file(&restored, &files, compose);
+
+            let mut command = program();
+            command.arg("copies").env("RITOURNELLE_DATA", folder);
+            if compose {
+                command.env("RITOURNELLE_COMPOSE", "1");
+            }
+            let output = command.output().unwrap();
+            assert_eq!(listed(&output), [copy]);
+            assert_names_every_file(&text(&output.stderr), &files, compose);
+        }
+    }
+}
+
+#[test]
+fn a_locked_folder_names_the_command_that_stops_the_server() {
+    let folder = tempfile::tempdir().unwrap();
+    let _server = Server::start(folder.path());
+
+    for compose in [false, true] {
+        let mut command = program();
+        command
+            .args(["restore", "--replace", "-"])
+            .env("RITOURNELLE_DATA", folder.path())
+            .stdin(std::process::Stdio::null());
+
+        let said = said_by(command, compose);
+
+        assert!(said.contains("Stop it first"), "{said}");
+        let stop = "`docker compose stop ritournelle`";
+        assert_eq!(said.contains(stop), compose, "{said}");
+    }
+}
+
+#[test]
 fn says_so_when_there_is_no_copy() {
     let folder = tempfile::tempdir().unwrap();
     write(folder.path(), DATABASE, 10);
@@ -280,6 +386,7 @@ fn messages_name_docker_compose_commands_only_there() {
         "`docker compose cp ritournelle:/data/before-restore-",
         "`docker compose run --rm ritournelle copies`",
         "not in the current folder",
+        "Once the server has been started",
     ] {
         assert!(said.contains(expected), "{expected}: {said}");
     }
@@ -317,6 +424,8 @@ fn messages_name_docker_compose_commands_only_there() {
         assert!(said.contains("`docker compose stop ritournelle`"), "{said}");
         let restore = "`docker compose run --rm -T ritournelle restore --replace - < <file>`";
         assert!(said.contains(restore), "{said}");
+        let windows = "On Windows, use the form that docs/hosting.md gives.";
+        assert!(said.contains(windows), "{said}");
         assert!(!said.contains("`ritournelle "), "{said}");
     }
 

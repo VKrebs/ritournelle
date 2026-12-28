@@ -308,7 +308,8 @@ fn open_copying_with(
         upgrade(&mut connection, &steps[done..], steps.len()).with_context(|| match &saved {
             Some(copy) => format!(
                 "Could not upgrade the data, so nothing was changed. A copy made before is \
-                     in {}. Start the previous version again and report this problem.",
+                     in {}. Start the previous version again, as the section \"Upgrade\" of \
+                     docs/hosting.md says, and report this problem.",
                 copy.display()
             ),
             None => "Could not set up the data, so nothing was changed. Check the free disk \
@@ -374,9 +375,9 @@ pub fn lock(folder: &Path) -> Result<File> {
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => bail!(
-            "Another Ritournelle server or command is already using {}. Stop it first, then \
-             try again.",
-            folder.display()
+            "Another Ritournelle server or command is already using {}. {}",
+            folder.display(),
+            advice::stop_the_other(advice::installation())
         ),
         Err(TryLockError::Error(error)) => Err(error).with_context(cannot),
     }
@@ -582,6 +583,8 @@ fn keep_wal(connection: &Connection, keep: bool) -> Result<()> {
 #[derive(Debug)]
 pub struct Saved {
     pub copy: PathBuf,
+    /// The names of all files of the copy: damaged data can be saved as several.
+    pub files: Vec<String>,
     pub kind: Kind,
 }
 
@@ -648,21 +651,20 @@ fn replace_database_with(
     let saved = if database.symlink_metadata().is_ok() {
         Some(save_present(folder, &database, copy, &unchanged)?)
     } else if leftovers {
-        let copy =
-            save_as_they_are(folder, &database, copy).with_context(|| cannot_save(folder))?;
-        Some(Saved {
-            copy,
-            kind: Kind::Leftovers,
-        })
+        let saved = save_as_they_are(folder, &database, copy, Kind::Leftovers)
+            .with_context(|| cannot_save(folder))?;
+        Some(saved)
     } else {
         None
     };
     // From here on, a failure after damaged data was copied says where it is.
     let failed = || match &saved {
         Some(saved) if saved.kind != Kind::Data => format!(
-            "Could not put the restored data in place. What was there is saved as it was in {}. \
-             Check the free disk space and the permissions of {}, then restore again.",
+            "Could not put the restored data in place. What was there is saved as it was in {}, \
+             with any files beside it: `{}` names them all. Check the free disk space and the \
+             permissions of {}, then restore again.",
             saved.copy.display(),
+            advice::copies(advice::installation()),
             folder.display()
         ),
         _ => unchanged(),
@@ -715,16 +717,16 @@ fn save_present(
                 });
             }
             Ok(Saved {
+                files: vec![file_name(&saved)],
                 copy: saved,
                 kind: Kind::Data,
             })
         }
         Err(error) => match flaw_in(&error) {
-            Some(Flaw::Damaged | Flaw::Foreign) => Ok(Saved {
-                copy: save_as_they_are(folder, database, copy)
-                    .with_context(|| cannot_save(folder))?,
-                kind: Kind::Damaged,
-            }),
+            Some(Flaw::Damaged | Flaw::Foreign) => {
+                save_as_they_are(folder, database, copy, Kind::Damaged)
+                    .with_context(|| cannot_save(folder))
+            }
             Some(Flaw::InUse) => Err(error.context(in_use())),
             _ => Err(error.context(cannot_save(folder))),
         },
@@ -748,13 +750,14 @@ fn save_before_restore(folder: &Path, database: &Path) -> Result<PathBuf> {
 }
 
 /// Copies a database that cannot be copied as one, with the files beside it,
-/// byte for byte. Each gets its name once all of them are copied. Gives the name
-/// of the database's copy, or of the `-wal` when there is no database.
+/// byte for byte. Each gets its name once all of them are copied. The copy it
+/// gives is that of the database, or of the `-wal` when there is no database.
 fn save_as_they_are(
     folder: &Path,
     database: &Path,
     copy: fn(&Path, &Path) -> io::Result<()>,
-) -> Result<PathBuf> {
+    kind: Kind,
+) -> Result<Saved> {
     let target = safety_copy_path(folder, "before-restore")?;
     let mut name = target.file_stem().unwrap_or_default().to_owned();
     name.push("-damaged.sqlite");
@@ -774,7 +777,25 @@ fn save_as_they_are(
     for (temporary, name) in &copies {
         publish(temporary.path(), name)?;
     }
-    Ok(copies.pop().map_or(target, |(_, name)| name))
+    // The database's first.
+    let files = copies
+        .iter()
+        .rev()
+        .map(|(_, name)| file_name(name))
+        .collect();
+    Ok(Saved {
+        copy: copies.pop().map_or(target, |(_, name)| name),
+        files,
+        kind,
+    })
+}
+
+/// The last part of a path that this program made.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Folds what is beside a database into it. SQLite refuses while another
@@ -1242,6 +1263,7 @@ mod tests {
         let error = message(open_with(folder, &[STEPS[0], broken]));
 
         assert!(error.contains("before-upgrade-1-"), "{error}");
+        assert!(error.contains("\"Upgrade\" of docs/hosting.md"), "{error}");
         assert_eq!(version(&folder.join(DATABASE)), 1);
         let tables = number(
             &database(folder),
