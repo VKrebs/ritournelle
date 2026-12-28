@@ -7,7 +7,7 @@ Do you want to translate Ritournelle, or correct a translation? You do not need 
 | Folder | Holds | Never holds |
 |---|---|---|
 | `crates/core` | Domain rules and encryption. Compiled into the server and, as WebAssembly, for the browser, which applies the household rules | Input or output, a clock, its own randomness |
-| `crates/server` | The `ritournelle` program: HTTP, storage (all queries in one module), sign-in, notifications | A household rule: it cannot read household content, so it has none to apply |
+| `crates/server` | The `ritournelle` program: HTTP, storage (all queries in one module), sign-in, notifications | A household rule of its own: it cannot read household content, and asks `crates/core` who may do what |
 | `web` | The interface, in TypeScript and React | A domain rule, files loaded from another site |
 | [`openspec`](openspec) | What to build: proposals, requirements, designs and tasks | Code, implementation plans |
 
