@@ -212,6 +212,27 @@ test("the last tap wins, and no text is in two languages meanwhile", async ({ pa
   await expect(spoken(page, "English")).toBeChecked();
 });
 
+test("another tap while the server is asked leads to no reload", async ({ page }) => {
+  const loads = await countLoads(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(frenchFile, (route) => route.fulfill({ status: 404 }));
+  await page.route("**/api/health", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await open(page);
+  const asked = page.waitForRequest("**/api/health");
+  await spoken(page, "Français").click();
+  await asked;
+  await spoken(page, "English").click();
+  release();
+  // Time enough for a load, if the page wrongly asked for one.
+  await page.waitForTimeout(500);
+  await expect(spoken(page, "English")).toBeChecked();
+  expect(await loads()).toBe(1);
+});
+
 test("a language whose file is gone from the server still arrives", async ({ page }) => {
   const loads = await countLoads(page);
   // As after an upgrade: the file that this page names is not there, and the next page's is.
@@ -241,7 +262,10 @@ for (const [storageIs, checked] of [
       await refuseStorage(page);
     }
     const loads = await countLoads(page);
-    await page.route(frenchFile, (route) => route.fulfill({ status: 404 }));
+    let gone = true;
+    await page.route(frenchFile, (route) =>
+      gone ? route.fulfill({ status: 404 }) : route.continue(),
+    );
     await open(page);
     const reloaded = page.waitForEvent("load");
     // Not `check()`, which would click again on the next page if that one has nothing checked.
@@ -253,6 +277,48 @@ for (const [storageIs, checked] of [
     // Long enough for another load, if the opening page asked for one.
     await page.waitForTimeout(500);
     expect(await loads()).toBe(2);
+    // Another tap asks again, also on the choice that is checked already.
+    gone = false;
+    await spoken(page, "Français").click();
+    await expect(heading(page)).toHaveText("Foyer");
+  });
+}
+
+for (const [when, cut, mend] of [
+  [
+    "there is no network",
+    (page: Page) => page.context().setOffline(true),
+    (page: Page) => page.context().setOffline(false),
+  ],
+  [
+    "a proxy answers for a server that is down",
+    async (page: Page) => {
+      await page.route(frenchFile, (route) => route.fulfill({ status: 502 }));
+      await page.route("**/api/health", (route) => route.fulfill({ status: 502 }));
+    },
+    (page: Page) => page.unrouteAll(),
+  ],
+] as const) {
+  // Without the service worker, loading again would end on the browser's own error page.
+  test(`when ${when}, a tap on a language stays in the app`, async ({ page }) => {
+    const loads = await countLoads(page);
+    await open(page);
+    await cut(page);
+    const asked = Promise.race([
+      page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/health")),
+      page.waitForResponse("**/api/health"),
+    ]);
+    await spoken(page, "Français").click();
+    await asked;
+    // Time enough for a load, if the answer wrongly led to one.
+    await page.waitForTimeout(500);
+    await expect(heading(page)).toHaveText("Household");
+    await expect(spoken(page, "Français")).toBeChecked();
+    expect(await loads()).toBe(1);
+
+    await mend(page);
+    await spoken(page, "Français").click();
+    await expect(heading(page)).toHaveText("Foyer");
   });
 }
 
@@ -287,9 +353,13 @@ test("on the narrowest phone the list fits its column and is large enough", asyn
   await expect(heading(page)).toHaveText("Foyer");
   await country(page).selectOption("NZ");
   const box = await country(page).boundingBox();
-  const column = await page.getByRole("main").boundingBox();
+  // A paragraph is as wide as the column.
+  const column = await example(page).boundingBox();
   expect(box?.height).toBeGreaterThanOrEqual(44);
-  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(column?.width ?? 0);
+  expect(box?.x).toBeGreaterThanOrEqual(column?.x ?? Number.NaN);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(
+    (column?.x ?? 0) + (column?.width ?? 0),
+  );
   await expect(country(page)).toHaveCSS("font-size", "18px");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });

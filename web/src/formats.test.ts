@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { deviceRegion, type Formats, formatsFor, type Personal, regions } from "./formats.ts";
 
@@ -261,7 +261,12 @@ test("no country writes with a character that needs another typeface file", () =
     { hours: 24 },
   ];
   const found = new Set<string>();
-  for (const language of ["en", "fr"]) {
+  // Every language of the app, also one that was added later.
+  const languages = readdirSync(new URL("./languages/", import.meta.url)).map((file) =>
+    file.slice(0, -".json".length),
+  );
+  assert.ok(languages.length >= 2);
+  for (const language of languages) {
     for (const region of regions) {
       for (const choices of personal) {
         const formats = formatsFor(language, region, choices);

@@ -51,6 +51,8 @@ test("only the file of the chosen language is asked for, and nothing about the c
 }) => {
   const asked: string[] = [];
   page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+  // The example below shows the day.
+  await page.clock.setFixedTime(new Date("2026-12-28T09:00:00"));
   await open(page, "/household");
   // The French texts have a file of their own, named after them.
   const french = () => asked.filter((path) => /\/fr-[^/]*\.js$/.test(path));

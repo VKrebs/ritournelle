@@ -1,7 +1,7 @@
 // How a text of a language file is read. The app and the checks of the texts both use this, so that
 // they cannot disagree. Nothing here depends on Vite, so that Node runs it as it is.
 import { type Formatters, IntlMessageFormat } from "intl-messageformat";
-import type { Formats } from "./formats.ts";
+import { type Formats, wideSpaces } from "./formats.ts";
 
 /** Reads a text in the ICU message format, and stops with an error if it cannot. */
 export function readMessage(
@@ -47,5 +47,5 @@ export function formatText(
 ): string {
   const read = readMessage(message, formats.language, formattersFor(formats));
   // Only a value that is not a string, a number or a date would give anything but one string.
-  return String(read.format(values));
+  return wideSpaces(String(read.format(values)));
 }

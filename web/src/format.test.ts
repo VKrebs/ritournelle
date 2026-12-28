@@ -42,3 +42,13 @@ test("counts and dates in a text follow the country", () => {
   assert.equal(formatText("{day, time}", france, { day }), "14:30");
   assert.equal(formatText("{day, time, short}", states, { day }), "2:30\u00a0PM");
 });
+
+// The typeface file that every device has lacks this space, so the browser would ask the server
+// for another one.
+test("a narrow space in a text is written as an ordinary one that does not break", () => {
+  const france = formatsFor("fr", "FR");
+  assert.equal(
+    formatText("Quoi\u202f? {name}\u202f!", france, { name: "Ça\u202f;" }),
+    "Quoi\u00a0? Ça\u00a0;\u00a0!",
+  );
+});

@@ -29,6 +29,12 @@ export function Choices<Value extends string>(props: Props<Value>) {
               className={styles.radio}
               checked={value === option.value}
               onChange={() => onChange(option.value)}
+              // A tap on what is chosen already is no change, but may ask for it again.
+              onClick={() => {
+                if (value === option.value) {
+                  onChange(option.value);
+                }
+              }}
             />
             {option.label}
           </label>

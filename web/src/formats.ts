@@ -148,11 +148,12 @@ function inLanguage(format: Intl.DateTimeFormat, moment: Date | number, language
 }
 
 /**
- * With an ordinary space that does not break where a country writes a narrow one, as France does
- * between thousands. The typeface file that every device has lacks the narrow one, so the browser
- * would ask the server for another file, which would tell it about the country.
+ * With an ordinary space that does not break in place of a narrow one, which France writes between
+ * thousands, and French before some punctuation. The typeface file that every device has lacks the
+ * narrow one, so the browser would ask the server for another file, which would tell it about the
+ * country.
  */
-function wideSpaces(text: string): string {
+export function wideSpaces(text: string): string {
   return text.replaceAll("\u202f", "\u00a0");
 }
 

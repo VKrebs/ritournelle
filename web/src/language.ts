@@ -55,6 +55,14 @@ function preferredLanguage(): string {
   return "en";
 }
 
+/** Whether a page could be had now: without one, loading again would end on the browser's error. */
+function serverAnswers(): Promise<boolean> {
+  return fetch("/api/health", { cache: "no-store" }).then(
+    (answer) => answer.ok,
+    () => false,
+  );
+}
+
 /**
  * Puts on the screen the language that is chosen now, or else the browser's. Its file is loaded
  * first, so that the language, the texts, the page's `lang` and the formats change together.
@@ -76,8 +84,9 @@ async function show(tapped: boolean): Promise<void> {
   } catch (error) {
     console.error(error);
     // After an upgrade of the server, the file of this build is gone: the next page names one that
-    // is there. Only after a tap, never as the page opens, so that it cannot load for ever.
-    if (tapped && language === wanted) {
+    // is there. Only after a tap, never as the page opens, so that it cannot load for ever. Another
+    // language may be asked for while the server is being asked.
+    if (tapped && (await serverAnswers()) && language === wanted) {
       window.location.reload();
     }
     // Until then, what is on the screen stays; an app in English is better than an empty page.
