@@ -81,6 +81,9 @@ pub const BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
 pub const SAFETY_COPIES: [&str; 2] = ["before-upgrade-", "before-restore-"];
 const UNFINISHED_SAFETY_COPY: &str = ".sqlite.partial";
 
+/// How long a question to the database waits for another program.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Old enough that no command can still be writing it.
 const LEFT_BY_A_CRASH: Duration = Duration::from_secs(24 * 3600);
 
@@ -1039,7 +1042,7 @@ fn first_bytes(file: &Path) -> io::Result<Vec<u8>> {
 /// Opens an existing file; the path is never read as a URI.
 fn connect(file: &Path, access: OpenFlags) -> Result<Connection> {
     let connection = Connection::open_with_flags(file, access)?;
-    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
     Ok(connection)
 }
 

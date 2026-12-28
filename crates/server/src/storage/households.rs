@@ -1,9 +1,12 @@
 //! Households, their members, accounts and invitations.
 
+use std::time::Duration;
+
 use ritournelle_core::{Action, Id, Person, Refusal, Role, may};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
+use tracing::warn;
 
-use super::Storage;
+use super::{BUSY_TIMEOUT, Storage};
 
 /// Who asks, as their session says.
 #[cfg_attr(
@@ -214,9 +217,20 @@ fn members_of(connection: &Connection, household: Id) -> rusqlite::Result<Vec<Pe
 /// Moves what is in `-wal` into the database and empties it, so that what was
 /// deleted is in neither.
 fn empty_wal(connection: &Connection) {
-    // A backup that is reading can prevent it. What was deleted stays deleted,
-    // and the next start does this again.
-    let _ = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    // Without waiting: a backup that is reading would hold up every request.
+    // What was deleted stays deleted, and the next start does this again.
+    let emptied = connection.busy_timeout(Duration::ZERO).and_then(|()| {
+        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            Ok(row.get::<_, i64>(0)? == 0)
+        })
+    });
+    let restored = connection.busy_timeout(BUSY_TIMEOUT);
+    if !matches!((emptied, restored), (Ok(true), Ok(()))) {
+        warn!(
+            "Deleted data is still in the data folder until the next start: it could not be \
+             cleared now, as while a backup is being made."
+        );
+    }
 }
 
 /// A household as a test wants it to be stored.
@@ -327,7 +341,8 @@ impl Storage {
 mod tests {
     use std::fs;
     use std::path::Path;
-    use std::sync::{Barrier, Mutex};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Barrier, Mutex};
 
     use rusqlite::OpenFlags;
 
@@ -577,28 +592,54 @@ mod tests {
     fn a_removed_members_user_name_is_in_no_file() {
         let (folder, storage) = with_bertille();
         assert!(!files_with_the_name(folder.path()).is_empty());
+        let (log, _guard) = crate::log::captured::start("info");
 
         storage.remove_member(&caller(100, ADA), id(SAM)).unwrap();
 
         assert_eq!(files_with_the_name(folder.path()), Vec::<String>::new());
+        assert_eq!(log.text(), "");
     }
 
     #[test]
-    fn a_backup_that_is_reading_leaves_the_clearing_to_the_next_start() {
+    fn a_removal_does_not_wait_for_a_backup_that_is_reading() {
         let (folder, storage) = with_bertille();
         let database = folder.path().join(super::super::DATABASE);
         let backup = Connection::open(database).unwrap();
         backup
             .execute_batch("BEGIN; SELECT count(*) FROM account;")
             .unwrap();
-        // So that the test does not wait for the reader.
+        // SQLite asks this before it waits.
+        let waited = Arc::new(AtomicBool::new(false));
+        let asked = Arc::clone(&waited);
         storage
             .hold_database()
-            .busy_timeout(std::time::Duration::ZERO)
+            .busy_handler(Some(move |_| {
+                asked.store(true, Ordering::Relaxed);
+                false
+            }))
             .unwrap();
+        let (log, _guard) = crate::log::captured::start("info");
 
         storage.remove_member(&caller(100, ADA), id(SAM)).unwrap();
 
+        assert!(!waited.load(Ordering::Relaxed));
+        // The usual waiting is back for what comes next.
+        let timeout: u128 = storage
+            .hold_database()
+            .query_row("PRAGMA busy_timeout", [], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(timeout, super::super::BUSY_TIMEOUT.as_millis());
+        let log = log.text();
+        assert!(log.contains("WARN"), "{log}");
+        assert!(
+            log.contains("still in the data folder until the next start"),
+            "{log}"
+        );
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(!log.contains(NAME), "{log}");
+        assert!(!log.contains(folder.path().to_str().unwrap()), "{log}");
         assert!(!files_with_the_name(folder.path()).is_empty());
         backup.execute_batch("COMMIT").unwrap();
         // With another connection open, closing leaves `-wal` as it is, as
