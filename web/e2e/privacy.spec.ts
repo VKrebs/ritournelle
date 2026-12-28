@@ -46,6 +46,27 @@ test("the browser refuses to contact another server", async ({ page }) => {
   expect(directive).toBe("connect-src");
 });
 
+test("only the file of the chosen language is asked for, and nothing about the country", async ({
+  page,
+}) => {
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+  // The example below shows the day.
+  await page.clock.setFixedTime(new Date("2026-12-28T09:00:00"));
+  await open(page, "/household");
+  // The French texts have a file of their own, named after them.
+  const french = () => asked.filter((path) => /\/fr-[^/]*\.js$/.test(path));
+  expect(french()).toEqual([]);
+  const before = asked.length;
+  await page.getByRole("combobox", { name: "Country" }).selectOption("FR");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("28/12/");
+  expect(asked.slice(before)).toEqual([]);
+  await page.getByRole("radio", { name: "Français" }).check();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Foyer");
+  expect(french()).toHaveLength(1);
+  expect(asked.slice(before)).toEqual(french());
+});
+
 test.describe("with the service worker", () => {
   test.use({ serviceWorkers: "allow" });
 

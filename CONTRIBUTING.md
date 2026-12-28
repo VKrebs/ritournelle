@@ -1,5 +1,7 @@
 # Contributing to Ritournelle
 
+Do you want to translate Ritournelle, or correct a translation? You do not need to program: go to [How to add a language](#how-to-add-a-language) or [How to correct a text](#how-to-correct-a-text).
+
 ## What goes where
 
 | Folder | Holds | Never holds |
@@ -63,7 +65,7 @@ Until the first release, the version in `Cargo.toml` ends in `-dev`, so that **A
 
 ## How to add a text
 
-1. Add it to `web/src/languages/en.json` and `fr.json` under the same name, grouped by place, such as `today.empty`.
+1. Add it to every file in `web/src/languages` under the same name, grouped by place, such as `today.empty`: `en.json`, `fr.json` and any language added since. If you do not speak one of them, ask for its text in the pull request. The checks fail until every file has it.
 2. In the component, take `const text = useText();` and write `{text("today.empty")}`.
 
 A text is in the [ICU message format](https://unicode-org.github.io/icu/userguide/format_parse/messages/). `{name}` is a value given by the code: `text("today.hello", { name })`. A count needs each plural form that the language uses:
@@ -75,11 +77,137 @@ In `fr.json`, the space inside « » and before `:` is `\u00a0`, and before `;`,
 
 The name of the product, "Ritournelle", is not translated: it is `productName` in `web/src/product.ts`.
 
-A new language is a new file in `web/src/languages`, named after its code, such as `es.json`, with every text of `en.json`. Its `language.name` is the name of the language in that language. No code changes.
-
 `useText()` gives a `Text`, not just a string. A component whose property people read or hear asks for that type, as in `label: Text`, so that a plain string cannot be passed to it. A component that looks the text up itself asks for its name, a `TextName`, as in `<Page title="today.title">`.
 
-`npm --prefix web run lint` refuses a language that lacks a text, a value or a plural, or has a broken text. In `.tsx` files it refuses words written between tags and in attributes such as `aria-label`, `title` or `label`. It does not follow a text kept in a variable or passed to a function: the type `Text` is for that.
+`npm --prefix web run lint` refuses a language that lacks a text, a value or a plural, writes a value in another form than English does, or has a broken text. In `.tsx` files it refuses words written between tags and in attributes such as `aria-label`, `title` or `label`. It does not follow a text kept in a variable or passed to a function: the type `Text` is for that. It also refuses a date or a number formatted outside `web/src/formats.ts`: in a text, write `{day, date, short}` or `{amount, number}`; elsewhere, use `useFormats()`.
+
+## How to add a language
+
+This part is for someone who speaks the language. You do not need to program or to install anything. You need a free [GitHub](https://github.com) account, and you do everything on GitHub's website.
+
+What to expect:
+
+- There are about 50 short texts, some 250 words in all.
+- Other people read your translation before it is accepted. They may ask for changes.
+- Only languages written from left to right can be added for now. The checks refuse a language written from right to left, such as Arabic or Hebrew: the screens cannot show it yet.
+
+### 1. Make your file
+
+1. Find the short code of your language: `es` for Spanish, `de` for German, `it` for Italian, `pl` for Polish. Your file is named after it, such as `es.json`. If [the folder of languages](web/src/languages) has that file already, your language is there.
+2. Open [`en.json`](web/src/languages/en.json), the English texts. Click the button **Copy raw file** (two small squares, above the text). It copies the whole file.
+3. Go to [the folder of languages](web/src/languages). Click **Add file**, then **Create new file**. If GitHub asks you to **fork** the project (make your own copy of it), accept.
+4. Type the name of your file, such as `es.json`, and paste into the large box.
+
+### 2. Translate
+
+Each line has a name, a colon, and a text:
+
+    "today.empty": "No chores yet.",
+
+Translate only the text, on the right of the colon:
+
+    "today.empty": "Todavía no hay tareas.",
+
+The name on the left says where the text is shown. Keep it as it is. Keep the quotation marks around each text, the commas at the ends of the lines, and the spaces at their starts. The last line has no comma.
+
+Inside a text, do not type `"`: it would end the text. Use the quotation marks of your language, such as `«»` or `“”`. Where the English has `\"Add to Home Screen\"`, write the words that an iPhone in your language shows, in your quotation marks.
+
+For an apostrophe, always use `’` (you can copy it from here), not `'`. A straight `'` before `{` or `#` is read as a command: the app then shows `{name}` or `#` itself, not what it stands for.
+
+#### Words between `{` and `}`
+
+The app puts something there. `{name}` becomes "Ritournelle", and `{version}` a number. Keep these as they are, in English. You may move them to where your sentence needs them.
+
+    "version.number": "Version {version}",
+    "version.number": "Versión {version}",
+
+A part with `date`, `time` or `number` is a code too, such as `{today, date, ::EEEEdMMMM}`. It means: today's day of the week, day and month. The app writes them in your language, in the order of each person's country. Do not translate or change anything in it: the checks refuse a changed one. The text `header.today` is only such a code, so leave that line as it is.
+
+In `formats.example`, translate only the words between the codes. A code can give the name of a day, such as "lunes". If your language changes the ending of such a word inside a sentence, write the sentence so that the name stands after a colon.
+
+#### Texts with a number
+
+Some texts change with a number. Such a text has several forms:
+
+    "{count, plural, =0 {Personalise} one {Personalise (# change)} other {Personalise (# changes)}}"
+
+- `count, plural` stays as it is.
+- Each form is a word, such as `one` or `other`, then its text between `{` and `}`. Translate only that text. Keep the words `=0`, `one` and `other`.
+- `=0` is the text for exactly zero.
+- `#` becomes the number. Keep it. Only a form for one single number may say it in words instead, such as `=1 {one chore}`.
+
+Languages need different forms. Spanish needs the same as English. Polish needs `one`, `few`, `many` and `other`:
+
+    "{count, plural, =0 {Dostosuj} one {Dostosuj (# zmiana)} few {Dostosuj (# zmiany)} many {Dostosuj (# zmian)} other {Dostosuj (# zmiany)}}"
+
+Always keep `other`. If your language needs more forms, the checks name the missing ones: add them in the same way.
+
+In `fr.json` you see `\u00a0` and `\u202f`. They are special spaces that French needs. Other languages do not write them.
+
+#### How Ritournelle speaks
+
+- Plain, everyday words and short sentences.
+- Polite, and never blaming: "No chores yet.", not "You have not added any chores."
+- A **household** is the people who share a home. Each is a **member**; a **manager** is a member who runs the household. A **chore** is a task at home. **Effort points** will say how much work a chore is. **Blackboard** and **whiteboard** are the dark and the light look.
+- The five words `today.title`, `calendar.title`, `history.title`, `chores.title` and `household.title` stand side by side at the bottom of a phone. Choose short ones.
+
+Does your language have a familiar and a polite way to say "you"? French uses the polite "vous". If you are not sure which fits yours, ask in your pull request.
+
+### 3. Send it
+
+1. Click **Commit changes…** (this saves your file). As the message, write `feat(web): add Spanish`, with the name of your language. Leave the longer description empty. Click **Propose changes**.
+2. Click **Create pull request**. A pull request asks the project to take your file. Keep the same words as its title, and click **Create pull request** again if GitHub shows it.
+
+### 4. Read the checks
+
+A program now checks your file. Its result is near the bottom of your pull request's page. It takes some minutes. The first time, it may wait until someone of the project lets it start.
+
+A red cross means that something is to be fixed. Click **Details** beside the check named **checks**, and look for the name of your file. For example:
+
+    es.json lacks today.empty
+
+The line `today.empty` is missing from your file. Add it, with its text.
+
+    pl.json: formats.personalise lacks the plural form "few" of {count}
+
+The text `formats.personalise` needs a form `few`.
+
+Other messages:
+
+- `es.json: notice.iphone takes no value, but en.json takes {name}`: `{name}` is missing or was changed, or a straight `'` stands before it.
+- `es.json: formats.example lacks {amount, number}` and `es.json: formats.example has {amount}, which en.json does not have`: a code was changed. Write it as the first message shows it.
+- `es.json: formats.personalise lacks # in the form "other" of {count}, so the number is not shown`: put `#` back into the text of the form `other`.
+- `ar.json: Arabic is written from right to left, which the app cannot show yet`: this language cannot be added for now.
+- ``expected `,` or `}` at line 4 column 3`` under `Build failed`: a quotation mark or a comma is missing or extra in your file, at that line or just before it.
+- `File content differs from formatting output`: the layout differs from the English file. Start each line that has a text with two spaces, and end the file with an empty line.
+
+To fix your file, open the tab **Files changed** of your pull request, click **…** at the top of your file, then **Edit file**. Save with **Commit changes…**. The checks run again. Fix one thing at a time: a new run may show the next one.
+
+### 5. See it in the app
+
+Only someone who builds the program can look at your translation in the app. In your pull request, you can ask for pictures of it.
+
+### For programmers: add a country
+
+The countries to choose from are in [`web/src/regions.json`](web/src/regions.json), one line each:
+
+    "CH": { "languages": ["de", "fr", "it"], "firstDay": 1 },
+
+The name is the country's two-letter code. `languages` lists the languages spoken there that browsers can format, the most used first: the first one writes the digits when the app's language is not among them. `firstDay` is the day that weeks start on, from 1 for Monday to 7 for Sunday. A country with no such language has an empty list and `writesLike`, a locale that writes as it does. The browser names the country, so no translation changes.
+
+`web/e2e/formats.spec.ts` compares each `firstDay` with the browser's own data, and checks that the browser can format each locale.
+
+A date written in words follows the country's order only if the app's language writes it that way somewhere, so that nobody reads "lundi décembre 28". The rule is `wordsLocale` in [`web/src/formats.ts`](web/src/formats.ts).
+
+## How to correct a text
+
+This too needs only a free [GitHub](https://github.com) account.
+
+1. Open the file of the language in [the folder of languages](web/src/languages), such as [`fr.json`](web/src/languages/fr.json).
+2. Click the pencil above the text (**Edit this file**). If GitHub asks you to **fork** the project (make your own copy of it), accept.
+3. Correct the text, on the right of the colon. The rules are in [Translate](#2-translate).
+4. Click **Commit changes…**. As the message, write what you did, such as `fix(web): correct a French text`. If the reason is not plain to see, say it in the pull request.
+5. Go on as in [Send it](#3-send-it), from **Propose changes**, and [Read the checks](#4-read-the-checks).
 
 ## Where to change a look
 
@@ -142,6 +270,6 @@ A device keeps each file with the headers that it came with, so the page keeps i
 
 ## Rules of the project
 
-- **Texts only in translation files.** Every text that people see or hear from a screen reader is there, in English and French, never in the code. [How to add a text](#how-to-add-a-text).
+- **Texts only in translation files.** Every text that people see or hear from a screen reader is there, in every language file, never in the code. [How to add a text](#how-to-add-a-text).
 - **Tell the truth on "What this server knows".** A change that lets the server or another company learn something new updates the page "What this server knows" in the same change. Its sentences are listed in `web/src/screens/ServerKnows.tsx`, one text name each.
 - **Never edit a released data upgrade.** Servers have already run it. Add a new upgrade instead.

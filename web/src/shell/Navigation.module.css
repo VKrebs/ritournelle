@@ -32,6 +32,8 @@
   .navigation {
     position: sticky;
     inset-block-end: 0;
+    /* Over what passes under it, also what has a place of its own, such as a list. */
+    z-index: 1;
     order: 1;
     /* Around, so that a label alone on its row is not pushed to one side. */
     justify-content: space-around;

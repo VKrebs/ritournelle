@@ -18,7 +18,7 @@
 
 - [ ] 3.1 Store confirmed data and waiting operations on the device; verify that both survive closing the browser
 - [ ] 3.2 Rebuild the displayed result after confirmations and refusals; verify that a refused change disappears and its reason appears
-- [ ] 3.3 Trigger syncing at each moment listed in the design; verify with the network switched off and on
+- [ ] 3.3 Trigger syncing at each moment listed in the design; verify with the network switched off and on; also look for a new version of the app when an installed one is brought back to the front, and verify that it arrives without closing it
 - [ ] 3.4 Show offline state, waiting changes and replaced edits in English and French; verify with browser tests
 - [ ] 3.5 Remove local data when a session has ended; verify on the next contact
 - [ ] 3.6 Test on a real iPhone and Android phone, installed, in flight mode; verify that changes made offline arrive after reopening

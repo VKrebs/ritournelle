@@ -1,0 +1,13 @@
+.today {
+  color: var(--ink-soft);
+}
+
+/*
+ * A computer has room for it on one line: the navigation goes under before the date is broken. On a
+ * phone, very large text may need two.
+ */
+@media (width >= 720px) {
+  .today {
+    white-space: nowrap;
+  }
+}

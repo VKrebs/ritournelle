@@ -5,7 +5,7 @@
 - [ ] 1.1 Add households, members, accounts and invitations to storage; verify that upgrading an empty server from change 1 succeeds
 - [ ] 1.2 Add the permission function to `core`; verify it with a table of every role and action
 - [ ] 1.3 Limit every request to the caller's household; verify with a test that tries each address with the identifiers of a second household created by the test
-- [ ] 1.4 Add time zone, away status, removal and anonymising; verify each scenario, including the last manager
+- [ ] 1.4 Add time zone, away status, removal and anonymising; verify each scenario, including the last manager; in the page, keep a day as year, month and day, never as a moment, and verify that it stays the same day in America and in Asia
 
 ## 2. Encryption
 
@@ -36,6 +36,6 @@
 
 - [ ] 5.1 Build first start, sign-in, invitation, reset, device approval and recovery code screens in English and French; verify with browser tests on phone and desktop sizes, and with a password manager
 - [ ] 5.2 Build the members section with roles, shares, away status, invitations and members without a login; verify what a manager and another member can do
-- [ ] 5.3 Build the account section with profile, sign-in methods, devices and settings; verify that language and format follow the account to a second device, and that the display does not
+- [ ] 5.3 Build the account section with profile, sign-in methods, devices and settings; verify that language and format follow the account to a second device, and that the display does not; keep language, country and personal formats as one record, settle what the first sign-in on a device takes over and what "Same as device" means on a second device, and verify both
 - [ ] 5.4 Update the page "What this server knows" with what accounts reveal and the limits of the encryption, in English and French; verify each statement against a real data folder and log
 - [ ] 5.5 Check the whole change against the OWASP lists for authentication and session management; record each point and fix what is missing

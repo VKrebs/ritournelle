@@ -67,11 +67,15 @@
   --mark-offset: 8px;
   /* Less room than this for the sentence of a notice, and its button goes under it. */
   --sentence: 16rem;
+  /* The widest a list to choose from gets. */
+  --field: 20rem;
   /* The least a control measures, in both directions. */
   --touch: 44px;
   /* The drawing on the switch of the display, and the circle of a radio button. */
   --sign: 20px;
   --radio: 18px;
+  /* The width of the arrow of a list. */
+  --arrow: 8px;
   /* The widest a screen's content gets, and the room at its sides. */
   --width: 1240px;
   /* With the room that a phone on its side keeps for itself, at both sides for any direction. */

@@ -18,7 +18,7 @@ Everyone who uses the app SHALL be able to choose its language. Version 1 SHALL 
 - **THEN** it uses the first supported language from their browser, or English when none matches
 
 ### Requirement: Regional formats
-Dates, times, numbers and the first day of the week SHALL follow a regional format that people can choose separately from the language.
+Dates, times, numbers and the first day of the week SHALL follow a regional format that people can choose separately from the language. Choosing a country SHALL set all of them at once, and each SHALL then be changeable on its own.
 
 #### Scenario: English with French formats
 - **GIVEN** a person who chose English with the format of France
@@ -29,6 +29,16 @@ Dates, times, numbers and the first day of the week SHALL follow a regional form
 - **GIVEN** a person who chose English with the format of the United States
 - **WHEN** the app shows a date, a number and a week
 - **THEN** the month comes before the day, 1000.5 is written "1,000.5" and weeks start on Sunday
+
+#### Scenario: One personal choice
+- **GIVEN** a person with the format of Spain
+- **WHEN** they choose weeks that start on Sunday
+- **THEN** weeks start on Sunday, and dates, times and numbers stay as in Spain
+
+#### Scenario: Another country after a personal choice
+- **GIVEN** a person with the format of Spain and weeks that start on Sunday
+- **WHEN** they choose the format of France
+- **THEN** dates, times and numbers follow France, and weeks still start on Sunday
 
 ### Requirement: Correct plurals
 Texts containing a count SHALL use the plural rules of the chosen language.

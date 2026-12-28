@@ -1,0 +1,25 @@
+.formats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* A line to tap, as high as a control, with the browser's own mark. */
+.summary {
+  width: fit-content;
+  min-height: var(--touch);
+  padding-block: calc((var(--touch) - var(--size-4) * var(--leading-text)) / 2);
+  cursor: pointer;
+}
+
+.lists {
+  display: grid;
+  gap: var(--space-3) var(--space-5);
+  padding-block-start: var(--space-2);
+}
+
+@media (width >= 720px) {
+  .lists {
+    grid-template-columns: repeat(2, minmax(0, var(--field)));
+  }
+}

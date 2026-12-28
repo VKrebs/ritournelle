@@ -15,7 +15,7 @@
 
 ## 3. Today and logging
 
-- [ ] 3.1 Build Today with its heading, own chores and other members; verify counts from 0 to 10 in both languages, and folding with 3, 4 and 8 members
+- [ ] 3.1 Build Today with its heading, own chores and other members; verify counts from 0 to 10 in both languages, and folding with 3, 4 and 8 members; give the chalk colours a stronger value on the whiteboard and verify 3 to 1 for every strike and marker
 - [ ] 3.2 Build the line of rare chores for wide and narrow screens; verify overlapping names, an empty line and use without sight
 - [ ] 3.3 Add one-tap logging with Undo and tappable names; verify the 100-millisecond response on a mid-range phone, online and offline
 - [ ] 3.4 Add logging with details, later correction and repeating on purpose; verify each scenario, and that logging for two people takes two taps from Today

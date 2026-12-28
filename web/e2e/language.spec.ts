@@ -19,11 +19,12 @@ async function expectLanguage(page: Page, language: "en" | "fr") {
 // The build gives the French texts a file of their own, named after them.
 const frenchFile = /\/fr-[^/]*\.js$/;
 
+// Klingon stands for a language that the app does not have: any other may be contributed.
 for (const [locale, language] of [
   ["fr-FR", "fr"],
   ["fr-CA", "fr"],
   ["en-GB", "en"],
-  ["de-DE", "en"],
+  ["tlh", "en"],
 ] as const) {
   test.describe(`a browser in ${locale}`, () => {
     test.use({ locale });
@@ -39,16 +40,29 @@ for (const [locale, language] of [
 test("the first supported language wins", async ({ page }) => {
   // Playwright gives a browser one language only.
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, "languages", { get: () => ["de", "fr", "en"] });
+    Object.defineProperty(navigator, "languages", { get: () => ["tlh", "fr", "en"] });
   });
   await open(page);
   await expectLanguage(page, "fr");
 });
 
+test.describe("with a language chosen before", () => {
+  test.use({ locale: "en-US" });
+
+  test("the app opens in it, whatever the browser says", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("ritournelle.language", "fr"));
+    const files = await open(page);
+    await expectLanguage(page, "fr");
+    expect(files.filter((file) => frenchFile.test(file))).toHaveLength(1);
+  });
+});
+
 test.describe("when the French file cannot load", () => {
   test.use({ locale: "fr-FR" });
 
-  test("the app falls back to English", async ({ page }) => {
+  test("the app falls back to English, and does not load again by itself", async ({ page }) => {
+    let loads = 0;
+    page.on("load", () => (loads += 1));
     let refused = 0;
     await page.route(frenchFile, (route) => {
       refused += 1;
@@ -56,6 +70,9 @@ test.describe("when the French file cannot load", () => {
     });
     await open(page);
     await expectLanguage(page, "en");
+    // Long enough for another load, if the page wrongly asked for one.
+    await page.waitForTimeout(500);
     expect(refused).toBe(1);
+    expect(loads).toBe(1);
   });
 });

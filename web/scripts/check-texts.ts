@@ -1,10 +1,11 @@
-// Run by `lint-texts.ts`. Refuses languages that are incomplete or broken, and texts written in
-// the program code. Biome's `noJsxLiterals` refuses plain words between tags; attributes, and
+// Run by `lint-texts.ts`. Refuses languages that are incomplete or broken, texts written in the
+// program code, and dates and numbers formatted there, outside `formats.ts`. Biome's `noJsxLiterals` refuses plain words between tags; attributes, and
 // strings in `{…}` between tags, are refused here. Its `noStrings` option cannot do the latter: it
 // also refuses the name in `text("today.empty")`.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { type MessageFormatElement, TYPE } from "@formatjs/icu-messageformat-parser";
+import { type MessageFormatElement, parse, TYPE } from "@formatjs/icu-messageformat-parser";
+import { printAST } from "@formatjs/icu-messageformat-parser/printer.js";
 import { type ESTree, parseSync, Visitor } from "vite";
 import { readMessage } from "../src/format.ts";
 
@@ -21,16 +22,34 @@ const spoken = [
   "label",
 ];
 
+/** What of `Intl` writes dates and numbers for people, which only `formats.ts` may use. */
+const formatters = ["DateTimeFormat", "NumberFormat", "RelativeTimeFormat", "ListFormat"];
+/** The methods that do the same: not `toLocaleUpperCase`, which changes letters. */
+const formatting = /^toLocale(Date|Time)?String$/;
+
 /** The counts whose plural form every language file must have. */
 const counts = Array.from({ length: 1001 }, (_, count) => count);
 
-type Plural = { value: string; type: Intl.PluralRuleType; offset: number; forms: string[] };
+type Plural = {
+  value: string;
+  type: Intl.PluralRuleType;
+  offset: number;
+  forms: string[];
+  /** The forms that show the number, with `#`. */
+  numbered: string[];
+};
 
 /**
- * What a text is made of: the names of its values, its plural forms, and the runs of words that
- * people read, in every form.
+ * What a text is made of, in every form: the names of its values; those that are not plurals as they
+ * are written, such as `{day, date, short}`; its plurals; and the runs of words that people read.
  */
-type Message = { values: Set<string>; plurals: Plural[]; words: string[] };
+type Message = {
+  values: Set<string>;
+  /** The name of the value by what is written. */
+  written: Map<string, string>;
+  plurals: Plural[];
+  words: string[];
+};
 
 /** Every problem with the texts of this web folder, one line each. */
 export function findProblems(web: string): string[] {
@@ -62,6 +81,16 @@ function languageProblems(folder: string): string[] {
         for (const { value } of droppedPlurals(message, other)) {
           problems.push(`${file}: ${name} lacks a plural on {${value}}, which en.json has`);
         }
+        // `{n}` for `{n, number}` would show a number that is not written as in the country.
+        for (const problem of changedValues(message, other)) {
+          problems.push(`${file}: ${name} ${problem}`);
+        }
+        const language = file.slice(0, -".json".length);
+        for (const { value, form } of lostNumbers(message, other, language)) {
+          problems.push(
+            `${file}: ${name} lacks # in the form "${form}" of {${value}}, so the number is not shown`,
+          );
+        }
       }
     }
     for (const name of texts.keys()) {
@@ -92,6 +121,88 @@ function droppedPlurals(english: Message, other: Message): Plural[] {
   );
 }
 
+/** What differs in the kind or the form of the values that both texts have. */
+function changedValues(english: Message, other: Message): string[] {
+  const plural = (message: Message, name: string) =>
+    message.plurals.some(({ value }) => value === name);
+  const lacking = [...english.written].filter(
+    ([written, value]) =>
+      !other.written.has(written) &&
+      other.values.has(value) &&
+      // `#` in a plural writes the number too: `lostNumbers` looks for it.
+      !(isNumber(written, value) && plural(other, value)),
+  );
+  const added = [...other.written].filter(
+    ([written, value]) =>
+      !english.written.has(written) &&
+      english.values.has(value) &&
+      // Reported as a plural that is lacking.
+      !(plural(english, value) && !plural(other, value)),
+  );
+  return [
+    ...lacking.map(([written]) => `lacks ${written}`),
+    ...added.map(([written]) => `has ${written}, which en.json does not have`),
+  ];
+}
+
+/** Whether this is a value as it is, or as a number: what `#` in a plural can stand for. */
+function isNumber(written: string, value: string): boolean {
+  return written === `{${value}}` || written === `{${value}, number}`;
+}
+
+/**
+ * The plural forms of the other language that lack the number, although English shows it for one of
+ * their counts. A form for a single count may say it in words, as "a chore" does.
+ */
+function lostNumbers(
+  english: Message,
+  other: Message,
+  language: string,
+): { value: string; form: string }[] {
+  return other.plurals.flatMap((plural) => {
+    const used = counts.map((count) => formFor(plural, language, count));
+    // The text may still show the number beside this plural.
+    const beside = { ...other, plurals: other.plurals.filter((another) => another !== plural) };
+    const lost = (form: string) => {
+      const covered = counts.filter((count) => used[count] === form);
+      if (form.startsWith("=") || plural.numbered.includes(form) || covered.length === 1) {
+        return false;
+      }
+      // A form for none of these counts is for larger ones or for 1.5, as the English "other" is.
+      return (covered.length > 0 ? covered : [Number.POSITIVE_INFINITY]).some(
+        (count) =>
+          showsNumber(english, "en", plural, count) &&
+          !showsNumber(beside, language, plural, count),
+      );
+    };
+    return plural.forms.filter(lost).map((form) => ({ value: plural.value, form }));
+  });
+}
+
+/** Whether a text shows this count of what the plural is about, by itself or in a plural. */
+function showsNumber(
+  message: Message,
+  language: string,
+  { value, type }: Plural,
+  count: number,
+): boolean {
+  return (
+    [...message.written].some(([written, name]) => name === value && isNumber(written, name)) ||
+    message.plurals.some(
+      (plural) =>
+        plural.value === value &&
+        plural.type === type &&
+        plural.numbered.includes(formFor(plural, language, count)),
+    )
+  );
+}
+
+/** The form that a plural has for this count. */
+function formFor({ type, offset, forms }: Plural, language: string, count: number): string {
+  const form = new Intl.PluralRules(language, { type }).select(count - offset);
+  return [`=${count}`, form].find((name) => forms.includes(name)) ?? "other";
+}
+
 /** The texts of one file by name; a text that has a problem of its own is `undefined`. */
 function readLanguage(
   folder: string,
@@ -101,6 +212,17 @@ function readLanguage(
   const language = file.slice(0, -".json".length);
   if (!isLanguageCode(language)) {
     problems.push(`${file} is not named after a language code, such as es.json or pt-BR.json`);
+    return undefined;
+  }
+  // The app looks a language up by this name, such as `pt-BR` and not `pt-br`.
+  const [usual] = Intl.getCanonicalLocales(language);
+  if (usual !== language) {
+    problems.push(`${file} must be named ${usual}.json`);
+    return undefined;
+  }
+  if (directionOf(language) === "rtl") {
+    const name = new Intl.DisplayNames(["en"], { type: "language" }).of(language);
+    problems.push(`${file}: ${name} is written from right to left, which the app cannot show yet`);
     return undefined;
   }
   let texts: unknown;
@@ -133,6 +255,17 @@ function isLanguageCode(code: string): boolean {
   }
 }
 
+/** Whether a language is written from left to right, `ltr`, or from right to left, `rtl`. */
+function directionOf(language: string): string | undefined {
+  // Newer than the types that TypeScript has. Older versions of Node have it as a property.
+  type Direction = { direction: string };
+  const locale = new Intl.Locale(language) as Intl.Locale & {
+    getTextInfo?: () => Direction;
+    textInfo?: Direction;
+  };
+  return (locale.getTextInfo?.() ?? locale.textInfo)?.direction;
+}
+
 function readText(
   text: unknown,
   language: string,
@@ -143,9 +276,11 @@ function readText(
     problems.push(`${place} ${typeof text === "string" ? "is empty" : "is not a text"}`);
     return undefined;
   }
-  const message: Message = { values: new Set(), plurals: [], words: [] };
+  const message: Message = { values: new Set(), written: new Map(), plurals: [], words: [] };
   try {
-    collect(readMessage(text, language).getAst(), message);
+    readMessage(text, language);
+    // As it is written: what the app reads has `::jmm` replaced by the clock of the language.
+    collect(parse(text, { ignoreTag: true }), message);
   } catch (error) {
     problems.push(`${place} cannot be read: ${(error as Error).message}`);
     return undefined;
@@ -183,7 +318,14 @@ function collect(elements: MessageFormatElement[], message: Message): void {
         type: element.pluralType ?? "cardinal",
         offset: element.offset,
         forms: Object.keys(element.options),
+        numbered: Object.entries(element.options)
+          .filter(([, { value }]) => value.some((part) => part.type === TYPE.pound))
+          .map(([form]) => form),
       });
+    } else if (element.type === TYPE.select) {
+      message.written.set(`{${element.value}, select}`, element.value);
+    } else {
+      message.written.set(printAST([element]), element.value);
     }
     if (element.type === TYPE.plural || element.type === TYPE.select) {
       for (const option of Object.values(element.options)) {
@@ -209,7 +351,7 @@ function missingForms(plural: Plural, language: string): Set<string> {
 function codeProblems(web: string): string[] {
   const names = textNames(join(web, "src", "languages", "en.json"));
   return readdirSync(join(web, "src"), { recursive: true, encoding: "utf8" })
-    .filter((file) => file.endsWith(".tsx"))
+    .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
     .sort()
     .flatMap((file) => {
       const path = join(web, "src", file);
@@ -247,6 +389,20 @@ function fileProblems(name: string, source: string, names: Set<string>): string[
     }
   };
   new Visitor({
+    MemberExpression(node) {
+      // A type, such as `Intl.NumberFormatOptions`, is not a member expression.
+      if (name === "src/formats.ts" || node.property.type !== "Identifier") {
+        return;
+      }
+      const { object, property, start } = node;
+      if (object.type === "Identifier" && object.name === "Intl") {
+        if (formatters.includes(property.name)) {
+          found.push({ start, problem: `Intl.${property.name} belongs in formats.ts` });
+        }
+      } else if (formatting.test(property.name)) {
+        found.push({ start: property.start, problem: `${property.name} belongs in formats.ts` });
+      }
+    },
     JSXOpeningElement(node) {
       // A component of ours, such as `<Page>`, rather than an element of HTML.
       const component = node.name.type !== "JSXIdentifier" || /^[A-Z]/.test(node.name.name);

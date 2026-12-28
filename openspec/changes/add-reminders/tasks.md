@@ -6,7 +6,7 @@
 - [ ] 1.2 Create and store the server's notification keys, and include them in backups; verify that devices still receive notifications after a restore
 - [ ] 1.3 Prepare and encrypt summaries on devices for 60 days, and replace them after each sync; verify that the server cannot read them, that free days have none, and that members without notifications have none
 - [ ] 1.4 Add the timed job with its sending record; verify time zones, the change to summer time, a restart and a 3-hour delay using a simulated clock
-- [ ] 1.5 Send encrypted notifications and remove expired devices; verify against a test service
+- [ ] 1.5 Send encrypted notifications and remove expired devices; verify against a test service; keep the language and the formats where the service worker can read them, and verify a notification while the app is closed
 - [ ] 1.6 Build the settings with explanation, time, discreet mode, state per device and test; verify in English and French, including the iPhone guidance
 - [ ] 1.7 Update the page "What this server knows" for notifications and the calendar feed, in English and French; verify each statement with both turned on and off
 - [ ] 1.8 Receive a summary on a real iPhone, Android phone and computer; verify that each arrives once and opens Today
