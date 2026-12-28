@@ -1,18 +1,22 @@
 // Starts the service worker, which keeps the app on the device, and lets a newer build take over
 // while the app opens.
 
-// Asked while the page is still opening, Chrome may leave the new worker waiting for good, however
-// often it is asked again. A few hundredths of a second were enough to avoid it: this is far more.
+// Requests that reach the earlier worker just after the new one was asked to take over make Chrome
+// wait until that worker is idle, about half a minute. So the page asks once it has loaded, and its
+// own requests had a moment to finish.
 const settled = 500;
+// Later than this, a reload would surprise someone who is reading.
+const soon = 10_000;
 
 export function startOffline(): void {
   // The development server has no worker, and without HTTPS the browser offers none.
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) {
     return;
   }
-  // A reload loses what someone typed, so there is none once they have touched the app.
+  // A reload loses what someone typed, so there is none once they have used the app. Assistive
+  // technology and voice control may click or fill in without a key or a pointer.
   let used = false;
-  for (const type of ["pointerdown", "keydown"]) {
+  for (const type of ["pointerdown", "keydown", "click", "input"]) {
     window.addEventListener(type, () => (used = true), { capture: true, once: true });
   }
   // The app works without it, so a browser that refuses is not an error to show.
@@ -29,11 +33,15 @@ async function register(used: () => boolean): Promise<void> {
   navigator.serviceWorker.addEventListener(
     "controllerchange",
     () => {
-      if (!used()) {
+      // Counted from the start of the page.
+      if (!used() && performance.now() < soon) {
         window.location.reload();
       }
     },
     { once: true },
   );
+  if (document.readyState !== "complete") {
+    await new Promise((resolve) => window.addEventListener("load", resolve, { once: true }));
+  }
   window.setTimeout(() => waiting.postMessage("take over"), settled);
 }

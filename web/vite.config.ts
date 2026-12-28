@@ -3,8 +3,9 @@ import { join, resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { keptFiles } from "./scripts/kept-files.ts";
+import { screenList } from "./src/screen-list.ts";
 
-/** Puts into the built service worker the list of the files that it keeps. */
+/** Puts into the built service worker the files that it keeps and the addresses of the app. */
 function offlineList(): Plugin {
   let folder = "";
   return {
@@ -20,7 +21,8 @@ function offlineList(): Plugin {
       if (parts.length !== 2) {
         throw new Error("The service worker must name BUILD exactly once.");
       }
-      writeFileSync(worker, parts.join(JSON.stringify(keptFiles(folder))));
+      const addresses = screenList.map((screen) => screen.path);
+      writeFileSync(worker, parts.join(JSON.stringify({ ...keptFiles(folder), addresses })));
     },
   };
 }

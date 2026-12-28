@@ -163,7 +163,12 @@ test("the app opens when the server cannot be reached", async ({ page, build }) 
   await visit(page, build.url);
   await build.stop();
   const failed: string[] = [];
-  page.on("requestfailed", (request) => failed.push(request.url()));
+  // The worker's own tries to reach the server are expected to fail.
+  page.on("requestfailed", (request) => {
+    if (request.serviceWorker() === null) {
+      failed.push(request.url());
+    }
+  });
   for (const { path } of [...screenList, { path: "/?x=1" }, { path: "/nowhere" }]) {
     await page.goto(build.url + path);
     await expect(heading(page)).toBeVisible();
@@ -231,18 +236,39 @@ test("a new build is used at the next opening", async ({ page, context, build })
   expect(build.requests.filter(({ status }) => status >= 400)).toEqual([]);
 });
 
-// Chrome can leave a new worker waiting for good when it is asked too early. That does not happen
-// every time, so several builds are tried.
-test("every new build takes over at the next opening", async ({ page, build }) => {
-  test.slow();
+test("the new build is asked to take over only once the page has loaded", async ({
+  page,
+  build,
+}) => {
   await visitTwice(page, build.url);
-  for (const generation of [2, 3, 4, 5, 6, 7, 8]) {
-    build.upgrade();
-    await page.reload();
-    await newBuildWaits(page);
-    await page.reload();
-    await expect(page.getByText(textOfBuild(generation))).toBeVisible();
-  }
+  build.upgrade();
+  await page.reload();
+  await newBuildWaits(page);
+  // An image that the server does not answer yet keeps the page from having loaded.
+  const release = build.hold("/held-image");
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("asked") !== null) {
+      return;
+    }
+    document.addEventListener("DOMContentLoaded", () => {
+      document.body.append(Object.assign(new Image(), { src: "/held-image", alt: "" }));
+    });
+    const post = ServiceWorker.prototype.postMessage;
+    ServiceWorker.prototype.postMessage = function (...message) {
+      const [navigation] = performance.getEntriesByType("navigation");
+      const { loadEventStart } = navigation as PerformanceNavigationTiming;
+      const sinceLoad = loadEventStart === 0 ? -1 : performance.now() - loadEventStart;
+      sessionStorage.setItem("asked", String(sinceLoad));
+      (post as (...args: unknown[]) => void).apply(this, message);
+    };
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  // Well past the wait that follows the loading.
+  await expect.poll(() => page.evaluate(() => performance.now())).toBeGreaterThan(1500);
+  release();
+  await expect(page.getByText(nextText)).toBeVisible({ timeout: 40_000 });
+  const sinceLoad = Number(await page.evaluate(() => sessionStorage.getItem("asked")));
+  expect(sinceLoad).toBeGreaterThanOrEqual(500);
 });
 
 test("another open tab keeps working on the earlier build", async ({ page, context, build }) => {
@@ -266,39 +292,56 @@ test("another open tab keeps working on the earlier build", async ({ page, conte
   expect(await loads()).toBe(1);
 });
 
-test("a build does not reload what someone has started to use", async ({
-  page,
-  context,
-  build,
-}) => {
-  await visitTwice(page, build.url);
-  const loads = await countLoads(page);
-  // While the earlier worker still answers another tab, the new one cannot take over.
-  const release = build.hold("/held");
-  const other = await context.newPage();
-  await other.goto(build.url);
-  const held = other.evaluate(() => fetch("/held").then((response) => response.status));
-  build.upgrade();
-  await page.reload();
-  await newBuildWaits(page);
-  await page.addInitScript(() => {
-    const post = ServiceWorker.prototype.postMessage;
-    ServiceWorker.prototype.postMessage = function (...message) {
-      document.documentElement.dataset.asked = "";
-      (post as (...args: unknown[]) => void).apply(this, message);
-    };
+for (const [when, use] of [
+  ["a key was pressed", (page: Page) => page.keyboard.press("Tab")],
+  // Assistive technology and voice control can click and fill without a key or a pointer.
+  ["something was clicked", (page: Page) => page.evaluate(() => document.body.click())],
+  [
+    "something was filled in",
+    (page: Page) =>
+      page.evaluate(() => document.body.dispatchEvent(new Event("input", { bubbles: true }))),
+  ],
+  [
+    "it was opened long ago",
+    (page: Page) =>
+      page.evaluate(() => {
+        performance.now = () => 60_000;
+      }),
+  ],
+] as const) {
+  test(`a new build does not reload the page once ${when}`, async ({ page, context, build }) => {
+    await visitTwice(page, build.url);
+    const loads = await countLoads(page);
+    // While the earlier worker still answers another tab, the new one cannot take over.
+    const release = build.hold("/held");
+    const other = await context.newPage();
+    await other.goto(build.url);
+    const held = other.evaluate(() => fetch("/held").then((response) => response.status));
+    build.upgrade();
+    await page.reload();
+    await newBuildWaits(page);
+    await page.addInitScript(() => {
+      const post = ServiceWorker.prototype.postMessage;
+      ServiceWorker.prototype.postMessage = function (...message) {
+        document.documentElement.dataset.asked = "";
+        (post as (...args: unknown[]) => void).apply(this, message);
+      };
+    });
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-asked", "");
+    await use(page);
+    const before = await loads();
+    release();
+    await held;
+    await expect.poll(async () => (await worker(page)).waiting).toBe(false);
+    await expect.poll(async () => (await worker(page)).active).toBe("activated");
+    // Loading a page takes at least as long as the reload that must not happen.
+    await other.reload();
+    await expect(other.getByText(nextText)).toBeVisible();
+    await expect(page.getByText(nowText)).toBeVisible();
+    expect(await loads()).toBe(before);
   });
-  await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-asked", "");
-  await page.keyboard.press("Tab");
-  const before = await loads();
-  release();
-  await held;
-  await expect.poll(async () => (await worker(page)).waiting).toBe(false);
-  await expect.poll(async () => (await worker(page)).active).toBe("activated");
-  await expect(page.getByText(nowText)).toBeVisible();
-  expect(await loads()).toBe(before);
-});
+}
 
 for (const [how, path] of [
   ["missing", "/assets/rules-build2.wasm"],
@@ -328,6 +371,119 @@ for (const [how, path] of [
   });
 }
 
+test("each address of the app opens from the device", async ({ page, build }) => {
+  await visitTwice(page, build.url);
+  const before = build.requests.length;
+  for (const { path } of screenList) {
+    const slash = path === "/" ? path : `${path}/`;
+    for (const address of [path, slash, `${slash}?from=bookmark`]) {
+      await page.goto(build.url + address);
+      await expect(heading(page)).toBeVisible();
+    }
+  }
+  const pages = screenList.flatMap(({ path }) => [path, `${path}/`]);
+  expect(build.requests.slice(before).filter(({ path }) => pages.includes(path))).toEqual([]);
+});
+
+// A proxy with a login of its own sends the browser back to an address that only it knows.
+test("an address of a proxy reaches the server", async ({ page, context, build }) => {
+  await visitTwice(page, build.url);
+  build.login("/cdn-cgi/access/authorized", "/calendar", "session=new");
+  await page.goto(`${build.url}/cdn-cgi/access/authorized?code=1`);
+  await expect(heading(page)).toHaveText("Calendar");
+  expect(page.url()).toBe(`${build.url}/calendar`);
+  expect(await context.cookies()).toMatchObject([{ name: "session", value: "new" }]);
+});
+
+/** The addresses of the files that are kept on the device. */
+function keptFiles(page: Page) {
+  return page.evaluate(async () => {
+    const urls: string[] = [];
+    for (const name of await caches.keys()) {
+      for (const request of await (await caches.open(name)).keys()) {
+        urls.push(new URL(request.url).pathname);
+      }
+    }
+    return urls;
+  });
+}
+
+/** Removes one kept file, as a browser short of room might, and gives its address. */
+async function lose(page: Page, file: RegExp): Promise<string> {
+  const url = (await keptFiles(page)).find((kept) => file.test(kept));
+  if (url === undefined) {
+    throw new Error(`Nothing like ${file} is kept.`);
+  }
+  await page.evaluate(async (url) => {
+    for (const name of await caches.keys()) {
+      await (await caches.open(name)).delete(url);
+    }
+  }, url);
+  return url;
+}
+
+/** Empties the browser's ordinary cache, which could answer in place of the worker's. */
+async function emptyOrdinaryCache(page: Page) {
+  const session = await page.context().newCDPSession(page);
+  await session.send("Network.clearBrowserCache");
+}
+
+for (const [what, file] of [
+  ["script", /^\/assets\/index-.*\.js$/],
+  ["page", /^\/index\.html$/],
+] as const) {
+  test(`a lost ${what} is kept again`, async ({ page, build }) => {
+    await visitTwice(page, build.url);
+    const url = await lose(page, file);
+    await emptyOrdinaryCache(page);
+    await page.reload();
+    await expect(heading(page)).toBeVisible();
+    await expect.poll(() => keptFiles(page)).toContain(url);
+    await build.stop();
+    await emptyOrdinaryCache(page);
+    await page.reload();
+    await expect(heading(page)).toBeVisible();
+  });
+}
+
+test("a copy that lost a file which the server no longer has is given up", async ({
+  page,
+  build,
+}) => {
+  await visitTwice(page, build.url);
+  const [earlier] = (await worker(page)).caches;
+  await lose(page, /^\/assets\/index-.*\.js$/);
+  build.upgrade();
+  await emptyOrdinaryCache(page);
+  // The kept page names a script that is nowhere any more.
+  await page.reload();
+  const keptPage = () =>
+    page.evaluate(
+      async (cacheName) => Boolean(await caches.match("/index.html", { cacheName })),
+      earlier ?? "",
+    );
+  await expect.poll(keptPage).toBe(false);
+  await page.reload();
+  await expect(page.getByText(nextText)).toBeVisible();
+  // The new build is then kept as usual: installed, and used from the next opening on.
+  const others = async () => (await worker(page)).caches.filter((name) => name !== earlier);
+  await expect.poll(others).toHaveLength(1);
+  await expect.poll(async () => (await worker(page)).installing).toBe(false);
+  await page.reload();
+  // The takeover reloads the page, which can cut off a question asked of it.
+  const state = () => worker(page).catch(() => undefined);
+  await expect.poll(state, { timeout: 40_000 }).toMatchObject({
+    active: "activated",
+    waiting: false,
+    installing: false,
+    caches: [expect.not.stringContaining(earlier ?? "")],
+  });
+  await build.stop();
+  await emptyOrdinaryCache(page);
+  await page.reload();
+  await expect(page.getByText(nextText)).toBeVisible();
+});
+
 test("a typeface for another alphabet is kept when first used", async ({ page, build }) => {
   await visitTwice(page, build.url);
   const asked = () => build.requests.filter(({ path }) => path.includes("inter-latin-ext")).length;
@@ -355,6 +511,24 @@ test("answers of the server's own interface are never kept", async ({ page, buil
   await page.goto(build.url);
   await build.stop();
   await expect(ask()).rejects.toThrow("Failed to fetch");
+});
+
+test("the app works when the worker has no room to keep it", async ({ page, context, build }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const session = await context.newCDPSession(page);
+  await session.send("Storage.overrideQuotaForOrigin", { origin: build.url, quotaSize: 1000 });
+  await page.goto(build.url);
+  await expect(heading(page)).toHaveText("Today");
+  // The installation fetches the files, cannot keep them, and leaves nothing behind.
+  await expect
+    .poll(() => build.requests.some(({ path }) => path === "/icons/icon-512.png"))
+    .toBe(true);
+  await expect.poll(() => worker(page)).toMatchObject({ caches: [], installing: false });
+  expect((await worker(page)).active).toBeUndefined();
+  await page.reload();
+  await expect(heading(page)).toHaveText("Today");
+  expect(errors).toEqual([]);
 });
 
 test("the app works when the browser refuses a service worker", async ({ page }) => {

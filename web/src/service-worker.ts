@@ -3,14 +3,22 @@
 export {};
 
 declare const self: ServiceWorkerGlobalScope;
-/** The files of this build, each with what its content must be, and the version they give. */
-declare const BUILD: { version: string; files: { url: string; integrity: string }[] };
+/**
+ * The files of this build, each with what its content must be, the version they give, and the
+ * addresses of the app.
+ */
+declare const BUILD: {
+  version: string;
+  files: { url: string; integrity: string }[];
+  addresses: string[];
+};
 
 const prefix = "ritournelle-";
-const { version, files } = BUILD;
+const { version, files, addresses } = BUILD;
 /** Each version has a cache of its own, so that the files of two builds never mix. */
 const name = prefix + version;
-const paths = new Set(files.map((file) => file.url));
+const listed = new Map(files.map((file) => [file.url, file.integrity]));
+const screens = new Set(addresses);
 
 self.addEventListener("install", (event) => event.waitUntil(keep()));
 self.addEventListener("activate", (event) => event.waitUntil(forgetOthers()));
@@ -57,14 +65,19 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || origin !== self.location.origin || isApi) {
     return;
   }
-  // Opening any address of the app gives the page. A file opened in a tab is itself.
-  const isAddress =
-    request.mode === "navigate" && !paths.has(pathname) && !pathname.startsWith("/assets/");
-  event.respondWith(answer(request, isAddress ? "/index.html" : pathname));
+  if (request.mode === "navigate" && !listed.has(pathname)) {
+    // Opening an address of the app gives the page, with or without a slash at its end. Any other
+    // may belong to a proxy in front of the app, such as the way back from its login.
+    const page = () => answer(event, "/index.html");
+    const own = screens.has(pathname.replace(/(?<=.)\/$/, ""));
+    event.respondWith(own ? page() : fetch(request).catch(page));
+    return;
+  }
+  event.respondWith(answer(event, pathname));
 });
 
 /** The file from the device, or else from the server. A path carries no `?…`, which is ignored. */
-async function answer(request: Request, path: string): Promise<Response> {
+async function answer(event: FetchEvent, path: string): Promise<Response> {
   // The browser may refuse its storage at any time: then the server answers. `Vary` is ignored,
   // as the server or a proxy in front of it may send one, and there is one file per path.
   const options = { cacheName: name, ignoreVary: true };
@@ -72,9 +85,12 @@ async function answer(request: Request, path: string): Promise<Response> {
   if (kept) {
     return kept;
   }
-  const response = await fetch(request);
-  // The typefaces of other alphabets are not in the list: they are kept when first used.
-  if (response.ok && path.startsWith("/assets/") && path.endsWith(".woff2")) {
+  const response = await fetch(event.request);
+  const integrity = listed.get(path);
+  if (integrity !== undefined) {
+    event.waitUntil(restore(path, integrity, response.status).catch(() => {}));
+  } else if (response.ok && path.startsWith("/assets/") && path.endsWith(".woff2")) {
+    // The typefaces of other alphabets are not in the list: they are kept when first used.
     const copy = response.clone();
     await caches
       .open(name)
@@ -82,4 +98,16 @@ async function answer(request: Request, path: string): Promise<Response> {
       .catch(() => {});
   }
   return response;
+}
+
+/** Makes good a file of this build that the device lost, given what the server answered. */
+async function restore(path: string, integrity: string, status: number): Promise<void> {
+  if (status === 404) {
+    // The server has another build now. Without this copy, the next opening takes all from there.
+    await caches.delete(name);
+  } else if (status === 200) {
+    // Only the content of this build passes, so another build never gets in, even into a cache
+    // that was given up or lost as a whole.
+    await (await caches.open(name)).add(new Request(path, { integrity }));
+  }
 }

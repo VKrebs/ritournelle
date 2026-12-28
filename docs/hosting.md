@@ -146,6 +146,7 @@ For a proxy in another container on this machine, publish no port. Put both on o
 **4. Set up your proxy.** It passes requests to `127.0.0.1:8080`, to port 8080 of the home network address, or to `ritournelle:8080` for a proxy in a container. Then open `https://` followed by your address.
 
 - It serves HTTPS.
+- It does not ask for a login of its own in front of the app: that is not supported yet.
 - It gives Ritournelle an address of its own, not a folder such as `/chores` of another site.
 - It closes an idle connection to Ritournelle after less than 10 seconds. Ritournelle closes it at 10 seconds, and a proxy that still uses it then shows errors.
 - If you want the same privacy as with Caddy here, it keeps no access log, the list of who asked for what.
@@ -264,7 +265,7 @@ Build and start:
 
     docker compose up --detach --build --wait
 
-A device that has used Ritournelle before shows the new version from the second time it is opened: the first time, it shows the version that it kept, and fetches the new one.
+A device that has used Ritournelle before shows the new version from the second time it is opened: the first time, it shows the version that it kept, and fetches the new one. An installed app must be closed completely, not only left, and opened again.
 
 When a new version changes the form of the data, the server first saves a copy named `before-upgrade-…`, then upgrades. If the upgrade fails, the data stays as it was. These show what happened, also when the start fails for another reason:
 

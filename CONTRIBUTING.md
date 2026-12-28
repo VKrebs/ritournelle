@@ -128,6 +128,10 @@ Then `className={styles.title}` uses the class `.title` of that file. A property
 
 The look checks read that list, so the new screen is checked without anything else to do.
 
+## The service worker
+
+`web/src/service-worker.ts` keeps the page on the devices. A browser that has it looks for a newer one at the same address, so `/service-worker.js` must never disappear or change: a device would keep the old worker, and its old copy of the app. To remove the worker, ship one at that address which takes over at once, deletes the caches and unregisters itself.
+
 ## Rules of the project
 
 - **Texts only in translation files.** Every text that people see or hear from a screen reader is there, in English and French, never in the code. [How to add a text](#how-to-add-a-text).

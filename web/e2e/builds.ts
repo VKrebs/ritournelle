@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { keptFiles } from "../scripts/kept-files.ts";
+import { screenList } from "../src/screen-list.ts";
 
 const dist = join(import.meta.dirname, "..", "dist");
 
@@ -22,6 +23,10 @@ const types: Record<string, string> = {
 
 /** What Today says in the copy after so many upgrades. */
 export const textOfBuild = (build: number) => (build === 1 ? "No chores yet." : `Build ${build}.`);
+
+/** What the build puts into the worker, as `vite.config.ts` writes it. */
+const workerData = (folder: string) =>
+  JSON.stringify({ ...keptFiles(folder), addresses: screenList.map((screen) => screen.path) });
 
 /** Changes the copy as an upgrade does: files with new names, and the earlier ones gone. */
 function upgrade(folder: string, build: number): void {
@@ -44,7 +49,7 @@ function upgrade(folder: string, build: number): void {
   const rules = find(/\.wasm$/);
   const nextScript = `index-build${build}.js`;
   const nextRules = `rules-build${build}.wasm`;
-  const earlierList = JSON.stringify(keptFiles(folder));
+  const earlierList = workerData(folder);
   let code = read(`assets/${script}`);
   code = change(code, textOfBuild(build - 1), textOfBuild(build));
   code = change(code, rules, nextRules);
@@ -54,7 +59,7 @@ function upgrade(folder: string, build: number): void {
   rmSync(join(assets, script));
   rmSync(join(assets, rules));
   // The worker of the next build keeps the files of the next build.
-  const worker = change(read("service-worker.js"), earlierList, JSON.stringify(keptFiles(folder)));
+  const worker = change(read("service-worker.js"), earlierList, workerData(folder));
   writeFileSync(join(folder, "service-worker.js"), worker);
 }
 
@@ -66,6 +71,7 @@ export async function serveCopy() {
   const faults = new Map<string, "missing" | "different">();
   const held = new Map<string, Promise<void>>();
   let delay = 0;
+  const logins = new Map<string, { to: string; cookie: string }>();
   let builds = 1;
 
   const server = createServer(async (request, response) => {
@@ -81,6 +87,12 @@ export async function serveCopy() {
     };
     if (path === "/api/health") {
       return answer(200, "application/json", '{"status":"ok"}');
+    }
+    const login = logins.get(path);
+    if (login !== undefined) {
+      requests.push({ path, status: 302 });
+      response.writeHead(302, { location: login.to, "set-cookie": `${login.cookie}; Path=/` });
+      return response.end();
     }
     if (faults.get(path) === "missing") {
       return answer(500, "text/plain", "Broken.");
@@ -118,6 +130,8 @@ export async function serveCopy() {
     /** From now on, this file is answered with an error, or with other content. */
     spoil: (path: string, how: "missing" | "different") => faults.set(path, how),
     mend: () => faults.clear(),
+    /** An address of a proxy in front of the app: it sets a cookie, and sends the browser on. */
+    login: (path: string, to: string, cookie: string) => logins.set(path, { to, cookie }),
     /** Every answer from now on takes this long. */
     slowDown: (milliseconds: number) => {
       delay = milliseconds;
