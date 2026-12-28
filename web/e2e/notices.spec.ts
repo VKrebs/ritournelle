@@ -259,6 +259,7 @@ for (const locale of ["en-US", "fr-FR"] as const) {
 // The words do not change what is checked, so one language is enough.
 for (const colorScheme of ["light", "dark"] as const) {
   test(`the hint has no accessibility fault, ${colorScheme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
     await page.emulateMedia({ colorScheme });
     await appleSays(page, false);
     await page.goto("/");
