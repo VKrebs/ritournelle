@@ -45,6 +45,11 @@ enum Command {
         // lines may then hold request content, which whoever set it asked for.
         #[arg(long, env = "RITOURNELLE_LOG", default_value = "info")]
         log: String,
+        /// The address of the source of this program, which the app links to.
+        /// Name yours if you offer a changed version, as the licence asks. By
+        /// default, the project's own.
+        #[arg(long, env = "RITOURNELLE_SOURCE")]
+        source: Option<String>,
     },
     /// Succeed if the server answers and can read its data.
     Health {
@@ -108,10 +113,16 @@ struct Listen {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Serve { data, listen, log } => {
+        Command::Serve {
+            data,
+            listen,
+            log,
+            source,
+        } => {
             // Before the data is opened, which may log an upgrade.
             log::start(&log)?;
-            web::serve(listen.listen, Storage::open(&data.data)?)
+            let source = web::source(source)?;
+            web::serve(listen.listen, Storage::open(&data.data)?, &source)
         }
         Command::Health { listen } => health::check(listen.listen),
         Command::Backup { data, file } => back_up(&data.data, &file),

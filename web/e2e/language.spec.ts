@@ -5,7 +5,7 @@ async function open(page: Page): Promise<string[]> {
   const files: string[] = [];
   page.on("request", (request) => files.push(new URL(request.url()).pathname));
   await page.route("**/*.wasm", (route) => route.abort());
-  await page.goto("/household");
+  await page.goto("/about");
   return files;
 }
 

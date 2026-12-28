@@ -20,12 +20,12 @@
 
 ## 3. Interface shell
 
-- [ ] 3.1 Load English and French texts from one file per language, with plural rules, and refuse missing translations and hard-coded texts with automated checks; verify counts of 0, 1 and 2 in both languages, and that each check fails on a deliberate mistake
-- [ ] 3.2 Define the design tokens from design.md for blackboard and whiteboard, serve both typefaces from the app, and give each component its own style file; verify contrast, typefaces and text sizes, and that a style outside these rules is refused
-- [ ] 3.3 Build navigation for the five areas; verify keyboard use and 360-pixel layout with browser tests
-- [ ] 3.4 Add the display switch with "Same as device"; verify that the choice survives reopening and that the first paint already uses it
-- [ ] 3.5 Make the app installable and cache its files; verify that it opens in under 2 seconds with the network slowed
-- [ ] 3.6 Add installation guidance for iPhone, the HTTP warning, the About section and the page "What this server knows"; verify each with a browser test
+- [x] 3.1 Load English and French texts from one file per language, with plural rules, and refuse missing translations and hard-coded texts with automated checks; verify counts of 0, 1 and 2 in both languages, and that each check fails on a deliberate mistake
+- [x] 3.2 Define the design tokens from design.md for blackboard and whiteboard, serve both typefaces from the app, and give each component its own style file; verify contrast, typefaces and text sizes, and that a style outside these rules is refused
+- [x] 3.3 Build navigation for the five areas; verify keyboard use and 360-pixel layout with browser tests
+- [x] 3.4 Add the display switch with "Same as device"; verify that the choice survives reopening and that the first paint already uses it
+- [x] 3.5 Make the app installable and cache its files; verify that it opens in under 2 seconds with the network slowed
+- [x] 3.6 Add installation guidance for iPhone, the HTTP warning, the About section and the page "What this server knows"; verify each with a browser test
 
 ## 4. Localization
 

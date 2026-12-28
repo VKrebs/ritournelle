@@ -14,8 +14,8 @@ test("the page contacts only its own server, and nothing is blocked", async ({ p
     await page.goto(path, { waitUntil: "networkidle" });
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   }
-  // The shared rules are the last thing Household loads.
-  await page.goto("/household");
+  // The shared rules are the last thing About loads.
+  await page.goto("/about");
   await expect(page.getByTestId("core-version")).toHaveText(/^\d/);
   expect([...hosts]).toEqual(["localhost:4179"]);
   expect(blocked).toEqual([]);

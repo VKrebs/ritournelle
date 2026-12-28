@@ -1,12 +1,14 @@
 import { useEffect, useRef } from "react";
 import { useAddress } from "../address";
 import { type Text, useText } from "../language";
+import { focusHeading } from "../parts/Page";
 import { productName } from "../product";
 import { screens } from "../screens";
 import { Missing } from "../screens/Missing";
 import { DisplaySwitch } from "./DisplaySwitch";
 import { Header } from "./Header";
 import { Navigation } from "./Navigation";
+import { Notices } from "./Notices";
 import styles from "./Shell.module.css";
 
 /** Names the tab after the screen. The start page, `null`, has the name of the product alone. */
@@ -32,7 +34,7 @@ export function Shell() {
     if (shown.current !== address) {
       shown.current = address;
       // Back and Forward keep the place that the browser returns to.
-      document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
+      focusHeading({ preventScroll: true });
     }
   }, [address]);
 
@@ -47,6 +49,7 @@ export function Shell() {
           </span>
         </div>
       </div>
+      <Notices />
       <Screen />
     </div>
   );

@@ -9,4 +9,6 @@ export const screenList = [
   { path: "/history", title: "history.title", area: true },
   { path: "/chores", title: "chores.title", area: true },
   { path: "/household", title: "household.title", area: true },
+  { path: "/about", title: "about.title" },
+  { path: "/server-knows", title: "serverKnows.title" },
 ] as const satisfies readonly { path: string; title: TextName; area?: true }[];

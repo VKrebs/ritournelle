@@ -163,9 +163,10 @@ test("the app opens when the server cannot be reached", async ({ page, build }) 
   await visit(page, build.url);
   await build.stop();
   const failed: string[] = [];
-  // The worker's own tries to reach the server are expected to fail.
+  // The worker's own tries to reach the server are expected to fail, and About asks it for the
+  // address of the source.
   page.on("requestfailed", (request) => {
-    if (request.serviceWorker() === null) {
+    if (request.serviceWorker() === null && !request.url().endsWith("/api/about")) {
       failed.push(request.url());
     }
   });
@@ -173,7 +174,7 @@ test("the app opens when the server cannot be reached", async ({ page, build }) 
     await page.goto(build.url + path);
     await expect(heading(page)).toBeVisible();
   }
-  await page.goto(`${build.url}/household`);
+  await page.goto(`${build.url}/about`);
   await expect(page.getByTestId("core-version")).toHaveText(/^\d/);
   await page.evaluate(() => document.fonts.ready);
   expect(failed).toEqual([]);
@@ -288,6 +289,7 @@ test("another open tab keeps working on the earlier build", async ({ page, conte
   const session = await context.newCDPSession(other);
   await session.send("Network.clearBrowserCache");
   await other.getByRole("navigation").getByRole("link", { name: "Household" }).click();
+  await other.getByRole("main").getByRole("link", { name: "About" }).click();
   await expect(other.getByTestId("core-version")).toHaveText(/^\d/);
   expect(await loads()).toBe(1);
 });

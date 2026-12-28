@@ -1,0 +1,222 @@
+// The two notices: the warning about an address without HTTPS, and how to install on an iPhone.
+import AxeBuilder from "@axe-core/playwright";
+import { test as base, chromium, expect, type Page } from "@playwright/test";
+
+const words = {
+  "en-US": {
+    warning:
+      "This address is not protected by HTTPS. Passkeys, notifications and offline use will not work. The person who runs this server can turn HTTPS on.",
+    hint: 'Keep Ritournelle at hand: open the Share menu, then choose "Add to Home Screen".',
+    close: "Close",
+    warningName: "Warning",
+    hintName: "Installation",
+    calendar: "Calendar",
+    today: "Today",
+  },
+  "fr-FR": {
+    warning:
+      "Cette adresse n’est pas protégée par HTTPS. Les clés d’accès, les notifications et l’utilisation hors ligne ne fonctionneront pas. La personne qui gère ce serveur peut activer HTTPS.",
+    hint: "Gardez Ritournelle à portée de main : ouvrez le menu Partager, puis choisissez « Sur l’écran d’accueil ».",
+    close: "Fermer",
+    warningName: "Avertissement",
+    hintName: "Installation",
+    calendar: "Calendrier",
+    today: "Aujourd’hui",
+  },
+} as const;
+
+const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+const link = (page: Page, name: string) =>
+  page.getByRole("navigation").getByRole("link", { name, exact: true });
+
+/** Makes the browser say what Apple's says: whether the app was opened from the Home Screen. */
+const appleSays = (page: Page, standalone: boolean) =>
+  page.addInitScript((value) => {
+    Object.defineProperty(navigator, "standalone", { get: () => value });
+  }, standalone);
+
+/** A browser that reaches this server under a name that is not this machine's, over plain HTTP. */
+const test = base.extend<{ insecure: (locale?: keyof typeof words) => Promise<Page> }>({
+  insecure: async ({ baseURL }, use) => {
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME_PATH,
+      args: ["--host-resolver-rules=MAP ritournelle.test 127.0.0.1", "--no-proxy-server"],
+    });
+    await use(async (locale = "en-US") => {
+      const context = await browser.newContext({
+        baseURL: `http://ritournelle.test:${new URL(baseURL ?? "").port}`,
+        locale,
+        serviceWorkers: "block",
+        viewport: { width: 360, height: 800 },
+      });
+      return context.newPage();
+    });
+    await browser.close();
+  },
+});
+
+/** The notice lies between the header and the screen, and the navigation is clear of it. */
+async function expectInTheFlow(page: Page, name: string) {
+  const boxes = await Promise.all(
+    [
+      page.getByRole("banner"),
+      page.getByRole("region", { name }),
+      heading(page),
+      page.getByRole("navigation"),
+    ].map((part) => part.boundingBox()),
+  );
+  const [header, notice, title, navigation] = boxes.map((box) => {
+    if (box === null) {
+      throw new Error("A part of the page is not shown.");
+    }
+    return { top: box.y, bottom: box.y + box.height };
+  }) as { top: number; bottom: number }[] as [
+    { top: number; bottom: number },
+    { top: number; bottom: number },
+    { top: number; bottom: number },
+    { top: number; bottom: number },
+  ];
+  expect(notice.top).toBeGreaterThanOrEqual(header.bottom);
+  expect(notice.bottom).toBeLessThanOrEqual(title.top);
+  expect(notice.bottom).toBeLessThanOrEqual(navigation.top);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+}
+
+/** The button of a notice is a target large enough for a finger. */
+async function expectTarget(page: Page, close: string) {
+  const box = await page.getByRole("button", { name: close, exact: true }).boundingBox();
+  expect(box?.width).toBeGreaterThanOrEqual(44);
+  expect(box?.height).toBeGreaterThanOrEqual(44);
+}
+
+test("the app warns when it is reached without HTTPS", async ({ insecure }) => {
+  const page = await insecure();
+  const words_ = words["en-US"];
+  await page.goto("/");
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
+  const warning = page.getByRole("region", { name: words_.warningName });
+  await expect(warning).toContainText(words_.warning);
+  // It stays on every screen until it is closed.
+  await link(page, words_.calendar).click();
+  await expect(warning).toContainText(words_.warning);
+
+  await warning.getByRole("button", { name: words_.close }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(heading(page)).toBeFocused();
+  await link(page, words_.today).click();
+  await expect(heading(page)).toHaveText(words_.today);
+  await expect(warning).toHaveCount(0);
+  // Closing it is kept nowhere.
+  expect(await page.evaluate(() => ({ ...localStorage, ...sessionStorage }))).toEqual({});
+
+  await page.reload();
+  await expect(warning).toContainText(words_.warning);
+});
+
+test("without HTTPS, an iPhone shows the warning alone", async ({ insecure }) => {
+  const page = await insecure();
+  await appleSays(page, false);
+  await page.goto("/");
+  await expect(page.getByText(words["en-US"].warning)).toBeVisible();
+  await expect(page.getByText(words["en-US"].hint)).toHaveCount(0);
+  // Not even once the warning is gone: an app installed from here would not work offline.
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("region")).toHaveCount(0);
+});
+
+test("no warning on localhost", async ({ page }) => {
+  await page.goto("/");
+  await expect(heading(page)).toBeVisible();
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(true);
+  await expect(page.getByText(words["en-US"].warning)).toHaveCount(0);
+});
+
+test("an iPhone shows how to install, until told not to", async ({ page, context }) => {
+  await appleSays(page, false);
+  await page.goto("/");
+  const hint = page.getByRole("region", { name: "Installation" });
+  await expect(hint).toContainText(words["en-US"].hint);
+
+  await hint.getByRole("button", { name: "Close" }).click();
+  await expect(hint).toHaveCount(0);
+  await expect(heading(page)).toBeFocused();
+
+  await page.reload();
+  await expect(heading(page)).toBeVisible();
+  await expect(hint).toHaveCount(0);
+  const reopened = await context.newPage();
+  await appleSays(reopened, false);
+  await reopened.goto("/");
+  await expect(heading(reopened)).toBeVisible();
+  await expect(reopened.getByText(words["en-US"].hint)).toHaveCount(0);
+  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([
+    "ritournelle.install-hint",
+  ]);
+});
+
+test("the hint closes also when the browser refuses its storage", async ({ page }) => {
+  await appleSays(page, false);
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Full.", "QuotaExceededError");
+    };
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("region")).toHaveCount(0);
+});
+
+for (const [what, standalone] of [
+  ["an installed app", true],
+  ["another browser", undefined],
+] as const) {
+  test(`${what} shows no hint`, async ({ page }) => {
+    if (standalone !== undefined) {
+      await appleSays(page, standalone);
+    }
+    await page.goto("/");
+    await expect(heading(page)).toBeVisible();
+    expect(await page.evaluate(() => "standalone" in navigator)).toBe(standalone !== undefined);
+    await expect(page.getByText(words["en-US"].hint)).toHaveCount(0);
+  });
+}
+
+// One at a time, as the two never show together.
+for (const locale of ["en-US", "fr-FR"] as const) {
+  const { warning, hint, warningName, hintName, close } = words[locale];
+
+  test(`the warning covers neither the screen nor the navigation, ${locale}`, async ({
+    insecure,
+  }) => {
+    const page = await insecure(locale);
+    await page.goto("/");
+    await expect(page.getByRole("region", { name: warningName })).toContainText(warning);
+    await expectInTheFlow(page, warningName);
+    await expectTarget(page, close);
+  });
+
+  test.describe(`in ${locale}`, () => {
+    test.use({ locale, viewport: { width: 360, height: 800 } });
+
+    test("the hint covers neither the screen nor the navigation", async ({ page }) => {
+      await appleSays(page, false);
+      await page.goto("/");
+      await expect(page.getByRole("region", { name: hintName })).toContainText(hint);
+      await expectInTheFlow(page, hintName);
+      await expectTarget(page, close);
+    });
+
+    for (const colorScheme of ["light", "dark"] as const) {
+      test(`the hint has no accessibility fault, ${colorScheme}`, async ({ page }) => {
+        await page.emulateMedia({ colorScheme });
+        await appleSays(page, false);
+        await page.goto("/");
+        await expect(page.getByText(hint)).toBeVisible();
+        const { violations } = await new AxeBuilder({ page })
+          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+          .analyze();
+        expect(violations).toEqual([]);
+      });
+    }
+  });
+}

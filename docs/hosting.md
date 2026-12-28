@@ -2,7 +2,7 @@
 
 <!-- .github/workflows/checks.yml runs some of these commands word for word. -->
 
-Ritournelle is young. Today it shows one page with its version, and nothing more: there are no accounts and no chores yet. Installing it is only useful for trying it.
+Ritournelle is young. Today its screens are still empty: there are no accounts and no chores yet. Installing it is only useful for trying it.
 
 This guide is for a home server, a NAS or a small rented server, and for someone who has used Docker once. Type each command in a terminal on that machine. The installation makes a folder `ritournelle`; type all later commands in it. On Linux or a NAS, if Docker answers `permission denied`, put `sudo` before `docker`, or add your user to the group `docker` (which gives that user full control of the machine).
 
@@ -53,7 +53,7 @@ Build and start. The first time takes several minutes:
 
     docker compose up --detach --build --wait
 
-Then open `https://` followed by your address in a browser. You see the name Ritournelle and a version number. The certificate can take a minute.
+Then open `https://` followed by your address in a browser. You see the name Ritournelle and the screen Today. **About**, which **Household** links to, shows the version. The certificate can take a minute.
 
 If the command ends with an error, these show what happened:
 
@@ -359,8 +359,13 @@ Settings are lines in `.env`. After a change, run `docker compose up --detach --
 | `DOMAIN` | The address where people reach your server | none, you must give it |
 | `RITOURNELLE_BACKUP_PASSPHRASE` | Protects backups and opens them | none: backups are not protected |
 | `RITOURNELLE_LOG` | How much the server writes in its log: `error`, `warn`, `info`, `debug`, `trace` or `off` | `info` |
+| `RITOURNELLE_SOURCE` | The address of the source code, which **About** links to. It starts with `https://` or `http://` | the project's own |
 
 Two more settings exist in the program: `RITOURNELLE_DATA`, the folder of the data, set to `/data` by the image, and `RITOURNELLE_LISTEN`, the address and port that the server answers on, set to `0.0.0.0:8080` (every address of the container) by the image. With Docker Compose, leave them as they are; lines for them in `.env` have no effect.
+
+### If you changed Ritournelle
+
+Ritournelle is under the GNU Affero General Public License, version 3. If you offer a changed version to others over a network, the licence asks you to offer them its source code. Publish it, and set `RITOURNELLE_SOURCE` in `.env` to its address, so that **About** links to yours.
 
 ## The log
 

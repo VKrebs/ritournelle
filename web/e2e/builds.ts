@@ -88,6 +88,9 @@ export async function serveCopy() {
     if (path === "/api/health") {
       return answer(200, "application/json", '{"status":"ok"}');
     }
+    if (path === "/api/about") {
+      return answer(200, "application/json", '{"source":"https://code.example.org/build"}');
+    }
     const login = logins.get(path);
     if (login !== undefined) {
       requests.push({ path, status: 302 });

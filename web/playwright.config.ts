@@ -46,6 +46,8 @@ export default defineConfig({
       RITOURNELLE_DATA: process.env.RITOURNELLE_E2E_DATA,
       // The server takes an address, not a name.
       RITOURNELLE_LISTEN: `127.0.0.1:${new URL(url).port}`,
+      // `pages.spec.ts` looks for it, which shows that the page asks the server.
+      RITOURNELLE_SOURCE: "https://code.example.org/ritournelle",
     },
     url: `${url}/api/health`,
     // A server left running could serve an older build.

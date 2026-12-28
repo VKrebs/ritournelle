@@ -324,7 +324,9 @@ function faults(page: Page) {
     scrollTo(0, document.documentElement.scrollHeight);
     const navigation = document.querySelector("nav")?.getBoundingClientRect();
     const main = document.querySelector("main")?.getBoundingClientRect();
-    if (navigation && main && navigation.top > innerHeight / 2 && main.bottom > navigation.top) {
+    // The browser scrolls by whole pixels, so a part of one may be left.
+    const covered = navigation && main ? main.bottom - navigation.top : 0;
+    if (navigation && navigation.top > innerHeight / 2 && covered >= 1) {
       found.push("the content ends behind the navigation");
     }
     return found;

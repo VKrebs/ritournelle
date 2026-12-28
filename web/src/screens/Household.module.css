@@ -41,3 +41,17 @@
   margin: 0;
   accent-color: var(--ink);
 }
+
+.pages {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-5);
+}
+
+/* A link on its own, so it is a control. */
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--touch);
+  min-height: var(--touch);
+}

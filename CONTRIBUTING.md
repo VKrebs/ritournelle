@@ -59,6 +59,8 @@ Tests come first: write a test, see it fail, then write the code. The exceptions
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org) in their short form: one line such as `fix(web): catch errors when calling rules`, without a body or footer. The title of a pull request has the same form, because it becomes the commit on `main`.
 
+Until the first release, the version in `Cargo.toml` ends in `-dev`, so that **About** links to the source on `main` and not to a tag that does not exist yet. The release step removes `-dev`.
+
 ## How to add a text
 
 1. Add it to `web/src/languages/en.json` and `fr.json` under the same name, grouped by place, such as `today.empty`.
@@ -118,7 +120,7 @@ A building block used by several screens goes in `web/src/parts`: `Name.tsx`, wi
 
     import styles from "./Name.module.css";
 
-Then `className={styles.title}` uses the class `.title` of that file. A property that people read or hear is a `Text` or a `TextName`, as in [How to add a text](#how-to-add-a-text). `Page`, `Button` and `Link` are there already. A `Link` leads to an address of the app.
+Then `className={styles.title}` uses the class `.title` of that file. A property that people read or hear is a `Text` or a `TextName`, as in [How to add a text](#how-to-add-a-text). `Page`, `Button`, `Link` and `Notice` are there already. A `Link` leads to an address of the app.
 
 ## How to add a screen
 
@@ -135,5 +137,5 @@ The look checks read that list, so the new screen is checked without anything el
 ## Rules of the project
 
 - **Texts only in translation files.** Every text that people see or hear from a screen reader is there, in English and French, never in the code. [How to add a text](#how-to-add-a-text).
-- **Tell the truth on "What this server knows".** A change that lets the server or another company learn something new updates the page "What this server knows" in the same change. The page does not exist yet.
+- **Tell the truth on "What this server knows".** A change that lets the server or another company learn something new updates the page "What this server knows" in the same change. Its sentences are listed in `web/src/screens/ServerKnows.tsx`, one text name each.
 - **Never edit a released data upgrade.** Servers have already run it. Add a new upgrade instead.

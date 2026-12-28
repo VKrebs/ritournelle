@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
-import { loadCore } from "../core";
 import { type Display, useDisplay } from "../display";
 import { type TextName, useText } from "../language";
+import { Link } from "../parts/Link";
 import { Page } from "../parts/Page";
 import styles from "./Household.module.css";
 
@@ -14,19 +13,6 @@ const displays: readonly { display: Display; name: TextName }[] = [
 export function Household() {
   const text = useText();
   const [display, setDisplay] = useDisplay();
-  // The version is here until the page About has it. Not there while loading, and `null` if it
-  // cannot be had. The words are chosen when drawing.
-  const [version, setVersion] = useState<string | null>();
-
-  useEffect(() => {
-    loadCore()
-      .then((core) => setVersion(core.version()))
-      .catch((error: unknown) => {
-        console.error(error);
-        setVersion(null);
-      });
-  }, []);
-
   return (
     <Page title="household.title">
       <p>{text("household.empty")}</p>
@@ -50,9 +36,15 @@ export function Household() {
           ))}
         </div>
       </fieldset>
-      <p role="status" data-testid="core-version">
-        {version === undefined ? text("version.loading") : (version ?? text("version.unavailable"))}
-      </p>
+      {/* The pages about the app itself, which is why they are not in the navigation. */}
+      <div className={styles.pages}>
+        <Link to="/about" className={styles.link}>
+          {text("about.title")}
+        </Link>
+        <Link to="/server-knows" className={styles.link}>
+          {text("serverKnows.title")}
+        </Link>
+      </div>
     </Page>
   );
 }
