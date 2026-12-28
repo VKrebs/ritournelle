@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The app opens on its five areas, looks like the approved prototype on a blackboard or a whiteboard, installs on phones and computers, and starts without waiting for the network.
+**Goal:** The app opens on its five areas in English or French, looks like the approved prototype on a blackboard or a whiteboard, installs on phones and computers, and starts without waiting for the network.
 
-**Architecture:** React draws a header, the navigation and one screen. One list names every screen, and both the app and the automated checks read it, so a new screen is checked without anyone thinking of it. Colours, typefaces and sizes are CSS variables in one file. A small service worker keeps one complete build on the device and answers from it first.
+**Architecture:** React draws a header, the navigation and one screen. One list names every screen, and both the app and the automated checks read it, so a new screen is checked without anyone thinking of it. Every text comes from a translation file. Colours, typefaces, sizes and spacing are CSS variables in one file, and each component has a style file of its own that cannot reach another. A small service worker keeps one complete build on the device and answers from it first.
 
-**Tech Stack:** React 19, Vite 8, TypeScript 7, Playwright 1.66. New: `@fontsource-variable/inter` 6 and `@fontsource-variable/caveat` 6 (typefaces), `@axe-core/playwright` 4 (accessibility checks, not shipped).
+**Tech Stack:** React 19, Vite 8, TypeScript 7, Playwright 1.66. New: `intl-messageformat` 13 (texts with counts, 10 kB compressed), `@fontsource-variable/inter` 6 and `@fontsource-variable/caveat` 6 (typefaces). Checks only, not shipped: `@axe-core/playwright` 4, `stylelint` 18 with `stylelint-declaration-strict-value` 1.
 
-**Spec:** `openspec/changes/add-app-foundation/`: `design.md`, `specs/app-shell/spec.md`, "What this server knows" in `specs/privacy/spec.md`, "Insecure setup warning" and "Source code offer" in `specs/self-hosting/spec.md`, and group 3 of `tasks.md`.
+**Spec:** `openspec/changes/add-app-foundation/`: `design.md`, `specs/app-shell/spec.md`, "Correct plurals" and "Complete translations" in `specs/localization/spec.md`, "What this server knows" in `specs/privacy/spec.md`, "Insecure setup warning" and "Source code offer" in `specs/self-hosting/spec.md`, and group 3 of `tasks.md`.
 
 ## Global Constraints
 
@@ -17,17 +17,18 @@
 - Phones: up to 719 px wide.
 - Every screen meets WCAG 2.2 AA. Main touch targets measure at least 44 by 44 pixels. Colour is never the only signal.
 - The browser loads everything from its own server. The existing content security policy stays as it is: no inline script or style, no `data:` file.
-- Every visible text is in `web/src/texts.ts`, in English. Group 4 turns that file into translations and adds French.
+- No visible text in program code, including what only screen readers say. Every text ships in English and French in the same task.
+- No literal colour, size, spacing or typeface outside `tokens.css`. No style reaches beyond its component. Directions are "start" and "end", never "left" and "right".
 - Nothing the app keeps on the device is needed to run it: blocked or emptied storage never breaks a screen.
 - Commits and pull request titles follow Conventional Commits, one line only: no body, no footer, no co-author line.
 
 ## Review Focus
 
-1. The server was upgraded while a phone still holds the earlier build: the next opening uses the new one, and files of two builds never mix. (Task 4)
-2. The browser refuses storage, as some private windows do: every screen works, and the display choice only lasts until the page closes. (Task 3)
-3. An address that does not exist, such as an old bookmark: the app says so, and the navigation still works. (Task 2)
-4. Text enlarged to 200%, or a screen 320 pixels wide: every area can still be read and reached, and nothing scrolls sideways. (Task 2)
-5. The server cannot be reached, or answers extremely slowly: the app opens as usual from the device. (Task 4)
+1. The server was upgraded while a phone still holds the earlier build: the next opening uses the new one, and files of two builds never mix. (Task 5)
+2. The browser refuses storage, as some private windows do: every screen works, and the display choice only lasts until the page closes. (Task 4)
+3. An address that does not exist, such as an old bookmark: the app says so, and the navigation still works. (Task 3)
+4. Text enlarged to 200%, or a screen 320 pixels wide, in French as in English: every area can still be read and reached, and nothing scrolls sideways. (Task 3)
+5. The server cannot be reached, or answers extremely slowly: the app opens as usual from the device. (Task 5)
 
 ## Decisions to review
 
@@ -39,39 +40,99 @@
 | The display choice is kept on the device, not in an account | It suits the room and the screen, and it is the first thing drawn | Syncing it |
 | The HTTP warning can be closed, and returns at the next opening | It stays useful without covering the app | A warning that never leaves |
 | The iPhone hint can be closed for good | It is advice, not a warning | Showing it again |
-| English only until group 4, which adds French to all of it at once | Writing translations twice would be wasted; nothing is released in between | French now, by other means |
+| CSS Modules: `Today.tsx` has its `Today.module.css` beside it | Names are made unique by the build, so a change stays where it is made. Built into Vite | Utility classes in the markup, or styles written in TypeScript, which the content security policy would refuse |
+| Automated checks refuse a literal value or a style that reaches too far | "Easy to change" stays true with many contributors | A sentence in the guide |
+| Translations and their checks come first, before any screen (from group 4) | The proposal asks for it: adding them afterwards means revisiting every screen | English now, French later |
+| Until group 4 adds the choice, the app follows the browser's language | It is already the rule for a first visit | Bringing the settings forward too |
+| Today's date under the name waits for group 4 | Its form depends on the regional format that group 4 adds | A date in a fixed format |
 | The version becomes `0.1.0-dev` until the first release | About must link to the matching source: `main` for a `-dev` version, the tag `v0.1.0` afterwards | A link that leads nowhere today |
-| The icon: a handwritten R above a chalk ribbon (`web/icon.svg`) | The two signs of the app: blackboard and ribbon | To be judged with this plan |
+| Owners set another source link with `RITOURNELLE_SOURCE` | The licence asks it of those who offer a changed version | Changing the code for it |
+
+The icon is chosen separately. Only Task 5 waits for it.
 
 ## Files
 
 | File | Responsibility |
 |---|---|
-| `web/src/tokens.css` | Colours, typefaces, sizes; nothing else defines them |
-| `web/src/shell.css` | Layout of header, navigation, messages and plain pages |
-| `web/src/screens.tsx` | The list of screens: address, title, component |
-| `web/src/navigation.ts` | The current address, and moving between addresses |
-| `web/src/Shell.tsx` | Header, navigation, messages, current screen |
-| `web/src/screens/*.tsx` | One file per screen |
+| `web/src/languages/{en,fr}.json` | Every visible text, by name; a new language is a new file |
+| `web/src/language.ts` | Choosing and loading a language, and giving a text by its name |
+| `web/scripts/check-texts.ts` | Refuses incomplete languages and hard-coded texts |
+| `web/src/styles/tokens.css` | Every colour, typeface, size, weight, spacing, radius and width |
+| `web/src/styles/base.css` | What plain elements look like; the only other style that is not a module |
+| `web/stylelint.config.js` | Refuses literal values and styles that reach beyond their component |
+| `web/src/parts/<Name>.tsx` and `<Name>.module.css` | Building blocks used by several screens: `Button`, `Link`, `Page`, `Notice` |
+| `web/src/shell/{Shell,Header,Navigation,Notices}.tsx`, each with its module | What surrounds every screen |
+| `web/src/screens/<Name>.tsx`, with a module only when needed | One per screen |
+| `web/src/screens.ts` | The list of screens |
+| `web/src/address.ts` | The current address, and moving between addresses |
 | `web/src/display.ts`, `web/public/display.js` | Blackboard or whiteboard; the second applies it before the first paint |
 | `web/src/device.ts` | What is kept on the device; survives refused storage |
 | `web/src/service-worker.ts`, `web/src/offline.ts` | The build kept on the device, and starting that |
-| `web/src/texts.ts` | Every visible text |
 | `web/icon.svg`, `web/public/icons/*.png`, `web/public/app.webmanifest` | Installing |
-| `web/e2e/{look,areas,display,offline,messages,pages}.spec.ts` | Browser tests |
+| `web/e2e/{language,look,areas,display,offline,notices,pages}.spec.ts` | Browser tests |
 
 ---
 
-### Task 1: Blackboard and whiteboard (OpenSpec 3.1)
+### Task 1: Texts in English and French (OpenSpec 3.1)
 
 **Files:**
-- Create: `web/src/{tokens.css,screens.tsx,texts.ts}`, `web/e2e/look.spec.ts`
-- Modify: `web/src/{main.tsx,App.tsx}`, `web/package.json`, `web/package-lock.json`, `CONTRIBUTING.md`
+- Create: `web/src/languages/{en,fr}.json`, `web/src/language.ts`, `web/scripts/check-texts.ts`, `web/e2e/language.spec.ts`
+- Modify: `web/src/{main.tsx,App.tsx}`, `web/biome.json`, `web/package.json`, `web/package-lock.json`, `web/tsconfig.json`, `CONTRIBUTING.md`
 
 **Interfaces:**
 - Produces:
-  - `screens: readonly { path: string; title: string; Screen: () => ReactNode }[]`. It holds `/` for now
-  - CSS variables of `tokens.css`, with these values (light, dark):
+  - `type TextName = keyof typeof en`, so that TypeScript refuses a name that does not exist
+  - `useText(): (name: TextName, values?: Record<string, string | number>) => string`
+  - `startLanguage(): Promise<void>`, awaited before the first drawing; sets `lang` on the page
+  - `languages: readonly string[]`, made from the files present
+
+Names are grouped by place, such as `today.empty`; `language.name` holds the language's own name, "English" or "Français". Texts use the ICU message format:
+
+```json
+"chores.count": "{count, plural, one {# chore} other {# chores}}"
+"chores.count": "{count, plural, one {# tâche} other {# tâches}}"
+```
+
+The app takes the first language of the browser that it has, `fr` for `fr-CA`, and English otherwise. English is part of the first file loaded; another language is a file of its own, so only one is downloaded.
+
+- [ ] **Step 1: Write the failing tests.** In `language.spec.ts`:
+
+```ts
+test("the app speaks the browser's language", …)          // fr-FR and fr-CA: French, lang="fr"; de-DE: English
+test("the first supported language wins", …)              // de, fr, en: French
+test("counts follow the rules of the language", …)        // 0, 1, 2: "0 chores 1 chore 2 chores"; "0 tâche 1 tâche 2 tâches"
+test("the app falls back to English when the file cannot load", …)
+```
+
+For `check-texts.ts`, with small files made by the test (`node --test`):
+
+```ts
+test("names a text that a language lacks", …)             // "fr.json lacks today.empty"
+test("names a text that English does not have", …)
+test("refuses a text that is empty or cannot be read", …)  // "{count, plural, one {#}}": no "other"
+test("refuses different values", …)                       // {count} in English, {number} in French
+test("refuses a missing plural form", …)                  // each form the language uses for 0 to 1000
+test("refuses a visible text in program code", …)         // aria-label="Close", alt, title, placeholder
+```
+
+- [ ] **Step 2: See them fail.**
+- [ ] **Step 3: Implement.** Vite's `import.meta.glob` finds the files, so a new language needs no code. Biome's `noJsxLiterals` (with `noStrings`) refuses text between tags, and `check-texts.ts` the attributes. Both run in `npm run lint`, and so in `cargo xtask check`.
+- [ ] **Step 4: Prove the checks.** One at a time: remove a French text, write a word between two tags, write an `aria-label`. Each time `cargo xtask check` fails and names the place. Undo.
+- [ ] **Step 5: Guide.** `CONTRIBUTING.md`: how to add a text.
+- [ ] **Step 6: Commit** `feat(web): add English and French texts`
+
+### Task 2: Blackboard and whiteboard (OpenSpec 3.2)
+
+**Files:**
+- Create: `web/src/styles/{tokens,base}.css`, `web/stylelint.config.js`, `web/src/screens.ts`, `web/src/parts/{Page,Button}.tsx` with their modules, `web/e2e/look.spec.ts`
+- Modify: `web/src/{main.tsx,App.tsx}`, `web/package.json`, `web/package-lock.json`, `CONTRIBUTING.md`
+
+**Interfaces:**
+- Consumes: `useText`
+- Produces:
+  - `screens: readonly { path: string; title: TextName; Screen: () => ReactNode }[]`. It holds `/` for now
+  - `<Page title={TextName}>` draws a screen's heading and its content; `<Button>` has the variants `plain`, `outline` and `icon`
+  - the variables of `tokens.css` (light, dark):
 
 | Variable | Light | Dark | Use |
 |---|---|---|---|
@@ -85,9 +146,15 @@
 | `--chalk-1` … `--chalk-6` | `#f2df8b #f1a6b4 #a8ccec #b9dfa2 #f5c491 #d0bff2` | the same | Members: strikes, bands, markers |
 | `--name-1` … `--name-6` | `#7d5a00 #b0265a #1c5c9e #3a691d #984600 #6539ad` | `#f3e08c #f2a7b5 #a9cdec #bfe4a9 #f7c896 #d6c7f5` | Members' names |
 
-Sizes are `--size-1` to `--size-4`, in `rem` so that they follow the browser's text size: 48 px (40 px on phones), 30, 18, 15.
+| Variable | Value |
+|---|---|
+| `--size-1` … `--size-4` | 48 px (40 px on phones), 30, 18, 15, written in `rem` so that they follow the browser's text size |
+| `--font-hand`, `--font-text` | Caveat, Inter, each with fallbacks |
+| `--weight-text`, `--weight-strong`, `--weight-hand` | 400, 600, 700 |
+| `--space-1` … `--space-6` | 4, 8, 12, 16, 24, 36 px |
+| `--radius`, `--stroke`, `--touch`, `--width` | 6 px, 1 px, 44 px, 1240 px |
 
-- [ ] **Step 1: Write the failing checks.** Every check runs on each entry of `screens`, on both displays, at 360 and 1280 pixels:
+- [ ] **Step 1: Write the failing checks.** In `look.spec.ts`, on each entry of `screens`, on both displays, in both languages, at 360 and 1280 pixels:
 
 ```ts
 test("every text uses the two typefaces, four sizes and their weights", …)
@@ -103,34 +170,42 @@ test("every colour can be read on its board", …)
 ```
 
 - [ ] **Step 2: See them fail.** Expected: the browser's own typeface and sizes, and missing variables.
-
 - [ ] **Step 3: Implement.** Colours use `light-dark()`, and `color-scheme` on the root decides. Both typefaces keep all the alphabets they come with; the browser fetches only those it shows.
+- [ ] **Step 4: Refuse what would make a change hard.** `stylelint` runs in `npm run lint`:
 
-- [ ] **Step 4: Prove the checks.** One at a time, give a paragraph 16 px, set it in Caveat, and lighten `--ink-soft` to `#9aa5a0`: each time a check fails and names the text or the colour. Undo.
+| In a component's style | Answer |
+|---|---|
+| A literal colour, size, weight, typeface, spacing or radius | Refused; `0`, `none`, `inherit`, `transparent` and `currentColor` are allowed |
+| `h1 { … }`, `* { … }`, `#name { … }`, `:global(…)` | Refused: it would reach other components |
+| `margin-left`, `right`, `text-align: left` | Refused: "start" and "end" work for every writing direction |
+| `!important` | Refused |
+| A screen width other than `(width < 720px)` and `(width >= 720px)` | Refused |
 
-- [ ] **Step 5: Guide.** `CONTRIBUTING.md` says where values live and how to add a screen.
+- [ ] **Step 5: Prove the checks.** One at a time: break each row of that table, give a paragraph an Inter weight of 500 through the tokens, and lighten `--ink-soft` to `#9aa5a0`. Each time a check fails and names the place. Then change `--ink` and `--font-hand` in `tokens.css` alone and see the whole page follow. Undo.
+- [ ] **Step 6: Guide.** `CONTRIBUTING.md`: where a look is changed, and how to add a component and a screen.
+- [ ] **Step 7: Commit** `feat(web): add blackboard and whiteboard design`
 
-- [ ] **Step 6: Commit** `feat(web): add blackboard and whiteboard design`
-
-### Task 2: Five areas (OpenSpec 3.2)
+### Task 3: Five areas (OpenSpec 3.3)
 
 **Files:**
-- Create: `web/src/{navigation.ts,Shell.tsx,shell.css}`, `web/src/screens/{Today,Calendar,History,Chores,Household,Missing}.tsx`, `web/e2e/areas.spec.ts`
-- Modify: `web/src/{App.tsx,screens.tsx,texts.ts}`, `web/e2e/{core,privacy}.spec.ts`
+- Create: `web/src/address.ts`, `web/src/parts/Link.tsx`, `web/src/shell/{Shell,Header,Navigation}.tsx` with their modules, `web/src/screens/{Today,Calendar,History,Chores,Household,Missing}.tsx`, `web/e2e/areas.spec.ts`
+- Modify: `web/src/{App.tsx,screens.ts}`, both language files, `web/e2e/{core,privacy}.spec.ts`
 
 **Interfaces:**
-- Consumes: `screens`, the CSS variables
+- Consumes: `screens`, `useText`, `<Page>`, the CSS variables
 - Produces: `useAddress(): string`; `<Link to={path}>`, a real `<a href>`; an optional `area: true` in an entry of `screens` puts it in the navigation
 
-| Address | Area | Text until its feature exists |
-|---|---|---|
-| `/` | Today | No chores yet. |
-| `/calendar` | Calendar | Nothing planned yet. |
-| `/history` | History | Nothing done yet. |
-| `/chores` | Chores | No chores yet. |
-| `/household` | Household | No members yet. |
+| Address | English | French | Text until its feature exists |
+|---|---|---|---|
+| `/` | Today | Aujourd’hui | No chores yet. / Aucune tâche pour l’instant. |
+| `/calendar` | Calendar | Calendrier | Nothing planned yet. / Rien de prévu pour l’instant. |
+| `/history` | History | Historique | Nothing done yet. / Rien de fait pour l’instant. |
+| `/chores` | Chores | Tâches | No chores yet. / Aucune tâche pour l’instant. |
+| `/household` | Household | Foyer | No members yet. / Aucun membre pour l’instant. |
 
-From 720 pixels, the navigation is in the header beside the name. On phones it stays at the bottom, above the area that the phone reserves for itself. The current area has `aria-current="page"`, bolder text and an underline. The page's version moves to Household until Task 5.
+Addresses stay the same in every language, so that a link works for everyone.
+
+From 720 pixels, the navigation is in the header beside the name. On phones it stays at the bottom, above the area that the phone reserves for itself. The current area has `aria-current="page"`, bolder text and an underline. The page's version moves to Household until Task 6.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -141,8 +216,8 @@ test("an area opens from its address, and Back returns to the one before", …)
 test("the areas work with only a keyboard", …)
 // Tab reaches all five in the order shown, with a visible outline; Enter opens; the focus is then on the h1
 test("a link opens in a new tab when asked", …)          // Ctrl or Cmd with a click
-test("an address that does not exist says so", …)        // /nowhere: "This page does not exist.", navigation works
-test("nothing is cut off or scrolls sideways", …)        // 320 and 360 px, and 360 px with text at 200%
+test("an address that does not exist says so", …)        // /nowhere: "This page does not exist." / "Cette page n’existe pas."
+test("nothing is cut off or scrolls sideways", …)        // 320 and 360 px, and 360 px with text at 200%, in both languages
 test("touch targets measure at least 44 by 44 pixels", …) // every link and control, except links inside a sentence
 ```
 
@@ -150,14 +225,14 @@ test("touch targets measure at least 44 by 44 pixels", …) // every link and co
 
 - [ ] **Step 2: See them fail.**
 - [ ] **Step 3: Implement** with `history.pushState` and the `popstate` event.
-- [ ] **Step 4: See everything pass** with `cargo xtask check`; the checks of Task 1 now cover six screens.
+- [ ] **Step 4: See everything pass** with `cargo xtask check`; the checks of Tasks 1 and 2 now cover six screens.
 - [ ] **Step 5: Commit** `feat(web): add navigation between areas`
 
-### Task 3: Display switch (OpenSpec 3.3)
+### Task 4: Display switch (OpenSpec 3.4)
 
 **Files:**
 - Create: `web/public/display.js`, `web/src/{display.ts,device.ts}`, `web/e2e/display.spec.ts`
-- Modify: `web/index.html`, `web/src/{Shell.tsx,shell.css,texts.ts}`, `web/src/screens/Household.tsx`, `web/biome.json` if needed
+- Modify: `web/index.html`, `web/src/shell/Header.tsx` and its module, `web/src/screens/Household.tsx`, both language files
 
 **Interfaces:**
 - Produces:
@@ -165,7 +240,11 @@ test("touch targets measure at least 44 by 44 pixels", …) // every link and co
   - `keep(name: string, value: string | null): void` and `kept(name: string): string | null`, which never throw. Names on the device start with `ritournelle.`
   - `data-display="dark"` or `"light"` on the root, absent for "Same as device"
 
-The header has one button, named "Switch to whiteboard" or "Switch to blackboard". Household has a section "Display" with "Blackboard", "Whiteboard" and "Same as device".
+| English | French |
+|---|---|
+| Switch to whiteboard, Switch to blackboard (one button in the header) | Passer au tableau blanc, Passer au tableau noir |
+| Appearance (a section of Household) | Apparence |
+| Blackboard, Whiteboard, Same as device | Tableau noir, Tableau blanc, Comme l’appareil |
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -186,16 +265,16 @@ test("two open tabs agree", …)
 - [ ] **Step 4: See everything pass.**
 - [ ] **Step 5: Commit** `feat(web): add display switch`
 
-### Task 4: Install and open without waiting (OpenSpec 3.4)
+### Task 5: Install and open without waiting (OpenSpec 3.5)
 
 **Files:**
-- Create: `web/public/app.webmanifest`, `web/public/icons/*.png`, `web/scripts/icons.ts`, `web/src/{service-worker.ts,offline.ts}`, `web/e2e/{offline.spec.ts,builds.ts}`
+- Create: `web/icon.svg`, `web/public/app.webmanifest`, `web/public/icons/*.png`, `web/scripts/icons.ts`, `web/src/{service-worker.ts,offline.ts}`, `web/e2e/{offline.spec.ts,builds.ts}`
 - Modify: `web/index.html`, `web/vite.config.ts`, `web/src/main.tsx`, `web/playwright.config.ts`, `web/package.json`, `.dockerignore`, `docs/hosting.md`
 
 **Interfaces:**
 - Produces: `/service-worker.js` with the list of files and a version made from their content; `/app.webmanifest`
 
-Manifest: `name` and `short_name` "Ritournelle", `id`, `start_url` and `scope` "/", `display` "standalone", both colours `#222a28`, icons of 192 and 512 pixels, and a 512 one with `purpose` "maskable". `index.html` names a 180-pixel icon for Apple devices. The PNG files are drawn from `web/icon.svg` by `npm run icons` and are part of the repository.
+Manifest: `name` and `short_name` "Ritournelle", `id`, `start_url` and `scope` "/", `display` "standalone", both colours `#222a28`, icons of 192 and 512 pixels, and a 512 one with `purpose` "maskable". `index.html` names a 180-pixel icon for Apple devices. The owner has chosen the icon before this task starts. The PNG files are drawn from `web/icon.svg` by `npm run icons` and are part of the repository.
 
 What the service worker answers:
 
@@ -227,27 +306,35 @@ test("answers of the server's own interface are never kept", …) // /api/health
 - [ ] **Step 5: Guide.** `docs/hosting.md`: after an upgrade, open the app twice to see the new version.
 - [ ] **Step 6: See everything pass,** then commit `feat(web): make the app installable`
 
-### Task 5: Messages and plain pages (OpenSpec 3.5)
+### Task 6: Notices and plain pages (OpenSpec 3.6)
 
 **Files:**
-- Create: `web/src/screens/{About,ServerKnows}.tsx`, `web/src/{Messages.tsx,source.ts}`, `web/e2e/{messages,pages}.spec.ts`
-- Modify: `web/src/{Shell.tsx,screens.tsx,texts.ts,shell.css}`, `web/src/screens/Household.tsx`, `web/e2e/core.spec.ts`, `web/playwright.config.ts`, `Cargo.toml`, `Cargo.lock`, `CONTRIBUTING.md`, `openspec/changes/add-app-foundation/tasks.md`
+- Create: `web/src/screens/{About,ServerKnows}.tsx`, `web/src/shell/Notices.tsx`, `web/src/parts/Notice.tsx` with their modules, `web/e2e/{notices,pages}.spec.ts`
+- Modify: `web/src/shell/Shell.tsx`, `web/src/screens.ts`, `web/src/screens/Household.tsx`, both language files, `web/e2e/core.spec.ts`, `web/playwright.config.ts`, `crates/server/src/{main,web}.rs`, `Cargo.toml`, `Cargo.lock`, `compose.yaml`, `.env.example`, `docs/hosting.md`, `CONTRIBUTING.md`, `openspec/changes/add-app-foundation/tasks.md`
 
 **Interfaces:**
 - Consumes: `keep`, `kept`, `screens`, `loadCore`
-- Produces: addresses `/about` and `/server-knows`, both linked from Household; `sourceOf(version: string): string`
+- Produces: addresses `/about` and `/server-knows`, both linked from Household
+  - setting `RITOURNELLE_SOURCE`, also `--source`: an address starting with `https://` or `http://`; anything else stops the server with a message
+  - `GET /api/about` answers `{"source": "<address>"}`. Without the setting, it is `https://github.com/VKrebs/ritournelle/tree/` followed by `main` for a `-dev` version, or by the version's tag
 
 **Texts**
 
 HTTP warning, on every screen, when the browser does not consider the page secure:
 
 > This address is not protected by HTTPS. Passkeys, notifications and offline use will not work. The person who runs this server can turn HTTPS on.
+>
+> Cette adresse n’est pas protégée par HTTPS. Les clés d’accès, les notifications et l’utilisation hors ligne ne fonctionneront pas. La personne qui gère ce serveur peut activer HTTPS.
 
 iPhone and iPad hint, when Apple's browser says that the app is not installed (`navigator.standalone === false`):
 
 > Keep Ritournelle at hand: open the Share menu, then choose "Add to Home Screen".
+>
+> Gardez Ritournelle à portée de main : ouvrez le menu Partager, puis choisissez « Sur l’écran d’accueil ».
 
 About: the version; "Ritournelle is free software under the GNU Affero General Public License, version 3."; a link "Source code of this version"; a link to "What this server knows".
+
+In French: « Ritournelle est un logiciel libre, sous licence publique générale GNU Affero, version 3. », « Code source de cette version », « Ce que sait ce serveur ».
 
 What this server knows, true for this version:
 
@@ -257,12 +344,25 @@ What this server knows, true for this version:
 >
 > **What it cannot read**
 > - Anything about your household. This version has no accounts, and nothing you enter leaves this device.
-> - Your display choice, which stays on this device.
+> - Your choice of appearance, which stays on this device.
 >
 > **What optional features change**
 > - There are none yet.
 >
 > A hosting company or a proxy in front of the server also sees the network addresses.
+
+> **Ce qu’il peut lire**
+> - L’adresse réseau, le navigateur et la langue de chaque appareil, pendant qu’il lui répond. Il n’en garde aucune trace.
+> - Le jour de son installation.
+>
+> **Ce qu’il ne peut pas lire**
+> - Quoi que ce soit sur votre foyer. Cette version n’a pas de comptes, et rien de ce que vous saisissez ne quitte cet appareil.
+> - Votre choix d’apparence, qui reste sur cet appareil.
+>
+> **Ce que changent les fonctions facultatives**
+> - Il n’y en a pas encore.
+>
+> Un hébergeur ou un serveur intermédiaire placé devant ce serveur voit aussi les adresses réseau.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -273,18 +373,26 @@ test("the app warns when it is reached without HTTPS", …)
 test("no warning on localhost", …)
 test("an iPhone shows how to install, until told not to", …)   // still closed after reopening
 test("an installed app and other browsers show no hint", …)    // standalone true, and absent
-test("a message covers neither the screen nor the navigation", …) // 360 px, both messages at once
-test("About shows version, licence and the matching source", …)
-// 0.1.0-dev leads to …/ritournelle/tree/main, 0.1.0 to …/ritournelle/tree/v0.1.0
-test("About still shows licence and source when the shared rules fail", …)
+test("a notice covers neither the screen nor the navigation", …) // 360 px, both notices at once, both languages
+test("About shows version, licence and the source that the server names", …)
+test("About still shows licence and source without the server or the shared rules", …)
+// the source last seen on this device, or the project's own address
 test("What this server knows opens from its address, without an account", …)
 ```
 
+In Rust:
+
+```rust
+#[test] fn the_source_matches_the_version()          // 0.1.0-dev: …/tree/main; 0.1.0: …/tree/v0.1.0
+#[tokio::test] async fn an_owner_can_name_another_source()
+#[test] fn a_source_that_is_not_a_web_address_is_refused()   // "javascript:…", "example.org"
+```
+
 - [ ] **Step 2: See them fail.**
-- [ ] **Step 3: Implement.** `source.ts` holds the address of the repository. `CONTRIBUTING.md` tells people who offer a changed version to put their own there, as the licence asks.
+- [ ] **Step 3: Implement.** The guides tell people who offer a changed version to set `RITOURNELLE_SOURCE`, as the licence asks.
 - [ ] **Step 4: Verify each statement** of "What this server knows" against a real data folder, a backup and a log at the level `trace`. Put what was looked at in the report.
 - [ ] **Step 5: See everything pass** with `cargo xtask check`, and tick group 3 in `tasks.md`.
-- [ ] **Step 6: Commit** `feat(web): add messages, About and server page`
+- [ ] **Step 6: Commit** `feat: add notices, About and server page`
 
 ---
 

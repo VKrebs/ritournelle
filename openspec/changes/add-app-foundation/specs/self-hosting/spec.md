@@ -101,3 +101,14 @@ The app SHALL show its version, its license and a link to the matching source co
 #### Scenario: Member looks for the source
 - **WHEN** a member opens the About section
 - **THEN** they see the version, AGPL-3.0 and a source link that can be changed in the server settings
+
+### Requirement: Licences of the parts
+The app SHALL give the licence texts of every library and typeface it contains to everyone who can use it, and every published image SHALL contain them.
+
+#### Scenario: Read the licences
+- **WHEN** someone follows the link to the licences in the About section
+- **THEN** they see each part with its version and the full text of its licence
+
+#### Scenario: A part without a licence text
+- **WHEN** a contribution adds a library whose licence text cannot be found
+- **THEN** the automated checks fail and name the library
