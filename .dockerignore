@@ -8,10 +8,13 @@
 !crates
 !xtask
 !web/index.html
+!web/icon.svg
 !web/public
 !web/package.json
 !web/package-lock.json
 !web/tsconfig.json
+!web/tsconfig.worker.json
+!web/scripts/kept-files.ts
 !web/vite.config.ts
 !web/src
 # Left over by a build outside the container.

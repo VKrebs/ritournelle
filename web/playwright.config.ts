@@ -34,6 +34,8 @@ export default defineConfig({
     baseURL: url,
     // A test that looks for words sets its own; this keeps the others from following the machine.
     locale: "en-US",
+    // The tests are about the server. `offline.spec.ts` allows the worker.
+    serviceWorkers: "block",
     // An installed browser, where Playwright's own cannot be downloaded.
     launchOptions: { executablePath: process.env.CHROME_PATH },
   },

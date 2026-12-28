@@ -84,6 +84,7 @@ A new language is a new file in `web/src/languages`, named after its code, such 
 | A colour, typeface, text size, weight, line height, spacing, radius or width, everywhere | `styles/tokens.css` |
 | What a plain element looks like, such as a heading or the focus outline | `styles/base.css` |
 | One component or screen | The `.module.css` file beside it |
+| The icon | `../icon.svg`, then `npm --prefix web run icons`, and commit the pictures that it draws |
 
 A colour is written `light-dark(whiteboard, blackboard)`. The names in a module are its own: the build makes them unique, so a change there stays there.
 
@@ -91,7 +92,7 @@ Some changes are not in one place:
 
 - **A typeface:** its package in `web/package.json`, then in `tokens.css` its `@import` and `--font-hand` or `--font-text`.
 - **A typeface, text size, weight or heading's line height:** `web/e2e/look.spec.ts` repeats them on purpose, so that a change of look is meant. Change it too.
-- **The colour of a board,** `--board`: `web/public/display.js` repeats both, for the browser's own bar before the styles load. `web/e2e/display.spec.ts` repeats them too.
+- **The colour of a board,** `--board`: `web/public/display.js` repeats both, for the browser's own bar before the styles load. `web/e2e/display.spec.ts` repeats them too. The blackboard's is also in `web/public/app.webmanifest`, `web/icon.svg` and `web/e2e/offline.spec.ts`.
 - **The width of phones,** 720 px: media queries cannot read a variable. It is in `tokens.css`, in every module that has a `@media`, in `web/scripts/style-rules.ts` and in `web/e2e/look.spec.ts`.
 
 A value that only the code knows, such as a member's colour or the width of a band, is handed to the style as a variable: `style={{ "--member": colour }}`. Give it a default in `tokens.css`, which lists every variable.

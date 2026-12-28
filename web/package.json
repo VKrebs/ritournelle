@@ -7,7 +7,8 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "tsc && vite build",
+    "build": "tsc && tsc -p tsconfig.worker.json && vite build",
+    "icons": "node scripts/icons.ts",
     "lint": "biome ci . && node scripts/lint-texts.ts && node scripts/lint-style-attributes.ts && stylelint \"src/**/*.css\"",
     "format": "biome check --write .",
     "test": "node --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",

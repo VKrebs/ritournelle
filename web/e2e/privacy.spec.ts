@@ -39,3 +39,35 @@ test("the browser refuses to contact another server", async ({ page }) => {
   );
   expect(directive).toBe("connect-src");
 });
+
+test.describe("with the service worker", () => {
+  test.use({ serviceWorkers: "allow" });
+
+  test("the worker too contacts only this server", async ({ page, context }) => {
+    const hosts = new Set<string>();
+    let byWorker = 0;
+    context.on("request", (request) => {
+      hosts.add(new URL(request.url()).host);
+      byWorker += request.serviceWorker() === null ? 0 : 1;
+    });
+    const blocked: string[] = [];
+    context.on("console", (message) => {
+      if (message.text().includes("Content Security Policy")) {
+        blocked.push(message.text());
+      }
+    });
+    await page.goto("/");
+    await expect
+      .poll(() =>
+        page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state),
+      )
+      .toBe("activated");
+    for (const { path } of screenList) {
+      await page.goto(path, { waitUntil: "networkidle" });
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    }
+    expect(byWorker).toBeGreaterThan(0);
+    expect([...hosts]).toEqual(["localhost:4179"]);
+    expect(blocked).toEqual([]);
+  });
+});

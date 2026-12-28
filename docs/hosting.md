@@ -76,6 +76,17 @@ To start them again:
 
     docker compose up --detach --wait
 
+### Install it on your devices
+
+Ritournelle can be installed like an app, from the browser, once you have opened your address with HTTPS:
+
+- **Android,** in Chrome: the menu ⋮, then **Install app** or **Add to Home screen**.
+- **iPhone and iPad,** in Safari: the Share button, then **Add to Home Screen**.
+- **Windows,** in Edge or Chrome: the install icon in the address bar, or the browser's menu.
+- **macOS:** in Safari, **File**, then **Add to Dock**. In Chrome or Edge, the install icon in the address bar.
+
+Once opened, it is kept on the device, so that it opens at once, also when the server does not answer. Without HTTPS, or with a certificate that the browser warns about, it is not kept.
+
 ## Without a public address
 
 A home connection often cannot receive visitors from the internet. You have three choices.
@@ -252,6 +263,8 @@ Get the newest Caddy (not needed behind your own proxy):
 Build and start:
 
     docker compose up --detach --build --wait
+
+A device that has used Ritournelle before shows the new version from the second time it is opened: the first time, it shows the version that it kept, and fetches the new one.
 
 When a new version changes the form of the data, the server first saves a copy named `before-upgrade-…`, then upgrades. If the upgrade fails, the data stays as it was. These show what happened, also when the start fails for another reason:
 
