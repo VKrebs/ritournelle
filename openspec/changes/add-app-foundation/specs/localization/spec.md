@@ -48,11 +48,17 @@ Texts containing a count SHALL use the plural rules of the chosen language.
 - **THEN** it uses the singular form
 
 ### Requirement: Complete translations
-A release SHALL NOT contain a user-visible text that is missing in one of its supported languages.
+A release SHALL NOT contain a user-visible text that is missing in English or French. In any other language, a missing text SHALL appear in English until someone translates it.
 
 #### Scenario: Forgotten French text
 - **WHEN** a contribution adds an English text without the French one
 - **THEN** the automated checks fail and name the missing text
+
+#### Scenario: Text not yet translated by volunteers
+- **GIVEN** Spanish, contributed by volunteers
+- **WHEN** a contribution adds a text in English and French only
+- **THEN** the automated checks pass and list the text as missing in Spanish
+- **AND** people who use Spanish see that text in English, with the rest in Spanish
 
 ### Requirement: Languages added by translation file
 A left-to-right language SHALL be addable by contributing a translation file, without changing program code.

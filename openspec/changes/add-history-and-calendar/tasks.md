@@ -4,7 +4,7 @@
 
 - [ ] 1.1 Build the timeline with completions and rule changes, loading earlier days on request; verify in English and French, including retired chores
 - [ ] 1.2 Allow correcting and removing completions from the timeline; verify the permissions of members and managers
-- [ ] 1.3 Build the balance section with 8 weeks of points and a text version; verify weeks starting on Monday and on Sunday
+- [ ] 1.3 Build the balance section with 8 weeks of points and a text version; keep the first day of the household's weeks as a household setting, taken from the regional format of its first manager; verify weeks starting on Monday and on Sunday, and that two members with different formats see the same numbers
 - [ ] 1.4 Build the record per chore; verify order and wording for never, today, days, weeks and months
 - [ ] 1.5 Load 5,000 completions on a mid-range phone; verify that the first entries appear within 1 second offline
 
