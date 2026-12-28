@@ -1,4 +1,5 @@
 {
+  "header.today": "{today, date, ::EEEEdMMMM}",
   "today.title": "Aujourd’hui",
   "today.empty": "Aucune tâche pour l’instant.",
   "calendar.title": "Calendrier",

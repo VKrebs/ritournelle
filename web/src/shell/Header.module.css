@@ -10,20 +10,51 @@
   text-decoration: none;
 }
 
-/* Phones. The name, with the switch of the display at the end of its line. */
+/* The name, then the date: beside it, or under it where the row is too short for both. */
+.brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-3);
+}
+
+/*
+ * Phones. The name with the switch of the display at the end of its line, and the date under them,
+ * across the whole width, so that its length moves neither.
+ */
 @media (width < 720px) {
   .header {
-    display: flex;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: 1fr auto;
     align-items: center;
-    gap: var(--space-2);
+    column-gap: var(--space-2);
     padding-block-start: var(--top-room);
     padding-inline: var(--gutter);
+  }
+
+  .brand {
+    display: contents;
+  }
+
+  .date {
+    grid-column: 1 / -1;
+  }
+
+  .display {
+    grid-area: 1 / 2;
   }
 }
 
 /* Not drawn, so the keyboard and screen readers pass it by too. */
 @media (width >= 720px) {
+  /*
+   * It asks for no more than its longer part when the navigation looks for room beside it, and then
+   * takes what is left. So the date goes under the name before the navigation goes under both.
+   */
+  .header {
+    flex: 1 1 0%;
+  }
+
   .display {
     display: none;
   }

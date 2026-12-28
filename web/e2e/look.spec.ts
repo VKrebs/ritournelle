@@ -82,6 +82,8 @@ function check(name: string, body: (name: string) => Promise<void>) {
 
 /** Opens a screen, and waits for what the checks look at. */
 async function open(page: Page, path: string) {
+  // The header shows the date: the longest one, the same on every day that the checks run.
+  await page.clock.setFixedTime(new Date("2026-09-30T12:00:00"));
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   if (path === "/about") {
