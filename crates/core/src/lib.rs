@@ -1,10 +1,12 @@
 //! Rules shared by the server and the browser. No input or output here.
 
+mod household;
 mod id;
 mod permission;
 #[cfg(feature = "wasm")]
 mod wasm;
 
+pub use household::{Change, Household, Member, Profile, Rejected};
 pub use id::{Id, NotAnId};
 pub use permission::{Action, Person, Refusal, Role, may};
 
