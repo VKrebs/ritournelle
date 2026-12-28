@@ -73,7 +73,9 @@ The name of the product, "Ritournelle", is not translated: it is `productName` i
 
 A new language is a new file in `web/src/languages`, named after its code, such as `es.json`, with every text of `en.json`. Its `language.name` is the name of the language in that language. No code changes.
 
-`npm --prefix web run lint` refuses a text missing from a language, a broken one, and a text written in the code.
+`useText()` gives a `Text`, not just a string. A component whose property people read or hear asks for that type, as in `label: Text`, so that a plain string cannot be passed to it.
+
+`npm --prefix web run lint` refuses a language that lacks a text, a value or a plural, or has a broken text. In `.tsx` files it refuses words written between tags and in attributes such as `aria-label`, `title` or `label`. It does not follow a text kept in a variable or passed to a function: the type `Text` is for that.
 
 ## Rules of the project
 

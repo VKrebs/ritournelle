@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -91,7 +92,10 @@ test("refuses a missing plural form", () => {
 });
 
 test("checks the forms of ordinal numbers", () => {
-  const top = languages({ a: "{n, selectordinal, one {#st} other {#th}}" }, { a: "{n}" });
+  const top = languages(
+    { a: "{n, selectordinal, one {#st} other {#th}}" },
+    { a: "{n, selectordinal, one {#er} other {#e}}" },
+  );
   assert.deepEqual(findProblems(top), [
     'en.json: a lacks the plural form "two" of {n}',
     'en.json: a lacks the plural form "few" of {n}',
@@ -99,7 +103,17 @@ test("checks the forms of ordinal numbers", () => {
 });
 
 test("refuses a visible text in program code, naming the file and the line", () => {
-  for (const name of ["aria-label", "aria-description", "alt", "title", "placeholder"]) {
+  for (const name of [
+    "aria-label",
+    "aria-description",
+    "aria-roledescription",
+    "aria-valuetext",
+    "aria-placeholder",
+    "alt",
+    "title",
+    "placeholder",
+    "label",
+  ]) {
     assert.deepEqual(code(`export const Close = () => (\n  <input ${name}="Close" />\n);`), [
       `src/parts/Close.tsx:2: hard-coded text in ${name}: "Close"`,
     ]);
@@ -129,4 +143,63 @@ test("finds a text inside an expression", () => {
 test("refuses program code that cannot be read", () => {
   const [problem] = code("export const = ;");
   assert.match(problem ?? "", /^src\/parts\/Close\.tsx cannot be read: /);
+});
+
+test("refuses a translation that drops a plural", () => {
+  const top = languages({ a: plural }, { a: "{count} tâches" });
+  assert.deepEqual(findProblems(top), ["fr.json: a lacks a plural on {count}, which en.json has"]);
+});
+
+test("refuses a translation that counts in order where English counts how many", () => {
+  const top = languages({ a: plural }, { a: "{count, selectordinal, one {#er} other {#e}}" });
+  assert.deepEqual(findProblems(top), ["fr.json: a lacks a plural on {count}, which en.json has"]);
+});
+
+test("accepts a plural that English does not have", () => {
+  const top = languages({ a: "{count} left" }, { a: "{count, plural, one {#} other {#}}" });
+  assert.deepEqual(findProblems(top), []);
+});
+
+test("accepts `other` alone in a language without plural forms", () => {
+  const top = folder({
+    "languages/en.json": { a: plural },
+    "languages/ja.json": { a: "{count, plural, other {# 件}}" },
+    "languages/pt-BR.json": { a: "{count, plural, one {#} other {#}}" },
+  });
+  assert.deepEqual(findProblems(top), []);
+});
+
+test("refuses a language file that is not named after a language", () => {
+  for (const file of ["spanish.json", "es_ES.json"]) {
+    const top = folder({ "languages/en.json": { a: "A" }, [`languages/${file}`]: {} });
+    assert.deepEqual(findProblems(top), [
+      `${file} is not named after a language code, such as es.json or pt-BR.json`,
+    ]);
+  }
+});
+
+test("refuses a language file that does not hold texts by name", () => {
+  for (const content of ["null", "[]", '"Bonjour"']) {
+    assert.deepEqual(findProblems(languages({ a: "A" }, content)), [
+      "fr.json does not hold texts by their names",
+    ]);
+  }
+});
+
+/** Runs the check as `npm run lint` does, on another web folder. */
+function command(web: string) {
+  const entry = join(import.meta.dirname, "lint-texts.ts");
+  return spawnSync(process.execPath, [entry, web], { encoding: "utf8" });
+}
+
+test("the command succeeds, silently, for good texts", () => {
+  const { status, stderr } = command(languages({ a: "A" }, { a: "A" }));
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+});
+
+test("the command fails for faulty texts and prints each problem", () => {
+  const { status, stderr } = command(languages({ a: "A", b: "B" }, {}));
+  assert.equal(stderr, "fr.json lacks a\nfr.json lacks b\n");
+  assert.equal(status, 1);
 });

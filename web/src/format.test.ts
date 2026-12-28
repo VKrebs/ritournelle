@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import { formatText } from "./format.ts";
 
-// No screen shows a count yet, so the test brings language files of its own.
+// No screen shows a count yet, so the test brings messages of its own.
 function counts(language: string, message: string): string {
-  const file = join(mkdtempSync(join(tmpdir(), "ritournelle-texts-")), `${language}.json`);
-  writeFileSync(file, JSON.stringify({ "chores.count": message }));
-  const texts = JSON.parse(readFileSync(file, "utf8"));
-  return [0, 1, 2].map((count) => formatText(texts["chores.count"], language, { count })).join(" ");
+  return [0, 1, 2].map((count) => formatText(message, language, { count })).join(" ");
 }
 
 test("counts follow the rules of English", () => {

@@ -4,6 +4,14 @@ import english from "./languages/en.json";
 
 export type TextName = keyof typeof english;
 
+declare const fromLanguageFiles: unique symbol;
+
+/**
+ * A text that came from the language files. A component asks for this type in what people read or
+ * hear, so that TypeScript refuses a string written in the code.
+ */
+export type Text = string & { readonly [fromLanguageFiles]: true };
+
 type Texts = Record<TextName, string>;
 
 // English comes with the app, so that there is always a text to show. Every other file in the
@@ -46,8 +54,8 @@ export async function startLanguage(): Promise<void> {
   document.documentElement.lang = current.language;
 }
 
-function text(name: TextName, values?: Record<string, string | number>): string {
-  return formatText(current.texts[name], current.language, values);
+function text(name: TextName, values?: Record<string, string | number>): Text {
+  return formatText(current.texts[name], current.language, values) as Text;
 }
 
 /** Gives a text by its name. A hook, so that a change of language can later redraw its users. */

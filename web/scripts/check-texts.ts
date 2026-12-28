@@ -1,4 +1,4 @@
-// Refuses languages that are incomplete or broken, and texts written in the program code. Biome's
+// Run by `lint-texts.ts`. Refuses languages that are incomplete or broken, and texts written in the program code. Biome's
 // `noJsxLiterals` refuses plain words between tags; attributes, and strings in `{…}` between tags,
 // are refused here. Its `noStrings` option cannot do the latter: it also refuses the name in
 // `text("today.empty")`.
@@ -9,7 +9,17 @@ import { type ESTree, parseSync, Visitor } from "vite";
 import { readMessage } from "../src/format.ts";
 
 /** The attributes whose value people see, or hear from a screen reader. */
-const spoken = ["aria-label", "aria-description", "alt", "title", "placeholder"];
+const spoken = [
+  "aria-label",
+  "aria-description",
+  "aria-roledescription",
+  "aria-valuetext",
+  "aria-placeholder",
+  "alt",
+  "title",
+  "placeholder",
+  "label",
+];
 
 /** The counts whose plural form every language file must have. */
 const counts = Array.from({ length: 1001 }, (_, count) => count);
@@ -45,6 +55,10 @@ function languageProblems(folder: string): string[] {
         if (wanted !== found) {
           problems.push(`${file}: ${name} takes ${found}, but en.json takes ${wanted}`);
         }
+        // Without it, "1 tâches". The values may still agree, so this is a check of its own.
+        for (const { value } of droppedPlurals(message, other)) {
+          problems.push(`${file}: ${name} lacks a plural on {${value}}, which en.json has`);
+        }
       }
     }
     for (const name of texts.keys()) {
@@ -65,26 +79,55 @@ function taken(message: Message): string {
   );
 }
 
+/** The plurals of the English text that the other language has no plural for. */
+function droppedPlurals(english: Message, other: Message): Plural[] {
+  return english.plurals.filter(
+    ({ value, type }) =>
+      // A value that is gone altogether is reported as such.
+      other.values.has(value) &&
+      !other.plurals.some((plural) => plural.value === value && plural.type === type),
+  );
+}
+
 /** The texts of one file by name; a text that has a problem of its own is `undefined`. */
 function readLanguage(
   folder: string,
   file: string,
   problems: string[],
 ): Map<string, Message | undefined> | undefined {
-  let texts: object;
+  const language = file.slice(0, -".json".length);
+  if (!isLanguageCode(language)) {
+    problems.push(`${file} is not named after a language code, such as es.json or pt-BR.json`);
+    return undefined;
+  }
+  let texts: unknown;
   try {
     texts = JSON.parse(readFileSync(join(folder, file), "utf8"));
   } catch (error) {
     problems.push(`${file} cannot be read: ${(error as Error).message}`);
     return undefined;
   }
-  const language = file.slice(0, -".json".length);
+  if (typeof texts !== "object" || texts === null || Array.isArray(texts)) {
+    problems.push(`${file} does not hold texts by their names`);
+    return undefined;
+  }
   return new Map(
     Object.entries(texts).map(([name, text]) => [
       name,
       readText(text, language, `${file}: ${name}`, problems),
     ]),
   );
+}
+
+function isLanguageCode(code: string): boolean {
+  const names = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
+  try {
+    // `spanish` has the form of a code, but no language has it.
+    return names.of(code) !== undefined;
+  } catch {
+    // Not even the form of a code, such as `es_ES`.
+    return false;
+  }
 }
 
 function readText(
@@ -231,12 +274,4 @@ function literals(node: ESTree.Node | null): { start: number; words: string }[] 
     default:
       return [];
   }
-}
-
-if (import.meta.main) {
-  const problems = findProblems(join(import.meta.dirname, ".."));
-  for (const problem of problems) {
-    console.error(problem);
-  }
-  process.exitCode = problems.length > 0 ? 1 : 0;
 }
