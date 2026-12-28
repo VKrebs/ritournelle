@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { screenList } from "../src/screen-list.ts";
 
 test("the page contacts only its own server, and nothing is blocked", async ({ page }) => {
   const hosts = new Set<string>();
@@ -9,8 +10,12 @@ test("the page contacts only its own server, and nothing is blocked", async ({ p
       blocked.push(message.text());
     }
   });
-  await page.goto("/");
-  // The shared rules are the last thing the page loads.
+  for (const { path } of screenList) {
+    await page.goto(path, { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  }
+  // The shared rules are the last thing Household loads.
+  await page.goto("/household");
   await expect(page.getByTestId("core-version")).toHaveText(/^\d/);
   expect([...hosts]).toEqual(["localhost:4179"]);
   expect(blocked).toEqual([]);

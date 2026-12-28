@@ -2,11 +2,23 @@
 import type { ReactNode } from "react";
 import type { TextName } from "./language";
 import { screenList } from "./screen-list";
+import { Calendar } from "./screens/Calendar";
+import { Chores } from "./screens/Chores";
+import { History } from "./screens/History";
+import { Household } from "./screens/Household";
 import { Today } from "./screens/Today";
 
 const components: Record<(typeof screenList)[number]["path"], () => ReactNode> = {
   "/": Today,
+  "/calendar": Calendar,
+  "/history": History,
+  "/chores": Chores,
+  "/household": Household,
 };
 
-export const screens: readonly { path: string; title: TextName; Screen: () => ReactNode }[] =
-  screenList.map((screen) => ({ ...screen, Screen: components[screen.path] }));
+export const screens: readonly {
+  path: string;
+  title: TextName;
+  area?: boolean;
+  Screen: () => ReactNode;
+}[] = screenList.map((screen) => ({ ...screen, Screen: components[screen.path] }));

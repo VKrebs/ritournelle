@@ -108,7 +108,7 @@ A value that only the code knows, such as a member's colour or the width of a ba
 - a style file that is not a module, other than `tokens.css` and `base.css`;
 - a screen width other than `(width < 720px)` for phones and `(width >= 720px)` for the rest.
 
-The browser tests in `web/e2e/look.spec.ts` check every screen on both displays: typefaces, sizes, contrast and accessibility.
+The browser tests in `web/e2e/look.spec.ts` check every screen on both displays: typefaces, sizes, contrast and accessibility. The handwriting is for headings and members' names. The one exception is the name of the product in the header, marked with `data-product-name`.
 
 ## How to add a component
 
@@ -116,15 +116,15 @@ A building block used by several screens goes in `web/src/parts`: `Name.tsx`, wi
 
     import styles from "./Name.module.css";
 
-Then `className={styles.title}` uses the class `.title` of that file. A property that people read or hear is a `Text` or a `TextName`, as in [How to add a text](#how-to-add-a-text). `Page` and `Button` are there already.
+Then `className={styles.title}` uses the class `.title` of that file. A property that people read or hear is a `Text` or a `TextName`, as in [How to add a text](#how-to-add-a-text). `Page`, `Button` and `Link` are there already. A `Link` leads to an address of the app.
 
 ## How to add a screen
 
 1. Add its title to the language files.
 2. Write `web/src/screens/Name.tsx`, which draws a `<Page title="…">`, with a module beside it only if it needs a look of its own.
-3. Add its address and title to `web/src/screen-list.ts`, then its component to `web/src/screens.ts`.
+3. Add its address and title to `web/src/screen-list.ts`, with `area: true` to put it in the navigation, then its component to `web/src/screens.ts`.
 
-The look checks read that list, so the new screen is checked without anything else to do. For now the app shows only the first screen of the list.
+The look checks read that list, so the new screen is checked without anything else to do.
 
 ## Rules of the project
 

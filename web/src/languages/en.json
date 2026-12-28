@@ -1,6 +1,16 @@
 {
   "language.name": "English",
   "today.title": "Today",
+  "today.empty": "No chores yet.",
+  "calendar.title": "Calendar",
+  "calendar.empty": "Nothing planned yet.",
+  "history.title": "History",
+  "history.empty": "Nothing done yet.",
+  "chores.title": "Chores",
+  "chores.empty": "No chores yet.",
+  "household.title": "Household",
+  "household.empty": "No members yet.",
+  "missing.title": "This page does not exist.",
   "version.loading": "…",
   "version.unavailable": "unavailable"
 }

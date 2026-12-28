@@ -1,6 +1,16 @@
 {
   "language.name": "Français",
   "today.title": "Aujourd’hui",
+  "today.empty": "Aucune tâche pour l’instant.",
+  "calendar.title": "Calendrier",
+  "calendar.empty": "Rien de prévu pour l’instant.",
+  "history.title": "Historique",
+  "history.empty": "Rien de fait pour l’instant.",
+  "chores.title": "Tâches",
+  "chores.empty": "Aucune tâche pour l’instant.",
+  "household.title": "Foyer",
+  "household.empty": "Aucun membre pour l’instant.",
+  "missing.title": "Cette page n’existe pas.",
   "version.loading": "…",
   "version.unavailable": "indisponible"
 }

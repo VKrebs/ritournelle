@@ -2,7 +2,11 @@
 // component, because a component brings its styles with it.
 import type { TextName } from "./language";
 
-export const screenList = [{ path: "/", title: "today.title" }] as const satisfies readonly {
-  path: string;
-  title: TextName;
-}[];
+// An `area` is in the navigation, in this order.
+export const screenList = [
+  { path: "/", title: "today.title", area: true },
+  { path: "/calendar", title: "calendar.title", area: true },
+  { path: "/history", title: "history.title", area: true },
+  { path: "/chores", title: "chores.title", area: true },
+  { path: "/household", title: "household.title", area: true },
+] as const satisfies readonly { path: string; title: TextName; area?: true }[];

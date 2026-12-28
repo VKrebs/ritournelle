@@ -1,0 +1,50 @@
+.navigation {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.area {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: var(--touch);
+  min-height: var(--touch);
+  padding-inline: var(--space-3);
+  color: var(--ink-soft);
+  text-decoration: none;
+
+  /* Bolder and underlined, so that colour is not the only signal. */
+  &[aria-current="page"] {
+    color: var(--ink);
+    font-weight: var(--weight-strong);
+    text-decoration-line: underline;
+    text-decoration-color: var(--ink);
+    text-decoration-thickness: var(--mark);
+    text-underline-offset: var(--mark-offset);
+  }
+}
+
+/*
+ * Phones. It stays at the bottom while taking its own room at the end of the page, so that it never
+ * ends over the content, on one row or on several.
+ */
+@media (width < 720px) {
+  .navigation {
+    position: sticky;
+    inset-block-end: 0;
+    order: 1;
+    /* Around, so that a label alone on its row is not pushed to one side. */
+    justify-content: space-around;
+    gap: var(--space-1);
+    margin-block-start: auto;
+    padding-block: var(--space-1) max(var(--space-2), env(safe-area-inset-bottom));
+    padding-inline: var(--nav-gutter);
+    border-block-start: var(--stroke) solid var(--line);
+    background: var(--board);
+  }
+
+  /* The room between the words is shared out, so that five fit side by side where they can. */
+  .area {
+    padding-inline: 0;
+  }
+}

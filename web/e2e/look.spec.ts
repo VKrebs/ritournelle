@@ -25,7 +25,10 @@ function visibleTexts(page: Page) {
           size: style.fontSize,
           typeface: (style.fontFamily.split(",")[0] ?? "").replaceAll('"', ""),
           weight: style.fontWeight,
-          heading: element.closest("h1, h2, [data-member]") !== null,
+          mayBeHandwritten:
+            element.closest("h1, h2, [data-member]") !== null ||
+            // The one exception: the name of the product, and nothing else under its mark.
+            element.closest("[data-product-name]")?.textContent === "Ritournelle",
         };
       });
   });
@@ -66,7 +69,8 @@ function colours(page: Page, names: string[]) {
   }, names);
 }
 
-for (const { path } of screenList) {
+// Every screen, and what an address without one shows.
+for (const path of [...screenList.map((screen) => screen.path), "/nowhere"]) {
   for (const display of ["light", "dark"] as const) {
     for (const [locale, language] of [
       ["en-US", "en"],
@@ -108,11 +112,13 @@ for (const { path } of screenList) {
             expect(wrong).toEqual([]);
           });
 
-          test("Caveat appears only in headings and members' names", async ({ page }) => {
+          test("Caveat appears only in headings, members' names and the product's name", async ({
+            page,
+          }) => {
             const written = (await visibleTexts(page)).filter(({ typeface }) => typeface === hand);
             // The screen's own heading at least, so that the check has something to look at.
             expect(written.length).toBeGreaterThan(0);
-            expect(written.filter(({ heading }) => !heading)).toEqual([]);
+            expect(written.filter(({ mayBeHandwritten }) => !mayBeHandwritten)).toEqual([]);
           });
 
           test("the typefaces come from this server and are really used", async ({

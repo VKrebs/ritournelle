@@ -8,3 +8,8 @@
   padding-block: var(--space-6);
   padding-inline: var(--gutter);
 }
+
+/* It has the focus only so that a screen reader says it. There is nothing to act on. */
+.title:focus-visible {
+  outline-color: transparent;
+}

@@ -6,6 +6,13 @@
   box-sizing: border-box;
 }
 
+/* Phones. What the keyboard moves to stays above the navigation. */
+@media (width < 720px) {
+  html {
+    scroll-padding-block-end: var(--nav-room);
+  }
+}
+
 body {
   margin: 0;
   background: var(--board);
@@ -28,7 +35,13 @@ h3 {
   margin: 0;
 }
 
-/* Only these two are handwritten. */
+a {
+  color: inherit;
+  text-decoration-color: var(--edge);
+  text-underline-offset: var(--space-1);
+}
+
+/* Of the headings, only these two are handwritten. */
 h1,
 h2 {
   font-family: var(--font-hand);

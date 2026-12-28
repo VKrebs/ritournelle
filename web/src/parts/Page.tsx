@@ -1,21 +1,18 @@
 import type { ReactNode } from "react";
 import { type TextName, useText } from "../language";
-import type { productName } from "../product";
 import styles from "./Page.module.css";
 
-type Props = {
-  title: TextName;
-  /** Shown instead of the title: the name of the product, which is not in the language files. */
-  heading?: typeof productName;
-  children: ReactNode;
-};
+type Props = { title: TextName; children: ReactNode };
 
 /** A screen: its heading, then its content. */
-export function Page({ title, heading, children }: Props) {
+export function Page({ title, children }: Props) {
   const text = useText();
   return (
     <main className={styles.page}>
-      <h1>{heading ?? text(title)}</h1>
+      {/* It takes the focus after a move to this screen. */}
+      <h1 className={styles.title} tabIndex={-1}>
+        {text(title)}
+      </h1>
       {children}
     </main>
   );

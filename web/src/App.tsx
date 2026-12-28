@@ -1,7 +1,5 @@
-import { screens } from "./screens";
+import { Shell } from "./shell/Shell";
 
 export function App() {
-  // Until there is a navigation, the app is its first screen.
-  const [first] = screens;
-  return first && <first.Screen />;
+  return <Shell />;
 }
