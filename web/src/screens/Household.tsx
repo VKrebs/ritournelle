@@ -10,7 +10,7 @@ import styles from "./Household.module.css";
 const displays: readonly { display: Display; name: TextName }[] = [
   { display: "dark", name: "display.blackboard" },
   { display: "light", name: "display.whiteboard" },
-  { display: "device", name: "display.device" },
+  { display: "device", name: "device.same" },
 ];
 
 export function Household() {
@@ -30,7 +30,7 @@ export function Household() {
             label: name,
             lang: code,
           })),
-          { value: "", label: text("display.device") },
+          { value: "", label: text("device.same") },
         ]}
         value={chosen ?? ""}
         onChange={(code) => setLanguage(code || null)}

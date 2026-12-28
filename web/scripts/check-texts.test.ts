@@ -251,14 +251,133 @@ test("leaves alone the spaces that are part of a format, not of the words", () =
   assert.deepEqual(findProblems(languages({ a: formats }, { a: formats })), []);
 });
 
-test("accepts date and number forms, and still compares the names of their values", () => {
-  const english = "{day, date, ::EEEEdMMMM}: {count, number} at {day, time, short}";
-  const french = "{count, number, ::percent} le {day, date} à {day, time}";
-  assert.deepEqual(findProblems(languages({ a: english }, { a: french })), []);
+test("refuses a value whose kind or form is changed", () => {
+  const english = "{day, date, ::EEEEdMMMM}, {day, date, short}, {time, time, short}, {n, number}";
+  for (const [wanted, written] of [
+    ["{n, number}", "{n}"],
+    ["{n, number}", "{n, number, ::percent}"],
+    ["{day, date, ::EEEEdMMMM}", "{day, date, ::EEEdMMMM}"],
+    ["{day, date, short}", "{day, time, short}"],
+    ["{time, time, short}", "{time, time}"],
+  ] as const) {
+    assert.deepEqual(
+      findProblems(languages({ a: english }, { a: english.replace(wanted, written) })),
+      [`fr.json: a lacks ${wanted}`, `fr.json: a has ${written}, which en.json does not have`],
+    );
+  }
+});
+
+test("compares the values inside plural forms too", () => {
+  const form = (value: string) => `{n, plural, one {# ${value}} other {# ${value}}}`;
   assert.deepEqual(
-    findProblems(languages({ a: english }, { a: "{jour, date}, {count, number}" })),
-    ["fr.json: a takes {count}, {jour}, but en.json takes {count}, {day}"],
+    findProblems(languages({ a: form("{day, date, short}") }, { a: form("{day, date}") })),
+    [
+      "fr.json: a lacks {day, date, short}",
+      "fr.json: a has {day, date}, which en.json does not have",
+    ],
   );
+});
+
+test("accepts the values in another order, and an hour written as each language does", () => {
+  const top = languages(
+    { a: "{day, date, ::EEEEdMMMM} at {day, time, ::jmm}: {n, number}" },
+    { a: "{n, number} à {day,time,::jmm}, {day,date,::EEEEdMMMM}" },
+  );
+  assert.deepEqual(findProblems(top), []);
+});
+
+/** The problems of a French, or other, text beside an English one. */
+function beside(english: string, other: string, language = "fr"): string[] {
+  const top = folder({
+    "languages/en.json": { a: english },
+    [`languages/${language}.json`]: { a: other },
+  });
+  return findProblems(top);
+}
+
+const lost = (form: string, language = "fr") =>
+  `${language}.json: a lacks # in the form "${form}" of {count}, so the number is not shown`;
+
+test("refuses a plural form that lost its number", () => {
+  // French counts none as one, so its "one" is not one number alone.
+  assert.deepEqual(beside(plural, "{count, plural, one {tâche} other {tâches}}"), [
+    lost("one"),
+    lost("other"),
+  ]);
+  // Written between apostrophes, it is a plain sign.
+  assert.deepEqual(beside(plural, "{count, plural, one {# tâche} other {'#' tâches}}"), [
+    lost("other"),
+  ]);
+  // Slovenian says "two" for 102 as well, and Polish "other" for 1.5 alone.
+  assert.deepEqual(
+    beside(plural, "{count, plural, one {# a} two {b} few {# c} other {# d}}", "sl"),
+    [lost("two", "sl")],
+  );
+  assert.deepEqual(
+    beside(plural, "{count, plural, one {a} few {# b} many {# c} other {d}}", "pl"),
+    [lost("other", "pl")],
+  );
+  // French says "many" for a million.
+  assert.deepEqual(beside(plural, "{count, plural, one {# a} many {b} other {# c}}"), [
+    lost("many"),
+  ]);
+  // English shows the number by itself.
+  assert.deepEqual(beside("{count} left", "{count, plural, one {# reste} other {restent}}"), [
+    lost("other"),
+  ]);
+});
+
+test("accepts a form without its number where it stands for one number alone", () => {
+  assert.deepEqual(beside(plural, "{count, plural, =1 {una} other {#}}", "es"), []);
+  assert.deepEqual(beside(plural, "{count, plural, one {una} other {#}}", "es"), []);
+  // With a form for none, the French "one" is for one alone.
+  assert.deepEqual(beside(plural, "{count, plural, =0 {rien} one {une} other {#}}"), []);
+  assert.deepEqual(
+    beside(
+      plural,
+      "{count, plural, zero {a} one {b} two {c} few {# d} many {# e} other {# f}}",
+      "cy",
+    ).filter((problem) => /zero|one|two/.test(problem)),
+    [],
+  );
+});
+
+test("asks for the number only where English shows it", () => {
+  assert.deepEqual(
+    beside(
+      "{count, plural, one {It is} other {They are}}",
+      "{count, plural, one {Elle est} other {Elles sont}}",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    beside(
+      "{count, plural, one {# chore} other {# chores}}: {count, plural, one {it} other {them}}",
+      "{count, plural, one {# tâche} other {# tâches}}\u00a0: {count, plural, one {la} other {les}}",
+    ),
+    [],
+  );
+  // A plain "a chore" for one, where the French form is for none too.
+  assert.deepEqual(
+    beside(
+      "{count, plural, one {A chore} other {# chores}}",
+      "{count, plural, one {Une tâche} other {# tâches}}",
+    ),
+    [lost("one")],
+  );
+});
+
+test("refuses a language written from right to left, and says so", () => {
+  for (const [code, name] of [
+    ["he", "Hebrew"],
+    ["ar", "Arabic"],
+    ["az-Arab", "Azerbaijani (Arabic)"],
+  ]) {
+    const top = folder({ "languages/en.json": { a: "A" }, [`languages/${code}.json`]: {} });
+    assert.deepEqual(findProblems(top), [
+      `${code}.json: ${name} is written from right to left, which the app cannot show yet`,
+    ]);
+  }
 });
 
 test("refuses a language file whose name is not in its usual form", () => {

@@ -1,5 +1,6 @@
 {
   "header.today": "{today, date, ::EEEEdMMMM}",
+  "device.same": "Same as device",
   "today.title": "Today",
   "today.empty": "No chores yet.",
   "calendar.title": "Calendar",
@@ -20,10 +21,9 @@
   "formats.dates": "Short dates",
   "formats.time": "Time",
   "formats.numbers": "Numbers",
-  "formats.sameAsCountry": "Same as country: {example}",
+  "formats.sameAsCountry": "{example} (same as country)",
   "display.blackboard": "Blackboard",
   "display.whiteboard": "Whiteboard",
-  "display.device": "Same as device",
   "display.toBlackboard": "Switch to blackboard",
   "display.toWhiteboard": "Switch to whiteboard",
   "missing.title": "This page does not exist.",

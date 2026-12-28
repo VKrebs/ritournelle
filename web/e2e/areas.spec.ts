@@ -1,6 +1,7 @@
 // Moving between the areas, with a finger, a mouse or a keyboard.
 import { expect, type Page, test } from "@playwright/test";
 import { screenList } from "../src/screen-list.ts";
+import { coveredAreas } from "./lists.ts";
 
 const areas = [
   { path: "/", en: "Today", fr: "Aujourd’hui" },
@@ -269,6 +270,15 @@ for (const [locale, language] of [
     });
   });
 }
+
+test("a list of settings goes under the navigation, which keeps its taps", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/household");
+  await page.locator("summary").click();
+  // The country, and the four parts.
+  await expect(page.getByRole("combobox")).toHaveCount(5);
+  expect(await coveredAreas(page)).toEqual([]);
+});
 
 test("what the keyboard is on is not hidden behind the navigation", async ({ page }) => {
   await page.setViewportSize(phone);

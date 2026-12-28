@@ -1,5 +1,6 @@
 {
   "header.today": "{today, date, ::EEEEdMMMM}",
+  "device.same": "Comme l’appareil",
   "today.title": "Aujourd’hui",
   "today.empty": "Aucune tâche pour l’instant.",
   "calendar.title": "Calendrier",
@@ -20,10 +21,9 @@
   "formats.dates": "Dates courtes",
   "formats.time": "Heure",
   "formats.numbers": "Nombres",
-  "formats.sameAsCountry": "Comme le pays\u00a0: {example}",
+  "formats.sameAsCountry": "{example} (comme le pays)",
   "display.blackboard": "Tableau noir",
   "display.whiteboard": "Tableau blanc",
-  "display.device": "Comme l’appareil",
   "display.toBlackboard": "Passer au tableau noir",
   "display.toWhiteboard": "Passer au tableau blanc",
   "missing.title": "Cette page n’existe pas.",

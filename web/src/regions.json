@@ -36,5 +36,8 @@
   "MX": { "languages": ["es"], "firstDay": 7 },
   "BR": { "languages": ["pt"], "firstDay": 7 },
   "AU": { "languages": ["en"], "firstDay": 1 },
-  "NZ": { "languages": ["en"], "firstDay": 1 }
+  "NZ": { "languages": ["en"], "firstDay": 1 },
+  "IN": { "languages": ["hi", "en"], "firstDay": 7 },
+  "SG": { "languages": ["en", "zh", "ms", "ta"], "firstDay": 7 },
+  "ZA": { "languages": ["en", "af"], "firstDay": 7 }
 }

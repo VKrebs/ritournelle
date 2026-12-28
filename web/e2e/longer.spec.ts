@@ -4,6 +4,7 @@ import { chromium, expect, type Page, test } from "@playwright/test";
 import english from "../src/languages/en.json" with { type: "json" };
 import regions from "../src/regions.json" with { type: "json" };
 import { screenList } from "../src/screen-list.ts";
+import { coveredAreas, cutChoices } from "./lists.ts";
 import { longer } from "./longer.ts";
 
 const phone = { width: 360, height: 800 };
@@ -164,34 +165,6 @@ function faults(page: Page) {
   });
 }
 
-/**
- * The choices that a closed list would cut off, each tried as the only one of its list.
- *
- * One may be cut off: the first of a list of formats, "Same as country: 28. 12. 2026.". With 40%
- * more it is wider than this phone, whatever the style of the list, and the opened list, which the
- * browser draws, shows it whole.
- */
-function cutChoices(page: Page) {
-  return page.evaluate(() =>
-    [...document.querySelectorAll("select")].flatMap((list) =>
-      [...list.options].flatMap((option) => {
-        if (option.value === "" && list.closest("details")) {
-          return [];
-        }
-        // A list that is left to take its own width is as wide as its choice needs.
-        const trial = list.cloneNode() as HTMLSelectElement;
-        trial.append(option.cloneNode(true));
-        trial.style.width = "max-content";
-        trial.style.maxWidth = "none";
-        list.after(trial);
-        const needed = trial.offsetWidth;
-        trial.remove();
-        return needed > list.offsetWidth ? [option.text] : [];
-      }),
-    ),
-  );
-}
-
 /** Both checks of the page as it is, on both displays. */
 async function expectRoom(page: Page) {
   for (const colorScheme of ["light", "dark"] as const) {
@@ -225,7 +198,7 @@ test("longer texts have room on /household with every part open", async ({ page 
   // Something personal, so that the line that opens the part says how much is changed.
   // The country, then its four parts in the order of the screen.
   const lists = page.locator("select");
-  await lists.nth(2).selectOption("28.12.2026");
+  await lists.nth(2).selectOption("dmy-dots");
   await lists.nth(3).selectOption("12");
   await expect(page.locator("summary")).toContainText("(2");
   // The examples in the lists are those of the country, so every country is tried.
@@ -238,6 +211,8 @@ test("longer texts have room on /household with every part open", async ({ page 
   }
   expect.soft([...cut]).toEqual([]);
   await expectRoom(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect.soft(await coveredAreas(page)).toEqual([]);
 });
 
 test("longer texts have room around the warning about HTTPS", async ({ baseURL }) => {

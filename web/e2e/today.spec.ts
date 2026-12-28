@@ -57,9 +57,10 @@ test("the date changes at midnight, also when the clocks change", async ({ page 
   await page.clock.fastForward("23:00:00");
   await expectDay(page, "Monday 30 March", "2026-03-30");
 
-  await page.clock.setSystemTime(new Date("2026-10-24T23:59:00+02:00"));
+  await page.clock.setSystemTime(new Date("2026-10-24T23:59:20+02:00"));
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await page.clock.fastForward("01:00");
+  // At midnight itself, not up to a minute after it.
+  await page.clock.fastForward("00:40");
   await expectDay(page, "Sunday 25 October", "2026-10-25");
   // A day of 25 hours.
   await page.clock.fastForward("24:00:00");
@@ -87,9 +88,39 @@ test("the date is right when the page comes back after a night", async ({ page }
   await expectDay(page, "Wednesday 30 December", "2026-12-30");
   await wake("2026-12-31", "pageshow");
   await expectDay(page, "Thursday 31 December", "2026-12-31");
-  // The next midnight is counted from the new time.
-  await page.clock.fastForward("17:00:00");
-  await expectDay(page, "Friday 1 January", "2027-01-01");
+});
+
+test("the date is right within a minute when the page never went away", async ({ page }) => {
+  await openAt(page, "2026-12-28T18:00:00+01:00");
+  await expectDay(page, "Monday 28 December", "2026-12-28");
+  // A laptop slept with the app in front, so the page hears nothing when it wakes.
+  await page.clock.setSystemTime(new Date("2026-12-29T07:00:00+01:00"));
+  await page.clock.fastForward("01:00");
+  await expectDay(page, "Tuesday 29 December", "2026-12-29");
+});
+
+test.describe("on a journey", () => {
+  // The test sets the zone itself, which it can do only where Playwright did not.
+  test.use({ timezoneId: undefined });
+
+  test("the date follows the zone, also to one that is a whole day away", async ({ page }) => {
+    const session = await page.context().newCDPSession(page);
+    const travel = async (timezoneId: string) => {
+      await session.send("Emulation.setTimezoneOverride", { timezoneId });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    };
+    await openAt(page, "2026-12-28T12:00:00Z", "/household");
+    await travel("Pacific/Kiritimati");
+    await expectDay(page, "Tuesday 29 December", "2026-12-29");
+    // The same day, which started later here: right also when the date is written again.
+    await travel("Pacific/Auckland");
+    await page.getByRole("radio", { name: "Français" }).check();
+    await expectDay(page, "Mardi 29 décembre", "2026-12-29");
+    // Midnight of the 28th in Honolulu is the same moment as midnight of the 29th in Kiritimati.
+    await travel("Pacific/Kiritimati");
+    await travel("Pacific/Honolulu");
+    await expectDay(page, "Lundi 28 décembre", "2026-12-28");
+  });
 });
 
 /** Where something is on the screen. */

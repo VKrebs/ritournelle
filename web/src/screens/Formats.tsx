@@ -61,7 +61,10 @@ function Personalise() {
             options={[
               {
                 value: "",
-                label: text("formats.sameAsCountry", { example: write(country) }),
+                label: capitalised(
+                  text("formats.sameAsCountry", { example: write(country) }),
+                  language,
+                ),
               },
               ...personalChoices[part].map((choice) => ({
                 value: String(choice),
@@ -96,7 +99,7 @@ export function Formats() {
       <Select
         label={text("formats.country")}
         options={[
-          { value: "", label: text("display.device") },
+          { value: "", label: text("device.same") },
           ...countriesByName(regions, language).map(({ region, name }) => ({
             value: region,
             label: name,

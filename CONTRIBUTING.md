@@ -1,6 +1,6 @@
 # Contributing to Ritournelle
 
-Do you want to translate Ritournelle? You do not need to program: go to [How to add a language](#how-to-add-a-language).
+Do you want to translate Ritournelle, or correct a translation? You do not need to program: go to [How to add a language](#how-to-add-a-language) or [How to correct a text](#how-to-correct-a-text).
 
 ## What goes where
 
@@ -79,7 +79,7 @@ The name of the product, "Ritournelle", is not translated: it is `productName` i
 
 `useText()` gives a `Text`, not just a string. A component whose property people read or hear asks for that type, as in `label: Text`, so that a plain string cannot be passed to it. A component that looks the text up itself asks for its name, a `TextName`, as in `<Page title="today.title">`.
 
-`npm --prefix web run lint` refuses a language that lacks a text, a value or a plural, or has a broken text. In `.tsx` files it refuses words written between tags and in attributes such as `aria-label`, `title` or `label`. It does not follow a text kept in a variable or passed to a function: the type `Text` is for that. It also refuses a date or a number formatted outside `web/src/formats.ts`: in a text, write `{day, date, short}` or `{amount, number}`; elsewhere, use `useFormats()`.
+`npm --prefix web run lint` refuses a language that lacks a text, a value or a plural, writes a value in another form than English does, or has a broken text. In `.tsx` files it refuses words written between tags and in attributes such as `aria-label`, `title` or `label`. It does not follow a text kept in a variable or passed to a function: the type `Text` is for that. It also refuses a date or a number formatted outside `web/src/formats.ts`: in a text, write `{day, date, short}` or `{amount, number}`; elsewhere, use `useFormats()`.
 
 ## How to add a language
 
@@ -89,7 +89,7 @@ What to expect:
 
 - There are about 50 short texts, some 250 words in all.
 - Other people read your translation before it is accepted. They may ask for changes.
-- Only languages written from left to right can be added for now.
+- Only languages written from left to right can be added for now. The checks refuse a language written from right to left, such as Arabic or Hebrew: the screens cannot show it yet.
 
 ### 1. Make your file
 
@@ -121,7 +121,7 @@ The app puts something there. `{name}` becomes "Ritournelle", and `{version}` a 
     "version.number": "Version {version}",
     "version.number": "Versión {version}",
 
-A part with `date`, `time` or `number` is a code too, such as `{today, date, ::EEEEdMMMM}`. It means: today's day of the week, day and month. The app writes them in your language, in the order of each person's country. Do not translate or change anything in it: the checks do not notice every change. The text `header.today` is only such a code, so leave that line as it is.
+A part with `date`, `time` or `number` is a code too, such as `{today, date, ::EEEEdMMMM}`. It means: today's day of the week, day and month. The app writes them in your language, in the order of each person's country. Do not translate or change anything in it: the checks refuse a changed one. The text `header.today` is only such a code, so leave that line as it is.
 
 In `formats.example`, translate only the words between the codes. A code can give the name of a day, such as "lunes". If your language changes the ending of such a word inside a sentence, write the sentence so that the name stands after a colon.
 
@@ -134,7 +134,7 @@ Some texts change with a number. Such a text has several forms:
 - `count, plural` stays as it is.
 - Each form is a word, such as `one` or `other`, then its text between `{` and `}`. Translate only that text. Keep the words `=0`, `one` and `other`.
 - `=0` is the text for exactly zero.
-- `#` becomes the number. Keep it.
+- `#` becomes the number. Keep it. Only a form for one single number may say it in words instead, such as `=1 {one chore}`.
 
 Languages need different forms. Spanish needs the same as English. Polish needs `one`, `few`, `many` and `other`:
 
@@ -175,6 +175,9 @@ The text `formats.personalise` needs a form `few`.
 Other messages:
 
 - `es.json: notice.iphone takes no value, but en.json takes {name}`: `{name}` is missing or was changed, or a straight `'` stands before it.
+- `es.json: formats.example lacks {amount, number}` and `es.json: formats.example has {amount}, which en.json does not have`: a code was changed. Write it as the first message shows it.
+- `es.json: formats.personalise lacks # in the form "other" of {count}, so the number is not shown`: put `#` back into the text of the form `other`.
+- `ar.json: Arabic is written from right to left, which the app cannot show yet`: this language cannot be added for now.
 - ``expected `,` or `}` at line 4 column 3`` under `Build failed`: a quotation mark or a comma is missing or extra in your file, at that line or just before it.
 - `File content differs from formatting output`: the layout differs from the English file. Start each line that has a text with two spaces, and end the file with an empty line.
 
@@ -195,6 +198,16 @@ The name is the country's two-letter code. `languages` lists the languages spoke
 `web/e2e/formats.spec.ts` compares each `firstDay` with the browser's own data, and checks that the browser can format each locale.
 
 A date written in words follows the country's order only if the app's language writes it that way somewhere, so that nobody reads "lundi décembre 28". The rule is `wordsLocale` in [`web/src/formats.ts`](web/src/formats.ts).
+
+## How to correct a text
+
+This too needs only a free [GitHub](https://github.com) account.
+
+1. Open the file of the language in [the folder of languages](web/src/languages), such as [`fr.json`](web/src/languages/fr.json).
+2. Click the pencil above the text (**Edit this file**). If GitHub asks you to **fork** the project (make your own copy of it), accept.
+3. Correct the text, on the right of the colon. The rules are in [Translate](#2-translate).
+4. Click **Commit changes…**. As the message, write what you did, such as `fix(web): correct a French text`. If the reason is not plain to see, say it in the pull request.
+5. Go on as in [Send it](#3-send-it), from **Propose changes**, and [Read the checks](#4-read-the-checks).
 
 ## Where to change a look
 

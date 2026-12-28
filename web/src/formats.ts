@@ -18,19 +18,20 @@ export const regions: readonly string[] = Object.keys(countries);
 
 type Order = "dmy" | "mdy" | "ymd";
 
-// Each personal style is named after what it shows, and is written as this locale writes. `words`
-// is the order that it asks of a date in words. A year first asks none: the country's stays.
+// Each personal style is written as this locale writes. The names are kept on the devices, so they
+// never change. `words` is the order that a style asks of a date in words. A year first asks none:
+// the country's stays.
 const dateStyles = {
-  "28/12/2026": { locale: "en-GB", words: "dmy" },
-  "12/28/2026": { locale: "en-US", words: "mdy" },
-  "2026-12-28": { locale: "sv-SE", words: undefined },
-  "28.12.2026": { locale: "de-DE", words: "dmy" },
+  dmy: { locale: "en-GB", words: "dmy" },
+  mdy: { locale: "en-US", words: "mdy" },
+  ymd: { locale: "sv-SE", words: undefined },
+  "dmy-dots": { locale: "de-DE", words: "dmy" },
 } as const;
 const numberStyles = {
-  "1 000,5": "fr-FR",
-  "1,000.5": "en-US",
-  "1.000,5": "de-DE",
-  "1'000.5": "de-CH",
+  "space-comma": "fr-FR",
+  "comma-point": "en-US",
+  "point-comma": "de-DE",
+  "apostrophe-point": "de-CH",
 } as const;
 // A chosen clock is written as American English writes it, except the 12-hour clock in a country
 // that has it already, which writes it its own way.
@@ -76,7 +77,7 @@ export type Formats = {
   firstDay: number;
 };
 
-// Making an `Intl` object is slow.
+// Making an `Intl` object is slow, and so is asking one for the order of a date.
 const made = new Map<string, unknown>();
 
 function kept<T>(key: unknown[], make: () => T): T {
@@ -147,7 +148,7 @@ function wordsLocale(language: string, region: string, order: Order): string {
 /**
  * The text of a date in digits or of a time. The locale may be of another language than the app's,
  * so its words are replaced: "PM" is said in the app's language, and a word such as the Bulgarian
- * one for "year" is left out.
+ * one for "year", or the Japanese sign for it, is left out.
  */
 function inLanguage(format: Intl.DateTimeFormat, moment: Date | number, language: string): string {
   const parts = format.formatToParts(moment);
@@ -161,7 +162,7 @@ function inLanguage(format: Intl.DateTimeFormat, moment: Date | number, language
           .formatToParts(moment)
           .find((part) => part.type === "dayPeriod")?.value;
       }
-      return type === "literal" ? value.replace(/\s*\p{L}+\./gu, "") : value;
+      return type === "literal" ? value.replace(/\s*\p{L}+(\.|$)/gu, "") : value;
     })
     .join("");
 }
@@ -212,7 +213,9 @@ export function formatsFor(language: string, wanted: string, personal: Personal 
             ? form.weekday !== undefined
             : form.month !== "numeric" && form.month !== "2-digit";
       if (inWords) {
-        const words = wordsLocale(language, region, dateStyle?.words ?? orderOf(locale));
+        const words = kept(["words", language, region, dateStyle?.words], () =>
+          wordsLocale(language, region, dateStyle?.words ?? orderOf(locale)),
+        );
         // A form that names a time zone, or asks for its name, needs the moment as it is.
         return (form.timeZone ?? form.timeZoneName)
           ? new Intl.DateTimeFormat(words, form).format(day)

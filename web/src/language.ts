@@ -5,6 +5,7 @@ import { followOtherTabs, keep, kept } from "./device";
 import { formatText } from "./format";
 import { deviceRegion, type Formats, formatsFor } from "./formats";
 import english from "./languages/en.json";
+import { preferredLanguage } from "./preferred";
 import { chosenPersonal, chosenRegion } from "./region";
 
 export type TextName = keyof typeof english;
@@ -42,19 +43,6 @@ function chosenLanguage(): string | null {
   return language !== null && languages.includes(language) ? language : null;
 }
 
-/** The first language of the browser that the app has: `fr` also serves `fr-CA`. */
-function preferredLanguage(): string {
-  for (const wanted of navigator.languages) {
-    const found = [wanted, wanted.split("-")[0]].find(
-      (name) => name !== undefined && languages.includes(name),
-    );
-    if (found !== undefined) {
-      return found;
-    }
-  }
-  return "en";
-}
-
 /** Whether a page could be had now: without one, loading again would end on the browser's error. */
 function serverAnswers(): Promise<boolean> {
   return fetch("/api/health", { cache: "no-store" }).then(
@@ -68,7 +56,7 @@ function serverAnswers(): Promise<boolean> {
  * first, so that the language, the texts, the page's `lang` and the formats change together.
  */
 async function show(tapped: boolean): Promise<void> {
-  const language = chosenLanguage() ?? preferredLanguage();
+  const language = chosenLanguage() ?? preferredLanguage(navigator.languages, languages);
   const asked = language === wanted;
   wanted = language;
   // At once: what is chosen, and the country, do not wait for a file.

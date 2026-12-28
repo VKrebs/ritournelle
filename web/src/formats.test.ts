@@ -112,7 +112,7 @@ test("a personal choice changes its part alone", () => {
   assert.deepEqual(shown(formatsFor("en", "ES", { firstDay: 7 })), { ...spain, firstDay: 7 });
   assert.deepEqual(shown(formatsFor("en", "ES", { hours: 12 })), { ...spain, time: "2:30 PM" });
   const france = shown(formatsFor("en", "FR"));
-  assert.deepEqual(shown(formatsFor("en", "FR", { dates: "12/28/2026" })), {
+  assert.deepEqual(shown(formatsFor("en", "FR", { dates: "mdy" })), {
     ...france,
     words: "Monday, December 28",
     digits: "12/28/2026",
@@ -132,22 +132,58 @@ test("the 12-hour clock of a country that has it is written as there", () => {
   assert.equal(shown(formatsFor("en", "NZ", { hours: 24 })).time, "14:30");
 });
 
-test("every personal style writes what it is named after", () => {
-  for (const dates of ["28/12/2026", "12/28/2026", "2026-12-28", "28.12.2026"] as const) {
-    assert.equal(formatsFor("fr", "FR", { dates }).date(day, {}), dates);
+test("every personal style is written in its own way", () => {
+  // The names are kept on devices, so they stay as they are.
+  assert.deepEqual(
+    personalChoices.dates.map((dates) => [dates, formatsFor("fr", "FR", { dates }).date(day, {})]),
+    [
+      ["dmy", "28/12/2026"],
+      ["mdy", "12/28/2026"],
+      ["ymd", "2026-12-28"],
+      ["dmy-dots", "28.12.2026"],
+    ],
+  );
+  assert.deepEqual(
+    personalChoices.numbers.map((numbers) => [
+      numbers,
+      shown(formatsFor("en", "US", { numbers })).number,
+    ]),
+    [
+      ["space-comma", "1 000,5"],
+      ["comma-point", "1,000.5"],
+      ["point-comma", "1.000,5"],
+      ["apostrophe-point", "1'000.5"],
+    ],
+  );
+});
+
+test("English of India, Singapore and South Africa puts the day before the month", () => {
+  for (const region of ["IN", "SG", "ZA"]) {
+    assert.equal(deviceRegion([`en-${region}`]), region);
+    assert.match(shown(formatsFor("en", region)).words, /^Monday,? 28 December$/, region);
   }
-  for (const numbers of ["1 000,5", "1,000.5", "1.000,5", "1'000.5"] as const) {
-    assert.equal(shown(formatsFor("en", "US", { numbers })).number, numbers);
-  }
+  assert.equal(shown(formatsFor("en", "IN")).digits, "28/12/2026");
+  assert.equal(shown(formatsFor("en", "SG")).digits, "28/12/2026");
+  assert.equal(formatsFor("en", "IN").number(1234567), "12,34,567");
+});
+
+test("how a date in words is written is worked out once", (context) => {
+  const formats = formatsFor("en", "FR", { firstDay: 1 });
+  formats.date(day, written);
+  // What looks for the order of day, month and year.
+  const looked = context.mock.method(Intl.DateTimeFormat.prototype, "formatToParts");
+  formats.date(day, written);
+  formatsFor("en", "FR").date(day, written);
+  assert.equal(looked.mock.callCount(), 0);
 });
 
 test("the device's country", () => {
   assert.equal(deviceRegion(["fr-CA"]), "CA");
   assert.equal(deviceRegion(["fr"]), "FR");
   assert.equal(deviceRegion(["en"]), "US");
-  assert.equal(deviceRegion(["ja-JP", "de-AT"]), "AT");
+  assert.equal(deviceRegion(["ja-XX", "de-AT"]), "AT");
   // The caller puts the app's language last, for a browser that names no country known here.
-  assert.equal(deviceRegion(["ja-JP", "en"]), "US");
+  assert.equal(deviceRegion(["ja-XX", "en"]), "US");
   // Some browsers on Linux give such a name, which is not a language tag.
   assert.equal(deviceRegion(["en-US@posix", "fr-BE"]), "BE");
   assert.equal(deviceRegion([]), "US");
@@ -185,11 +221,11 @@ test("formats already made follow the time zone of the device", () => {
 });
 
 test("dates chosen with the year first keep the country's order in words", () => {
-  const dates = "2026-12-28";
+  const dates = "ymd";
   for (const region of ["US", "HU", "SE", "FR"]) {
     const chosen = shown(formatsFor("en", region, { dates }));
     assert.equal(chosen.words, shown(formatsFor("en", region)).words, region);
-    assert.equal(chosen.digits, dates, region);
+    assert.equal(chosen.digits, "2026-12-28", region);
   }
 });
 
@@ -230,10 +266,11 @@ test("no part of a date in digits brings a word of another language", () => {
 });
 
 test("a country that is not known is replaced by the language's own", () => {
-  for (const region of ["JP", "", "toString", "not a country"]) {
+  for (const region of ["XX", "", "toString", "not a country"]) {
     assert.deepEqual(shown(formatsFor("fr", region)), shown(formatsFor("fr", "FR")), region);
   }
-  assert.deepEqual(shown(formatsFor("ja", "JP")), shown(formatsFor("ja", "US")));
+  // The language names no country that is known either. No country has the code XX.
+  assert.deepEqual(shown(formatsFor("ja-XX", "XX")), shown(formatsFor("ja-XX", "US")));
 });
 
 test("the languages of minorities that a country writes in", () => {
