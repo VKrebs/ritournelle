@@ -4,6 +4,10 @@ import ours from "./scripts/style-rules.ts";
 
 const strictValue = "scale-unlimited/declaration-strict-value";
 
+// The widths that the browser has words for, and the colours of the system.
+const ownValues =
+  /(?<![-\w])(thin|medium|thick|canvas|canvastext|linktext|visitedtext|activetext|buttonface|buttontext|buttonborder|field|fieldtext|highlight|highlighttext|selecteditem|selecteditemtext|mark|marktext|graytext|accentcolor|accentcolortext)(?![-\w])/i;
+
 export default {
   plugins: ["stylelint-declaration-strict-value", ...ours],
   rules: {
@@ -61,14 +65,27 @@ export default {
       ["/^(?![.&])/"],
       { splitList: true, ignore: ["keyframe-selectors"] },
     ],
-    "at-rule-disallowed-list": ["font-face", "import", "property"],
+    // `@value` of CSS modules would name values outside the tokens.
+    "at-rule-disallowed-list": ["font-face", "import", "property", "scope", "value"],
+    "ritournelle/nested-ampersand": true,
     "ritournelle/modules": true,
 
     // "start" and "end" work for every writing direction.
-    "property-disallowed-list": ["/(^|-)(left|right)(-|$)/"],
+    "property-disallowed-list": [
+      "/(^|-)(left|right)(-|$)/",
+      // No shadows, and only the two weights of the tokens.
+      "/(^|-)(box|text)-shadow$/",
+      "font-variation-settings",
+    ],
     "declaration-property-value-disallowed-list": {
       "/.*/": ["/(?<![-\\w])(left|right)(?![-\\w])/"],
-      composes: ["/from\\s+global/"],
+      // Only classes of the same file are composed.
+      composes: ["/\\sfrom\\s/"],
+      // Words are written in the language files.
+      content: ["/^(?!(\"\"|''|none)$)/"],
+      // The keyboard's place must stay visible.
+      "/^outline(-style|-width)?$/": ["/(^|\\s)(none|0)(\\s|$)/"],
+      "/^(-\\w+-)?(border|outline|text-decoration)/": [ownValues],
     },
     // A fourth value is the left side alone.
     "declaration-property-max-values": {
@@ -90,6 +107,8 @@ export default {
       // Where the values are given.
       files: ["src/styles/tokens.css"],
       rules: {
+        // The typefaces are brought in here, so that one file names them.
+        "at-rule-disallowed-list": ["font-face", "property", "scope", "value"],
         "color-no-hex": null,
         "color-named": null,
         "function-disallowed-list": null,

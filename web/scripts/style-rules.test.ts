@@ -256,3 +256,86 @@ h1 {
     "2 declaration-property-unit-allowed-list",
   ]);
 });
+
+test("refuses words written in a style, which nobody translates", async () => {
+  await refusesEach(
+    inRule([
+      'content: "Late"',
+      "content: attr(title)",
+      'content: "" / "Late"',
+      "content: counter(a)",
+    ]),
+  );
+  await refusesEach(['h1::after { content: "Late"; }']);
+  assert.deepEqual(await refused('.example::before {\n  content: "";\n}\n'), []);
+  assert.deepEqual(await refused(".example::before {\n  content: none;\n}\n"), []);
+});
+
+test("refuses ways around the tokens and around the component", async () => {
+  await refusesEach([
+    "@value main: #ff0000;",
+    "@scope (.example) { .part { display: none; } }",
+    "& { display: none; }",
+    ".example, & .part { display: none; }",
+    "@media (width < 720px) { & { display: none; } }",
+    '.example { composes: name from "./Other.module.css"; }',
+  ]);
+});
+
+test("refuses shadows, font variations and a removed outline", async () => {
+  await refusesEach(
+    inRule([
+      "box-shadow: none",
+      "-webkit-box-shadow: none",
+      "text-shadow: 0 0 var(--ink)",
+      'font-variation-settings: "wght" 500',
+      "outline: none",
+      "outline: 0",
+      "outline-style: none",
+      "outline-width: 0",
+    ]),
+  );
+});
+
+test("refuses the browser's own widths and colours in borders, outlines and lines", async () => {
+  await refusesEach(
+    inRule([
+      "border: thin solid var(--ink)",
+      "border-block-start: medium solid var(--ink)",
+      "border-inline: var(--stroke) solid CanvasText",
+      "border-style: solid; border-width: thick",
+      "outline: thick solid var(--ink)",
+      "outline: var(--outline) solid highlight",
+      "outline-color: ButtonText",
+      "text-decoration: underline thick",
+      "text-decoration: underline LinkText",
+      "text-decoration-thickness: thin",
+    ]),
+  );
+});
+
+test("leaves multipliers in calc and local composes alone", async () => {
+  const code = `.example {
+  padding: calc(var(--space-2) * 3);
+  margin: 0 calc(-1 * var(--space-1));
+  outline: var(--outline) solid var(--ink);
+  border: var(--stroke) solid var(--edge);
+  text-decoration: underline var(--edge);
+}
+
+.part {
+  composes: example;
+
+  & + & {
+    padding: 0;
+  }
+}
+`;
+  assert.deepEqual(await refused(code), []);
+});
+
+test("lets tokens.css bring the typefaces", async () => {
+  const code = '@import "@fontsource-variable/inter/wght.css";\n';
+  assert.deepEqual(await refused(code, "styles/tokens.css"), []);
+  assert.deepEqual(await refused(code, "styles/base.css"), ["1 at-rule-disallowed-list"]);
+});

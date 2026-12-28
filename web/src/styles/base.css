@@ -26,7 +26,6 @@ h1,
 h2,
 h3 {
   margin: 0;
-  line-height: var(--leading-hand);
 }
 
 /* Only these two are handwritten. */
@@ -34,6 +33,7 @@ h1,
 h2 {
   font-family: var(--font-hand);
   font-weight: var(--weight-hand);
+  line-height: var(--leading-hand);
 }
 
 h1 {
@@ -47,6 +47,7 @@ h2 {
 h3 {
   font-size: var(--size-3);
   font-weight: var(--weight-strong);
+  line-height: var(--leading-heading);
 }
 
 :focus-visible {

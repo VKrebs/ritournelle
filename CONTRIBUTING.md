@@ -87,12 +87,24 @@ A new language is a new file in `web/src/languages`, named after its code, such 
 
 A colour is written `light-dark(whiteboard, blackboard)`. The names in a module are its own: the build makes them unique, so a change there stays there.
 
+Some changes are not in one place:
+
+- **A typeface:** its package in `web/package.json`, then in `tokens.css` its `@import` and `--font-hand` or `--font-text`.
+- **A typeface, text size, weight or heading's line height:** `web/e2e/look.spec.ts` repeats them on purpose, so that a change of look is meant. Change it too.
+- **The width of phones,** 720 px: media queries cannot read a variable. It is in `tokens.css`, in every module that has a `@media`, in `web/scripts/style-rules.ts` and in `web/e2e/look.spec.ts`.
+
+A value that only the code knows, such as a member's colour or the width of a band, is handed to the style as a variable: `style={{ "--member": colour }}`. Give it a default in `tokens.css`, which lists every variable.
+
 `npm --prefix web run lint` refuses, with the file and the line:
 
 - in a module or in `base.css`, a literal colour, size, weight, typeface, spacing or radius, and a variable that `tokens.css` does not have. `0`, `none`, `inherit`, `transparent` and `currentColor` are fine, and so is `%` for a width or a height. A new value gets a variable in `tokens.css`, and only there;
 - in a module, a rule that reaches other components: every selector starts with a class, or `&`, and has no element, `*`, `#id` or `:global`;
 - `left` and `right`: write `start` and `end`;
-- `!important`;
+- `!important`, `@value`, `@scope`, shadows and `font-variation-settings`;
+- words in `content`, which nobody translates: only `""` and `none`;
+- `outline: none` or `0`, and the browser's own widths and colours, such as `thin` or `CanvasText`, in borders, outlines and underlines;
+- `composes … from` another file;
+- in a `.tsx` file, a `style` attribute that sets anything but variables;
 - a style file that is not a module, other than `tokens.css` and `base.css`;
 - a screen width other than `(width < 720px)` for phones and `(width >= 720px)` for the rest.
 

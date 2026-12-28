@@ -47,6 +47,19 @@ export default [
       refuse(declaration, `${declaration.prop} belongs in tokens.css`);
     });
   }),
+  // Outside another rule, `&` is the whole page.
+  plugin("nested-ampersand", (root, refuse) => {
+    root.walkRules(/&/, (rule) => {
+      // The types of the parents do not fit each other, so only what is read is named.
+      type Parent = { type: string; parent?: Parent } | undefined;
+      for (let parent = rule.parent as Parent; parent; parent = parent.parent) {
+        if (parent.type === "rule") {
+          return;
+        }
+      }
+      refuse(rule, "`&` stands for a rule around it, and there is none");
+    });
+  }),
   plugin("screen-widths", (root, refuse) => {
     root.walkAtRules("media", (query) => {
       if (query.params.includes("width") && !widths.includes(query.params)) {

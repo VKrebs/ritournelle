@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc && vite build",
-    "lint": "biome ci . && node scripts/lint-texts.ts && stylelint \"src/**/*.css\"",
+    "lint": "biome ci . && node scripts/lint-texts.ts && node scripts/lint-style-attributes.ts && stylelint \"src/**/*.css\"",
     "format": "biome check --write .",
     "test": "node --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "e2e": "playwright test"

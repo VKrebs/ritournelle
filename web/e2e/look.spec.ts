@@ -136,6 +136,21 @@ for (const { path } of screenList) {
             expect(violations).toEqual([]);
           });
 
+          test("headings in Inter have more room than handwritten ones", async ({ page }) => {
+            // No screen has a third-level heading yet, so one of each is put on the page.
+            const room = await page.evaluate(() =>
+              ["h1", "h2", "h3"].map((level) => {
+                const heading = document.body.appendChild(document.createElement(level));
+                const style = getComputedStyle(heading);
+                const ratio =
+                  Number.parseFloat(style.lineHeight) / Number.parseFloat(style.fontSize);
+                heading.remove();
+                return Math.round(ratio * 100) / 100;
+              }),
+            );
+            expect(room).toEqual([1.05, 1.05, 1.3]);
+          });
+
           test("every colour can be read on its board", async ({ page }) => {
             // Text needs 4.5 to 1, the outline of a control 3 to 1.
             const needed: Record<string, number> = {
@@ -147,10 +162,15 @@ for (const { path } of screenList) {
             };
             const { found, background } = await colours(page, ["--board", ...Object.keys(needed)]);
             const [board, ...others] = found;
+            expect(board?.colour?.[3] ?? 1, "--board is opaque").toBe(1);
             // The page is drawn on the board, and the board is the one of this display.
             expect(background).toEqual(board?.colour);
             expect(luminance(background) > 0.5).toBe(display === "light");
             const faint = others.flatMap(({ name, colour }) => {
+              // What is behind shows through, so the ratio would not be the one that is seen.
+              if ((colour?.[3] ?? 1) < 1) {
+                return [`${name}: not opaque`];
+              }
               const ratio = colour === undefined ? 0 : contrast(colour, background);
               return ratio >= (needed[name] ?? 0) ? [] : [`${name}: ${ratio.toFixed(2)} to 1`];
             });

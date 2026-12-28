@@ -2,6 +2,11 @@
  * Every value of the look. A new look is mostly a change of this file.
  * A colour is `light-dark(whiteboard, blackboard)`, and `color-scheme` decides which one shows.
  */
+
+/* The files of the typefaces that `--font-hand` and `--font-text` name. */
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/caveat/wght.css";
+
 :root {
   color-scheme: light dark;
 
@@ -43,6 +48,8 @@
   --weight-hand: 700;
   --leading-text: 1.45;
   --leading-hand: 1.05;
+  /* For the headings that are not handwritten. */
+  --leading-heading: 1.3;
 
   /* Spacing and shapes are in `px`: with larger text, the room goes to the text, not to them. */
   --space-1: 4px;
