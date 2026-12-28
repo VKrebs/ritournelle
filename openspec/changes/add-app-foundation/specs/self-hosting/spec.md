@@ -57,6 +57,29 @@ Messages of the program that tell the owner to run a command SHALL name the comm
 - **WHEN** a restore has finished
 - **THEN** the message names the `docker compose` command that starts the server, and says how to get at the copy of the old data
 
+### Requirement: Restricted containers
+In the documented Docker Compose example, every container SHALL run with a read-only file system except for its data, without any system right that it does not need, without a way to gain more, and with a limit on memory and processes.
+
+#### Scenario: Someone takes over a container
+- **GIVEN** the documented installation
+- **WHEN** a program inside one of the containers tries to change files outside its data folder, or to use a system right that the container does not need
+- **THEN** the system refuses it
+
+### Requirement: Known weaknesses are found
+The project SHALL check its libraries and images for published security weaknesses on every change and at least once a week, and SHALL refuse a change that adds a serious one with a known fix.
+
+#### Scenario: A weakness is published
+- **GIVEN** a library in use
+- **WHEN** a serious weakness in it is published
+- **THEN** the maintainers are told within a week, without any change to the project
+
+### Requirement: Verifiable images
+Published images SHALL be signed and carry a list of what they contain, and SHALL be built from base images fixed by their exact content.
+
+#### Scenario: Check an image before using it
+- **WHEN** an owner follows the guide to check a published image
+- **THEN** they can tell that the project built it from a named version of the source, and see which libraries it holds
+
 ### Requirement: Insecure setup warning
 The app SHALL show a warning when it is reached without HTTPS, naming the features that will not work.
 

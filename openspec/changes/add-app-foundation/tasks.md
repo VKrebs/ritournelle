@@ -16,6 +16,7 @@
 - [x] 2.5 Send the content security policy and keep personal data out of the log; verify that every screen contacts only the server, and that requests leave no address or secret in the log
 - [x] 2.6 Document installation, HTTPS options, upgrades and backup; verify by following it from an empty machine
 - [x] 2.7 Add commands that list and delete safety copies, and name the right commands in messages for each kind of installation; verify with tests, and in the container with the guide's own commands
+- [ ] 2.8 Restrict both containers of the example; verify in the running example that each refuses what it does not need
 
 ## 3. Interface shell
 
@@ -32,3 +33,9 @@
 - [ ] 4.3 Add checks for missing translations and hard-coded text; verify that both fail on deliberate mistakes
 - [ ] 4.4 Add a test language with texts 40% longer; verify every screen at 360 pixels
 - [ ] 4.5 Document how to contribute a language; verify by adding a temporary third language without code changes
+
+## 5. Security before the first release
+
+- [ ] 5.1 Check libraries and images for published weaknesses on every pull request and every week; verify with a library version that has a known one
+- [ ] 5.2 Fix base images by their exact content and keep them updated; verify that a changed content is noticed
+- [ ] 5.3 Publish signed images for both processor types with a list of contents, and document how to check one; verify with a published image, and with a changed one that must be refused

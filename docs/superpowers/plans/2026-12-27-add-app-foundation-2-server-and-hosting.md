@@ -375,6 +375,31 @@ A copy is a file directly in the data folder whose name starts with `before-upgr
 
 - [ ] **Step 6: Commit** `feat(server): list and delete safety copies`
 
+### Task 8: Restrict both containers (OpenSpec 2.8)
+
+Added when the owner asked whether the images are hardened: ours is, Caddy beside it is not, and neither has a limit.
+
+**Files:**
+- Modify: `compose.yaml`, `crates/server/src/web.rs`, `.github/workflows/checks.yml`, `docs/hosting.md`, `openspec/changes/add-app-foundation/tasks.md`
+
+**Interfaces:**
+- Consumes: the Compose trial of the job `image`
+- Produces: `ritournelle` and `caddy` both with `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, `mem_limit: 512m`, `pids_limit: 200`; `caddy` also with `cap_add: [NET_BIND_SERVICE]` and an in-memory `/config`
+
+| Decision | Why |
+|---|---|
+| Caddy keeps `NET_BIND_SERVICE` | Its program file asks for this right, and the system refuses to start it otherwise |
+| Caddy stays root inside its container, without root's rights | Existing certificate volumes belong to root; another user could not write them |
+| 512 MB each | A protected backup needs 128 MB |
+| At most 64 threads for database work, instead of 512 | They stay below the process limit; the database handles one request at a time anyway |
+| No processor limit | Some NAS systems refuse to start a container that has one |
+
+- [ ] **Step 1: Write the failing check** in the Compose trial, for each of the two containers: a new file outside its data is refused, the rights of the first process are exactly those above (`CapBnd` in `/proc/1/status`), `NoNewPrivs` is 1, and `docker inspect` shows both limits. Our image has no shell, so its values come from `docker inspect` and from the host's `/proc`.
+- [ ] **Step 2: See it fail on GitHub** for Caddy and for the limits.
+- [ ] **Step 3: Implement,** with a test in `web.rs` that 200 slow database requests at once are all answered.
+- [ ] **Step 4: See it pass on GitHub,** with certificates, backup and restore still working.
+- [ ] **Step 5: Commit** `build: restrict both containers`
+
 ---
 
 **OpenSpec 1.3, left open by group 1:** the coordinating session pushes the failing tests of Task 1 before their code, checks that GitHub reports the pull request as blocked, then ticks 1.3. The final commit replaces this one, so every commit left on the branch passes.
