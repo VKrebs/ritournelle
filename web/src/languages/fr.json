@@ -1,5 +1,4 @@
 {
-  "language.name": "Français",
   "today.title": "Aujourd’hui",
   "today.empty": "Aucune tâche pour l’instant.",
   "calendar.title": "Calendrier",
@@ -10,7 +9,11 @@
   "chores.empty": "Aucune tâche pour l’instant.",
   "household.title": "Foyer",
   "household.empty": "Aucun membre pour l’instant.",
+  "household.language": "Langue",
   "household.appearance": "Apparence",
+  "formats.title": "Dates et nombres",
+  "formats.country": "Pays",
+  "formats.example": "{day, date, ::EEEEdMMMM}, {day, date, short}, {time, time, short}, {amount, number}. Les semaines commencent le {first, date, ::EEEE}.",
   "display.blackboard": "Tableau noir",
   "display.whiteboard": "Tableau blanc",
   "display.device": "Comme l’appareil",
@@ -34,7 +37,7 @@
   "serverKnows.canSetup": "Le moment de son installation.",
   "serverKnows.cannot": "Ce qu’il ne peut pas lire",
   "serverKnows.cannotHousehold": "Quoi que ce soit sur votre foyer. Cette version n’a pas de comptes, et rien de ce que vous saisissez ne quitte cet appareil.",
-  "serverKnows.cannotAppearance": "Votre choix d’apparence, qui reste sur cet appareil.",
+  "serverKnows.cannotChoices": "Vos choix d’apparence, de dates et de nombres, qui restent sur cet appareil.",
   "serverKnows.optional": "Ce que changent les fonctions facultatives",
   "serverKnows.optionalNone": "Il n’y en a pas encore.",
   "serverKnows.proxy": "Un hébergeur ou un serveur intermédiaire placé devant ce serveur voit aussi les adresses réseau."

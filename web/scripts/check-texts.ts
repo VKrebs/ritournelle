@@ -1,5 +1,5 @@
-// Run by `lint-texts.ts`. Refuses languages that are incomplete or broken, and texts written in
-// the program code. Biome's `noJsxLiterals` refuses plain words between tags; attributes, and
+// Run by `lint-texts.ts`. Refuses languages that are incomplete or broken, texts written in the
+// program code, and dates and numbers formatted there, outside `formats.ts`. Biome's `noJsxLiterals` refuses plain words between tags; attributes, and
 // strings in `{…}` between tags, are refused here. Its `noStrings` option cannot do the latter: it
 // also refuses the name in `text("today.empty")`.
 import { readdirSync, readFileSync } from "node:fs";
@@ -20,6 +20,11 @@ const spoken = [
   "placeholder",
   "label",
 ];
+
+/** What of `Intl` writes dates and numbers for people, which only `formats.ts` may use. */
+const formatters = ["DateTimeFormat", "NumberFormat", "RelativeTimeFormat", "ListFormat"];
+/** The methods that do the same: not `toLocaleUpperCase`, which changes letters. */
+const formatting = /^toLocale(Date|Time)?String$/;
 
 /** The counts whose plural form every language file must have. */
 const counts = Array.from({ length: 1001 }, (_, count) => count);
@@ -101,6 +106,12 @@ function readLanguage(
   const language = file.slice(0, -".json".length);
   if (!isLanguageCode(language)) {
     problems.push(`${file} is not named after a language code, such as es.json or pt-BR.json`);
+    return undefined;
+  }
+  // The app looks a language up by this name, such as `pt-BR` and not `pt-br`.
+  const [usual] = Intl.getCanonicalLocales(language);
+  if (usual !== language) {
+    problems.push(`${file} must be named ${usual}.json`);
     return undefined;
   }
   let texts: unknown;
@@ -209,7 +220,7 @@ function missingForms(plural: Plural, language: string): Set<string> {
 function codeProblems(web: string): string[] {
   const names = textNames(join(web, "src", "languages", "en.json"));
   return readdirSync(join(web, "src"), { recursive: true, encoding: "utf8" })
-    .filter((file) => file.endsWith(".tsx"))
+    .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
     .sort()
     .flatMap((file) => {
       const path = join(web, "src", file);
@@ -247,6 +258,20 @@ function fileProblems(name: string, source: string, names: Set<string>): string[
     }
   };
   new Visitor({
+    MemberExpression(node) {
+      // A type, such as `Intl.NumberFormatOptions`, is not a member expression.
+      if (name === "src/formats.ts" || node.property.type !== "Identifier") {
+        return;
+      }
+      const { object, property, start } = node;
+      if (object.type === "Identifier" && object.name === "Intl") {
+        if (formatters.includes(property.name)) {
+          found.push({ start, problem: `Intl.${property.name} belongs in formats.ts` });
+        }
+      } else if (formatting.test(property.name)) {
+        found.push({ start: property.start, problem: `${property.name} belongs in formats.ts` });
+      }
+    },
     JSXOpeningElement(node) {
       // A component of ours, such as `<Page>`, rather than an element of HTML.
       const component = node.name.type !== "JSXIdentifier" || /^[A-Z]/.test(node.name.name);

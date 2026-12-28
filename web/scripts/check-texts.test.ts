@@ -260,3 +260,57 @@ test("accepts date and number forms, and still compares the names of their value
     ["fr.json: a takes {count}, {jour}, but en.json takes {count}, {day}"],
   );
 });
+
+test("refuses a language file whose name is not in its usual form", () => {
+  for (const [file, usual] of [
+    ["pt-br.json", "pt-BR.json"],
+    ["FR.json", "fr.json"],
+  ]) {
+    const top = folder({ "languages/en.json": { a: "A" }, [`languages/${file}`]: { a: "A" } });
+    assert.deepEqual(findProblems(top), [`${file} must be named ${usual}`]);
+  }
+});
+
+test("refuses dates and numbers that are formatted outside formats.ts", () => {
+  const source = `export function show(day: Date, count: number) {
+    new Intl.DateTimeFormat("en").format(day);
+    Intl.NumberFormat("en").format(count);
+    new Intl.RelativeTimeFormat("en");
+    new Intl.ListFormat("en");
+    day.toLocaleString();
+    day.toLocaleDateString("en");
+    day?.toLocaleTimeString();
+  }`;
+  const top = folder({ "languages/en.json": {}, "shell/day.ts": source });
+  assert.deepEqual(
+    findProblems(top),
+    [
+      "2: Intl.DateTimeFormat",
+      "3: Intl.NumberFormat",
+      "4: Intl.RelativeTimeFormat",
+      "5: Intl.ListFormat",
+      "6: toLocaleString",
+      "7: toLocaleDateString",
+      "8: toLocaleTimeString",
+    ].map((found) => {
+      const [line, use] = found.split(": ");
+      return `src/shell/day.ts:${line}: ${use} belongs in formats.ts`;
+    }),
+  );
+});
+
+test("accepts them in formats.ts and in tests, and the other uses of Intl anywhere", () => {
+  const formats = 'new Intl.DateTimeFormat("en"); (1).toLocaleString();';
+  const other = `const rules = new Intl.PluralRules("en") as unknown as Intl.NumberFormat;
+    const names = new Intl.DisplayNames(["en"], { type: "region" });
+    const sorted = new Intl.Collator("en");
+    export const capital = "a".toLocaleUpperCase("tr") + "A".toLocaleLowerCase("tr");
+    export type Options = Intl.DateTimeFormatOptions;`;
+  const top = folder({
+    "languages/en.json": {},
+    "formats.ts": formats,
+    "formats.test.ts": formats,
+    "names.ts": other,
+  });
+  assert.deepEqual(findProblems(top), []);
+});

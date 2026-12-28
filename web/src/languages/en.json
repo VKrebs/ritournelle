@@ -1,5 +1,4 @@
 {
-  "language.name": "English",
   "today.title": "Today",
   "today.empty": "No chores yet.",
   "calendar.title": "Calendar",
@@ -10,7 +9,11 @@
   "chores.empty": "No chores yet.",
   "household.title": "Household",
   "household.empty": "No members yet.",
+  "household.language": "Language",
   "household.appearance": "Appearance",
+  "formats.title": "Dates and numbers",
+  "formats.country": "Country",
+  "formats.example": "{day, date, ::EEEEdMMMM}, {day, date, short}, {time, time, short}, {amount, number}. Weeks start on {first, date, ::EEEE}.",
   "display.blackboard": "Blackboard",
   "display.whiteboard": "Whiteboard",
   "display.device": "Same as device",
@@ -34,7 +37,7 @@
   "serverKnows.canSetup": "When it was set up.",
   "serverKnows.cannot": "What it cannot read",
   "serverKnows.cannotHousehold": "Anything about your household. This version has no accounts, and nothing you enter leaves this device.",
-  "serverKnows.cannotAppearance": "Your choice of appearance, which stays on this device.",
+  "serverKnows.cannotChoices": "Your choices of appearance, dates and numbers, which stay on this device.",
   "serverKnows.optional": "What optional features change",
   "serverKnows.optionalNone": "There are none yet.",
   "serverKnows.proxy": "A hosting company or a proxy in front of the server also sees the network addresses."

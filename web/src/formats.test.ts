@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { deviceRegion, type Formats, formatsFor, regions } from "./formats.ts";
+import { deviceRegion, type Formats, formatsFor, type Personal, regions } from "./formats.ts";
 
 // A Monday.
 const day = new Date(2026, 11, 28, 14, 30);
@@ -28,7 +29,7 @@ test("English with the format of France", () => {
     firstDay: 1,
   });
   // The space is one at which a line does not break.
-  assert.equal(formats.number(1000.5), "1\u202f000,5");
+  assert.equal(formats.number(1000.5), "1\u00a0000,5");
 });
 
 test("English with the format of the United States", () => {
@@ -227,4 +228,59 @@ test("the languages of minorities that a country writes in", () => {
     const own = new Intl.NumberFormat(`${language}-${region}`).format(1000.5);
     assert.equal(formatsFor(language, region).number(1000.5), own, `${language}-${region}`);
   }
+});
+
+/** The characters of the typeface file that every device has: the one for plain Latin. */
+function plainLatin(): (character: string) => boolean {
+  const styles = readFileSync(
+    new URL("../node_modules/@fontsource-variable/inter/wght.css", import.meta.url),
+    "utf8",
+  );
+  const list = /inter-latin-wght-normal[^}]*unicode-range:([^;]*);/.exec(styles)?.[1] ?? "";
+  const ranges = list.split(",").map((range) => {
+    const [first = "", last = first] = range.trim().slice("U+".length).split("-");
+    return [Number.parseInt(first, 16), Number.parseInt(last, 16)] as const;
+  });
+  return (character) => {
+    const code = character.codePointAt(0) ?? 0;
+    return ranges.some(([first, last]) => code >= first && code <= last);
+  };
+}
+
+// Another character makes the browser ask the server for the file of a typeface that has it, and
+// that would tell the server about the country.
+test("no country writes with a character that needs another typeface file", () => {
+  const has = plainLatin();
+  const personal: Personal[] = [
+    {},
+    ...(["28/12/2026", "12/28/2026", "2026-12-28", "28.12.2026"] as const).map((dates) => ({
+      dates,
+    })),
+    ...(["1 000,5", "1,000.5", "1.000,5", "1'000.5"] as const).map((numbers) => ({ numbers })),
+    { hours: 12 },
+    { hours: 24 },
+  ];
+  const found = new Set<string>();
+  for (const language of ["en", "fr"]) {
+    for (const region of regions) {
+      for (const choices of personal) {
+        const formats = formatsFor(language, region, choices);
+        const shown = [
+          formats.number(-1234567.5),
+          formats.number(0.5, { style: "percent" }),
+          formats.date(day, written),
+          formats.date(day, {}),
+          formats.date(day, { month: "long", year: "numeric" }),
+          formats.time(day),
+          formats.time(new Date(2026, 11, 28, 0, 5)),
+        ].join("");
+        for (const character of shown) {
+          if (!has(character)) {
+            found.add(`U+${character.codePointAt(0)?.toString(16)} ${language}-${region}`);
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual([...found], []);
 });

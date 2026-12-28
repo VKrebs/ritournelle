@@ -148,6 +148,15 @@ function inLanguage(format: Intl.DateTimeFormat, moment: Date | number, language
 }
 
 /**
+ * With an ordinary space that does not break where a country writes a narrow one, as France does
+ * between thousands. The typeface file that every device has lacks the narrow one, so the browser
+ * would ask the server for another file, which would tell it about the country.
+ */
+function wideSpaces(text: string): string {
+  return text.replaceAll("\u202f", "\u00a0");
+}
+
+/**
  * The formats of a country, with the choices of a person. A country that is not known here, such as
  * one kept by another version, is replaced by the language's own, or by the United States.
  */
@@ -166,7 +175,7 @@ export function formatsFor(language: string, wanted: string, personal: Personal 
     ? clock[personal.hours]
     : dateFormat(locale, { hour: "numeric" }).resolvedOptions().hourCycle;
 
-  return {
+  const formats: Formats = {
     language,
     number: (value, options = {}) =>
       kept(
@@ -205,6 +214,12 @@ export function formatsFor(language: string, wanted: string, personal: Personal 
         language,
       ),
     firstDay: personal.firstDay ?? country.firstDay,
+  };
+  return {
+    ...formats,
+    number: (value, options) => wideSpaces(formats.number(value, options)),
+    date: (day, form) => wideSpaces(formats.date(day, form)),
+    time: (moment) => wideSpaces(formats.time(moment)),
   };
 }
 

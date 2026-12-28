@@ -67,6 +67,8 @@
   --mark-offset: 8px;
   /* Less room than this for the sentence of a notice, and its button goes under it. */
   --sentence: 16rem;
+  /* The widest a list to choose from gets. */
+  --field: 20rem;
   /* The least a control measures, in both directions. */
   --touch: 44px;
   /* The drawing on the switch of the display, and the circle of a radio button. */

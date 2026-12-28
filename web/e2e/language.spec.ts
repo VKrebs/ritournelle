@@ -45,10 +45,23 @@ test("the first supported language wins", async ({ page }) => {
   await expectLanguage(page, "fr");
 });
 
+test.describe("with a language chosen before", () => {
+  test.use({ locale: "en-US" });
+
+  test("the app opens in it, whatever the browser says", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("ritournelle.language", "fr"));
+    const files = await open(page);
+    await expectLanguage(page, "fr");
+    expect(files.filter((file) => frenchFile.test(file))).toHaveLength(1);
+  });
+});
+
 test.describe("when the French file cannot load", () => {
   test.use({ locale: "fr-FR" });
 
-  test("the app falls back to English", async ({ page }) => {
+  test("the app falls back to English, and does not load again by itself", async ({ page }) => {
+    let loads = 0;
+    page.on("load", () => (loads += 1));
     let refused = 0;
     await page.route(frenchFile, (route) => {
       refused += 1;
@@ -56,6 +69,9 @@ test.describe("when the French file cannot load", () => {
     });
     await open(page);
     await expectLanguage(page, "en");
+    // Long enough for another load, if the page wrongly asked for one.
+    await page.waitForTimeout(500);
     expect(refused).toBe(1);
+    expect(loads).toBe(1);
   });
 });

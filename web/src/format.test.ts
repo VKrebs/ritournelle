@@ -28,9 +28,9 @@ test("a text holds no markup", () => {
 test("counts and dates in a text follow the country", () => {
   const france = formatsFor("en", "FR");
   const states = formatsFor("en", "US");
-  assert.equal(formatText(chores, france, { count: 1200 }), "1\u202f200 chores");
+  assert.equal(formatText(chores, france, { count: 1200 }), "1\u00a0200 chores");
   assert.equal(formatText(chores, states, { count: 1200 }), "1,200 chores");
-  assert.equal(formatText("{n, number}", france, { n: 1000.5 }), "1\u202f000,5");
+  assert.equal(formatText("{n, number}", france, { n: 1000.5 }), "1\u00a0000,5");
   assert.equal(formatText("{n, number, ::percent}", states, { n: 0.5 }), "50%");
 
   const day = new Date(2026, 11, 28, 14, 30);
@@ -40,5 +40,5 @@ test("counts and dates in a text follow the country", () => {
   assert.equal(formatText("{day, date, short}", france, { day }), "28/12/2026");
   assert.equal(formatText("{day, date}", states, { day }), "12/28/2026");
   assert.equal(formatText("{day, time}", france, { day }), "14:30");
-  assert.equal(formatText("{day, time, short}", states, { day }), "2:30\u202fPM");
+  assert.equal(formatText("{day, time, short}", states, { day }), "2:30\u00a0PM");
 });

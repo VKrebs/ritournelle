@@ -75,7 +75,7 @@ In `fr.json`, the space inside « » and before `:` is `\u00a0`, and before `;`,
 
 The name of the product, "Ritournelle", is not translated: it is `productName` in `web/src/product.ts`.
 
-A new language is a new file in `web/src/languages`, named after its code, such as `es.json`, with every text of `en.json`. Its `language.name` is the name of the language in that language. No code changes.
+A new language is a new file in `web/src/languages`, named after its code, such as `es.json`, with every text of `en.json`. No code changes.
 
 `useText()` gives a `Text`, not just a string. A component whose property people read or hear asks for that type, as in `label: Text`, so that a plain string cannot be passed to it. A component that looks the text up itself asks for its name, a `TextName`, as in `<Page title="today.title">`.
 

@@ -1,0 +1,19 @@
+.select {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: var(--space-1);
+}
+
+/* As wide as a list needs, and never wider than what holds it. */
+.field {
+  width: 100%;
+  max-width: var(--field);
+  min-height: var(--touch);
+  padding-inline: var(--space-3);
+  border: var(--stroke) solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--board);
+  font-size: var(--size-3);
+  cursor: pointer;
+}

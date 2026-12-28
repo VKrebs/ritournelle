@@ -8,7 +8,12 @@ const toWhiteboard = "Switch to whiteboard";
 const toBlackboard = "Switch to blackboard";
 
 const button = (page: Page) => page.getByRole("button", { name: /^Switch to / });
-const radio = (page: Page, name: string) => page.getByRole("radio", { name, exact: true });
+/** A choice of the display: the language has a "Same as device" of its own. */
+const radio = (page: Page, name: string) =>
+  page.getByRole("group", { name: /^(Appearance|Apparence)$/ }).getByRole("radio", {
+    name,
+    exact: true,
+  });
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 
 /** The colour of the browser's own bar, written as the page's colours are. */

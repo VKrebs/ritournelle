@@ -9,7 +9,7 @@ const sections: readonly { title: TextName; sentences: readonly TextName[] }[] =
   { title: "serverKnows.can", sentences: ["serverKnows.canDevices", "serverKnows.canSetup"] },
   {
     title: "serverKnows.cannot",
-    sentences: ["serverKnows.cannotHousehold", "serverKnows.cannotAppearance"],
+    sentences: ["serverKnows.cannotHousehold", "serverKnows.cannotChoices"],
   },
   { title: "serverKnows.optional", sentences: ["serverKnows.optionalNone"] },
 ];

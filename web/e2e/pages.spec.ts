@@ -29,7 +29,7 @@ const pages = {
         "What it cannot read",
         [
           "Anything about your household. This version has no accounts, and nothing you enter leaves this device.",
-          "Your choice of appearance, which stays on this device.",
+          "Your choices of appearance, dates and numbers, which stay on this device.",
         ],
       ],
       ["What optional features change", ["There are none yet."]],
@@ -57,7 +57,7 @@ const pages = {
         "Ce qu’il ne peut pas lire",
         [
           "Quoi que ce soit sur votre foyer. Cette version n’a pas de comptes, et rien de ce que vous saisissez ne quitte cet appareil.",
-          "Votre choix d’apparence, qui reste sur cet appareil.",
+          "Vos choix d’apparence, de dates et de nombres, qui restent sur cet appareil.",
         ],
       ],
       ["Ce que changent les fonctions facultatives", ["Il n’y en a pas encore."]],
