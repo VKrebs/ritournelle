@@ -39,3 +39,4 @@
 - [ ] 5.2 Fix base images by their exact content and keep them updated; verify that a changed content is noticed
 - [ ] 5.3 Publish signed images for both processor types with a list of contents, and document how to check one; verify with a published image, and with a changed one that must be refused
 - [ ] 5.4 Ship the licence texts of every library and typeface with the app and the image; verify that a part without one is refused
+- [ ] 5.5 Try the app on a real iPhone and a real Android phone over HTTPS: installing, the icon, the navigation above the phone's own bar, opening in flight mode, and an upgrade; record what was seen
