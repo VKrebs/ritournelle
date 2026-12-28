@@ -1,0 +1,103 @@
+/*
+ * Every value of the look. A new look is mostly a change of this file.
+ * A colour is `light-dark(whiteboard, blackboard)`, and `color-scheme` decides which one shows.
+ */
+
+/* The files of the typefaces that `--font-hand` and `--font-text` name. */
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/caveat/wght.css";
+
+:root {
+  color-scheme: light dark;
+
+  --board: light-dark(#fff, #222a28);
+  --ink: light-dark(#1b2422, #eef0ea);
+  --ink-soft: light-dark(#56625d, #b9c2bd);
+  /* Between things. */
+  --line: light-dark(#cbd2ce, #4b5753);
+  /* Around controls. */
+  --edge: light-dark(#8b9691, #7d8984);
+  --tint: light-dark(#eef1ef, #2f3936);
+  --late: light-dark(#b0265a, #f7b3c0);
+
+  /* A member's chalk, for strikes, bands and markers. */
+  --chalk-1: #f2df8b;
+  --chalk-2: #f1a6b4;
+  --chalk-3: #a8ccec;
+  --chalk-4: #b9dfa2;
+  --chalk-5: #f5c491;
+  --chalk-6: #d0bff2;
+  /* The same six for a member's name, readable on either board. */
+  --name-1: light-dark(#7d5a00, #f3e08c);
+  --name-2: light-dark(#b0265a, #f2a7b5);
+  --name-3: light-dark(#1c5c9e, #a9cdec);
+  --name-4: light-dark(#3a691d, #bfe4a9);
+  --name-5: light-dark(#984600, #f7c896);
+  --name-6: light-dark(#6539ad, #d6c7f5);
+
+  /* Text sizes are in `rem`, so that they follow the text size chosen in the browser. */
+  --size-1: 3rem;
+  --size-2: 1.875rem;
+  --size-3: 1.125rem;
+  --size-4: 0.9375rem;
+
+  --font-hand: "Caveat Variable", "Segoe Print", cursive;
+  --font-text: "Inter Variable", system-ui, sans-serif;
+  --weight-text: 400;
+  --weight-strong: 600;
+  --weight-hand: 700;
+  --leading-text: 1.45;
+  --leading-hand: 1.05;
+  /* For the headings that are not handwritten. */
+  --leading-heading: 1.3;
+
+  /* Spacing and shapes are in `px`: with larger text, the room goes to the text, not to them. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 36px;
+  --radius: 6px;
+  --stroke: 1px;
+  /* The line around what the keyboard is on. */
+  --outline: 2px;
+  /* The line under the area that one is in, and its distance from the word. */
+  --mark: 3px;
+  --mark-offset: 8px;
+  /* Less room than this for the sentence of a notice, and its button goes under it. */
+  --sentence: 16rem;
+  /* The least a control measures, in both directions. */
+  --touch: 44px;
+  /* The drawing on the switch of the display, and the circle of a radio button. */
+  --sign: 20px;
+  --radio: 18px;
+  /* The widest a screen's content gets, and the room at its sides. */
+  --width: 1240px;
+  /* With the room that a phone on its side keeps for itself, at both sides for any direction. */
+  --gutter: max(16px, 4vw, env(safe-area-inset-left), env(safe-area-inset-right));
+  /* The room above the name, which is at least what a phone keeps for its own bar. */
+  --top-room: max(16px, env(safe-area-inset-top));
+  /* Less than the gutter at the sides of a phone's navigation, which needs the width. */
+  --nav-gutter: max(8px, env(safe-area-inset-left), env(safe-area-inset-right));
+  /* The height of the screen, without the bars that a phone's browser shows and hides. */
+  --screen: 100dvh;
+  /* Kept free above the bottom of a phone when scrolling to something: three rows of navigation, as with text at 200%, and the phone's own bar. */
+  --nav-room: 200px;
+}
+
+/* A choice of the member, which `public/display.js` puts on the root. Without one, the device decides. */
+:root[data-display="light"] {
+  color-scheme: light;
+}
+
+:root[data-display="dark"] {
+  color-scheme: dark;
+}
+
+/* Phones. */
+@media (width < 720px) {
+  :root {
+    --size-1: 2.5rem;
+  }
+}

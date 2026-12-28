@@ -21,6 +21,8 @@ services:
       - RITOURNELLE_BACKUP_PASSPHRASE
       # Passed on only when .env sets it.
       - RITOURNELLE_LOG
+      # Passed on only when .env sets it: an empty address is an error.
+      - RITOURNELLE_SOURCE
       # So that messages of the program name docker compose commands.
       - RITOURNELLE_COMPOSE=1
     volumes:

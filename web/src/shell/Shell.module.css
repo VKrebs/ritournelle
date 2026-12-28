@@ -1,0 +1,44 @@
+/* At least as high as the screen, so that the navigation of a phone is at its bottom. */
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-height: var(--screen);
+}
+
+/* The name and the navigation, side by side. */
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  width: 100%;
+  max-width: var(--width);
+  margin-inline: auto;
+  padding-block-start: var(--top-room);
+  padding-inline: var(--gutter);
+}
+
+/* The navigation, then the switch of the display. */
+.end {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+/*
+ * Phones. The name and the navigation are apart: without boxes of their own, the navigation can go
+ * to the bottom. The switch of the display is then the one in the header.
+ */
+@media (width < 720px) {
+  .top,
+  .end {
+    display: contents;
+  }
+
+  .display {
+    display: none;
+  }
+}

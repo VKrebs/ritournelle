@@ -1,4 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+import { screenList } from "../src/screen-list.ts";
+
+/** Opens a screen, and waits until it has asked for what it shows: its heading and typefaces. */
+async function open(page: Page, path: string) {
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+}
 
 test("the page contacts only its own server, and nothing is blocked", async ({ page }) => {
   const hosts = new Set<string>();
@@ -9,9 +17,12 @@ test("the page contacts only its own server, and nothing is blocked", async ({ p
       blocked.push(message.text());
     }
   });
-  await page.goto("/");
-  // The shared rules are the last thing the page loads.
-  await expect(page.getByTestId("core-version")).toHaveText(/^\d/);
+  for (const { path } of screenList) {
+    await open(page, path);
+  }
+  // The shared rules are the last thing About loads.
+  await page.goto("/about");
+  await expect(page.getByTestId("core-version")).toHaveText(/^Version \d/);
   expect([...hosts]).toEqual(["localhost:4179"]);
   expect(blocked).toEqual([]);
 });
@@ -33,4 +44,35 @@ test("the browser refuses to contact another server", async ({ page }) => {
       }),
   );
   expect(directive).toBe("connect-src");
+});
+
+test.describe("with the service worker", () => {
+  test.use({ serviceWorkers: "allow" });
+
+  test("the worker too contacts only this server", async ({ page, context }) => {
+    const hosts = new Set<string>();
+    let byWorker = 0;
+    context.on("request", (request) => {
+      hosts.add(new URL(request.url()).host);
+      byWorker += request.serviceWorker() === null ? 0 : 1;
+    });
+    const blocked: string[] = [];
+    context.on("console", (message) => {
+      if (message.text().includes("Content Security Policy")) {
+        blocked.push(message.text());
+      }
+    });
+    await page.goto("/");
+    await expect
+      .poll(() =>
+        page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state),
+      )
+      .toBe("activated");
+    for (const { path } of screenList) {
+      await open(page, path);
+    }
+    expect(byWorker).toBeGreaterThan(0);
+    expect([...hosts]).toEqual(["localhost:4179"]);
+    expect(blocked).toEqual([]);
+  });
 });

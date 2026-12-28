@@ -10,18 +10,23 @@ const program = join(
   process.platform === "win32" ? "ritournelle.exe" : "ritournelle",
 );
 
+// These tests look for words. The version is on About.
+test.use({ locale: "en-US" });
+
 test("the browser gives the same version as the server program", async ({ page }) => {
   const native = execFileSync(program, ["--version"], { encoding: "utf8" }).trim();
-  await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Ritournelle");
-  await expect(page.getByTestId("core-version")).toHaveText(native.replace("ritournelle ", ""));
+  await page.goto("/about");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("About");
+  await expect(page.getByTestId("core-version")).toHaveText(
+    native.replace("ritournelle", "Version"),
+  );
 });
 
 test("the page is not blank when the shared rules cannot load", async ({ page }) => {
   await page.route("**/*.wasm", (route) => route.abort());
-  await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Ritournelle");
-  await expect(page.getByTestId("core-version")).toHaveText("unavailable");
+  await page.goto("/about");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("About");
+  await expect(page.getByTestId("core-version")).toHaveText("The version is not available.");
 });
 
 // A WebAssembly module that loads, with the functions that the page calls, but whose `version`
@@ -46,8 +51,8 @@ test("the page says so when the loaded rules fail", async ({ page }) => {
   );
   const errors: string[] = [];
   page.on("console", (message) => errors.push(message.text()));
-  await page.goto("/");
-  await expect(page.getByTestId("core-version")).toHaveText("unavailable");
+  await page.goto("/about");
+  await expect(page.getByTestId("core-version")).toHaveText("The version is not available.");
   // Loading worked, and it is the call that failed: `unreachable` ran.
   expect(errors.join("\n")).toContain("unreachable");
 });

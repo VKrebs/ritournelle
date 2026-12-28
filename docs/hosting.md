@@ -2,7 +2,7 @@
 
 <!-- .github/workflows/checks.yml runs some of these commands word for word. -->
 
-Ritournelle is young. Today it shows one page with its version, and nothing more: there are no accounts and no chores yet. Installing it is only useful for trying it.
+Ritournelle is young. Today its screens are still empty: there are no accounts and no chores yet. Installing it is only useful for trying it.
 
 This guide is for a home server, a NAS or a small rented server, and for someone who has used Docker once. Type each command in a terminal on that machine. The installation makes a folder `ritournelle`; type all later commands in it. On Linux or a NAS, if Docker answers `permission denied`, put `sudo` before `docker`, or add your user to the group `docker` (which gives that user full control of the machine).
 
@@ -53,7 +53,7 @@ Build and start. The first time takes several minutes:
 
     docker compose up --detach --build --wait
 
-Then open `https://` followed by your address in a browser. You see the name Ritournelle and a version number. The certificate can take a minute.
+Then open `https://` followed by your address in a browser. You see the name Ritournelle and the screen Today. **About**, which **Household** links to, shows the version. The certificate can take a minute.
 
 If the command ends with an error, these show what happened:
 
@@ -75,6 +75,17 @@ To stop them, keeping your data:
 To start them again:
 
     docker compose up --detach --wait
+
+### Install it on your devices
+
+Ritournelle can be installed like an app, from the browser, once you have opened your address with HTTPS:
+
+- **Android,** in Chrome: the menu ⋮, then **Install app** or **Add to Home screen**.
+- **iPhone and iPad,** in Safari: the Share button, then **Add to Home Screen**.
+- **Windows,** in Edge or Chrome: the install icon in the address bar, or the browser's menu.
+- **macOS:** in Safari, **File**, then **Add to Dock**. In Chrome or Edge, the install icon in the address bar.
+
+Once opened, it is kept on the device, so that it opens at once, also when the server does not answer. Without HTTPS, or with a certificate that the browser warns about, it is not kept.
 
 ## Without a public address
 
@@ -135,7 +146,9 @@ For a proxy in another container on this machine, publish no port. Put both on o
 **4. Set up your proxy.** It passes requests to `127.0.0.1:8080`, to port 8080 of the home network address, or to `ritournelle:8080` for a proxy in a container. Then open `https://` followed by your address.
 
 - It serves HTTPS.
+- It does not ask for a login of its own in front of the app: that is not supported yet.
 - It gives Ritournelle an address of its own, not a folder such as `/chores` of another site.
+- It does not change the pages and files on the way, for example by adding a script or by rewriting them. If it does, devices do not keep the app, and it does not open without your server.
 - It closes an idle connection to Ritournelle after less than 10 seconds. Ritournelle closes it at 10 seconds, and a proxy that still uses it then shows errors.
 - If you want the same privacy as with Caddy here, it keeps no access log, the list of who asked for what.
 
@@ -253,6 +266,8 @@ Build and start:
 
     docker compose up --detach --build --wait
 
+A device that has used Ritournelle before shows the new version from the second time it is opened: the first time, it shows the version that it kept, and fetches the new one. An installed app must be closed completely, not only left, and opened again.
+
 When a new version changes the form of the data, the server first saves a copy named `before-upgrade-…`, then upgrades. If the upgrade fails, the data stays as it was. These show what happened, also when the start fails for another reason:
 
     docker compose logs ritournelle
@@ -345,8 +360,13 @@ Settings are lines in `.env`. After a change, run `docker compose up --detach --
 | `DOMAIN` | The address where people reach your server | none, you must give it |
 | `RITOURNELLE_BACKUP_PASSPHRASE` | Protects backups and opens them | none: backups are not protected |
 | `RITOURNELLE_LOG` | How much the server writes in its log: `error`, `warn`, `info`, `debug`, `trace` or `off` | `info` |
+| `RITOURNELLE_SOURCE` | The address of the source code, which **About** links to. It starts with `https://` or `http://` | the project's own |
 
 Two more settings exist in the program: `RITOURNELLE_DATA`, the folder of the data, set to `/data` by the image, and `RITOURNELLE_LISTEN`, the address and port that the server answers on, set to `0.0.0.0:8080` (every address of the container) by the image. With Docker Compose, leave them as they are; lines for them in `.env` have no effect.
+
+### If you changed Ritournelle
+
+Ritournelle is under the GNU Affero General Public License, version 3. If you offer a changed version to others over a network, the licence asks you to offer them its source code. Publish it, and set `RITOURNELLE_SOURCE` in `.env` to its address, so that **About** links to yours.
 
 ## The log
 

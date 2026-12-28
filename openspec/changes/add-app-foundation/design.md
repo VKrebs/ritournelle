@@ -48,6 +48,13 @@ Chosen with the household after comparing several drawings and a clickable proto
 
 These values are design tokens defined once. The palette holds six member colours; from the seventh member on, colours repeat, and names always accompany them.
 
+### Styles are easy to find and to change
+Values such as colours, sizes and spacing live in one file of design tokens. Everything else about a component's look lives in a style file of its own, beside it, whose names cannot reach another component. Automated checks refuse a literal value outside the tokens and a rule that reaches beyond its component. So a new look is mostly a change of one file, and a change to one component cannot break another.
+- *Alternative:* utility classes in the markup. Rejected: the look would be spread over every screen.
+
+### Texts live in translation files from the first screen
+One file per language holds every visible text, by name. Program code contains only names, and automated checks refuse anything else. Styles use directions such as "start" and "end" instead of "left" and "right", so that right-to-left languages stay possible.
+
 ### Tests come first
 The code is written test-first: a failing test for each scenario, then the least code that passes it, then tidying up. Rules and encryption are tested in Rust, screens in a real browser against the real server. Configuration and purely visual styling get automated checks (contrast, typefaces, sizes) instead of a test beforehand.
 - *Alternative:* write the tests after the code. Rejected: a test that never failed proves little, and mistakes in encryption or balances are hard to see.

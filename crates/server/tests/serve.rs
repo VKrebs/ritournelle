@@ -229,3 +229,63 @@ fn an_unusable_log_setting_stops_the_start() {
     assert!(message.contains("RITOURNELLE_LOG"), "{message}");
     assert!(message.contains("info,hyper=debug"), "{message}");
 }
+
+#[test]
+fn the_source_is_the_projects_own_unless_the_owner_names_another() {
+    let source = |arguments: &[&str], settings: &[(&str, &str)]| {
+        let folder = tempfile::tempdir().unwrap();
+        let server = Server::start_with(folder.path(), arguments, settings);
+        let (status, headers, body) = server.get("/api/about");
+        assert_eq!(status, 200);
+        let json = ("content-type".to_owned(), "application/json".to_owned());
+        assert!(headers.contains(&json), "{headers:?}");
+        body
+    };
+    const SETTING: (&str, &str) = ("RITOURNELLE_SOURCE", "https://example.org/from-env");
+
+    // The version of this build ends in `-dev`.
+    let own = r#"{"source":"https://github.com/VKrebs/ritournelle/tree/main"}"#;
+    assert_eq!(source(&[], &[]), own);
+    assert_eq!(
+        source(&[], &[SETTING]),
+        r#"{"source":"https://example.org/from-env"}"#
+    );
+    assert_eq!(
+        source(&["--source", "http://nas.local:3000/me?a=1#b"], &[SETTING]),
+        r#"{"source":"http://nas.local:3000/me?a=1#b"}"#
+    );
+}
+
+#[test]
+fn a_source_that_is_not_a_web_address_stops_the_start() {
+    for value in [
+        "javascript:alert(1)",
+        "example.org",
+        "",
+        "https://someone:s3cret-marker@example.org/",
+        "https://git:s3cret-marker@git:3000/me/repo",
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().join("data");
+
+        let mut server = program()
+            .args(["serve", "--listen", "127.0.0.1:0", "--data"])
+            .arg(&data)
+            .env("RITOURNELLE_SOURCE", value)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let status = wait(&mut server);
+
+        assert!(!status.success(), "{value}");
+        let mut message = String::new();
+        let mut errors = server.stderr.take().unwrap();
+        errors.read_to_string(&mut message).unwrap();
+        for part in ["RITOURNELLE_SOURCE", "https://", "http://"] {
+            assert!(message.contains(part), "{value}: {message}");
+        }
+        assert!(!message.contains("s3cret-marker"), "{message}");
+        // Refused before anything is done with the data.
+        assert!(!data.exists(), "{value}");
+    }
+}

@@ -9,7 +9,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use axum::Router;
 use axum::extract::State;
 use axum::http::{Method, StatusCode, Uri, header};
@@ -33,6 +33,62 @@ const LAST_REQUESTS: Duration = Duration::from_secs(5);
 const MISSING_PAGE: &str = "The web page is missing from this program. Build it, and the \
                             program again, with `cargo xtask build`.";
 
+/// Where the project publishes its source.
+const PROJECT: &str = "https://github.com/VKrebs/ritournelle";
+
+/// The address of the source of this program: the one that the owner names, as
+/// the licence asks of who offers a changed version, or else the project's own.
+pub fn source(named: Option<String>) -> Result<String> {
+    let Some(address) = named else {
+        return Ok(default_source(ritournelle_core::version()));
+    };
+    // The value is left out of the message, as it may hold a password.
+    ensure!(
+        is_web_address(&address),
+        "RITOURNELLE_SOURCE, or --source, is not a web address. Give one that starts with \
+         https:// or http://, without spaces, user name or password, such as \
+         https://example.org/ritournelle. Write an international host name in its xn-- form."
+    );
+    Ok(address)
+}
+
+/// A released version has a tag. One in the making, which ends in `-dev`, is on
+/// the main branch.
+fn default_source(version: &str) -> String {
+    if version.ends_with("-dev") {
+        format!("{PROJECT}/tree/main")
+    } else {
+        format!("{PROJECT}/tree/v{version}")
+    }
+}
+
+/// Whether the page can link to this: the start is as it expects it, and there
+/// is a host, but nothing that names a user.
+fn is_web_address(address: &str) -> bool {
+    let starts_well = address.starts_with("https://") || address.starts_with("http://");
+    let unbroken = !address
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control());
+    let host_alone = address.parse::<Uri>().is_ok_and(|parsed| {
+        parsed.authority().is_some_and(|authority| {
+            let (whole, host) = (authority.as_str(), authority.host());
+            // `@` ends a user name. Without one, only a port may follow the host.
+            !whole.contains('@')
+                && !host.is_empty()
+                && (whole == host || authority.port_u16().is_some())
+        })
+    });
+    starts_well && unbroken && host_alone
+}
+
+/// The answer of `/api/about`.
+fn about_answer(source: &str) -> String {
+    // What a JSON text cannot hold as it is. Control characters, the third kind,
+    // are in no address that was accepted.
+    let source = source.replace('\\', r"\\").replace('"', r#"\""#);
+    format!(r#"{{"source":"{source}"}}"#)
+}
+
 /// The web page as Vite built it. It may be missing, so that the server and its
 /// tests compile on a fresh checkout.
 #[derive(RustEmbed)]
@@ -47,13 +103,21 @@ type Page = fn(&str) -> Option<Cow<'static, [u8]>>;
 struct App {
     storage: Arc<Storage>,
     page: Page,
+    /// The answer of `/api/about`, the same for as long as the server runs.
+    about: Arc<str>,
 }
 
-pub fn router(storage: Arc<Storage>, page: Page) -> Router {
+pub fn router(storage: Arc<Storage>, page: Page, source: &str) -> Router {
+    let about = about_answer(source).into();
     let routes = Router::new()
         .route("/api/health", get(health))
+        .route("/api/about", get(about_this_server))
         .fallback(other)
-        .with_state(App { storage, page });
+        .with_state(App {
+            storage,
+            page,
+            about,
+        });
     // The headers last, so that every answer has them.
     protection::headers(log::requests(routes))
 }
@@ -78,14 +142,14 @@ fn runtime() -> Builder {
 }
 
 /// Serves until the program is asked to stop.
-pub fn serve(listen: SocketAddr, storage: Storage) -> Result<()> {
+pub fn serve(listen: SocketAddr, storage: Storage, source: &str) -> Result<()> {
     runtime()
         .build()
         .context("Could not start the server. Check the free memory of this machine.")?
-        .block_on(run(listen, storage))
+        .block_on(run(listen, storage, source))
 }
 
-async fn run(listen: SocketAddr, storage: Storage) -> Result<()> {
+async fn run(listen: SocketAddr, storage: Storage, source: &str) -> Result<()> {
     // Before the server says that it listens: from then on it may be stopped.
     let stop = stop_signal().context("Could not wait for the signal to stop.")?;
     let cannot_listen = || {
@@ -99,7 +163,7 @@ async fn run(listen: SocketAddr, storage: Storage) -> Result<()> {
         .with_context(cannot_listen)?;
     let address = listener.local_addr().with_context(cannot_listen)?;
     announce(embedded, address);
-    let app = router(Arc::new(storage), embedded);
+    let app = router(Arc::new(storage), embedded, source);
     answer(listener, app, stop, HEADER_TIME).await;
     Ok(())
 }
@@ -204,6 +268,10 @@ async fn health(State(app): State<App>) -> Response {
     }
 }
 
+async fn about_this_server(State(app): State<App>) -> Response {
+    json(StatusCode::OK, app.about.to_string())
+}
+
 /// Every address without a route of its own.
 async fn other(State(app): State<App>, method: Method, uri: Uri) -> Response {
     let path = uri.path();
@@ -251,9 +319,9 @@ fn file(name: &str, content: Cow<'static, [u8]>, cache: &'static str) -> Respons
     (headers, content).into_response()
 }
 
-pub fn json(status: StatusCode, body: &'static str) -> Response {
+pub fn json(status: StatusCode, body: impl Into<Cow<'static, str>>) -> Response {
     let headers = [(header::CONTENT_TYPE, "application/json")];
-    (status, headers, body).into_response()
+    (status, headers, body.into()).into_response()
 }
 
 fn content_type(name: &str) -> &'static str {
@@ -325,7 +393,8 @@ mod tests {
     fn app(page: Page) -> (Router, Arc<Storage>, TempDir) {
         let folder = tempfile::tempdir().unwrap();
         let storage = Arc::new(Storage::open(folder.path()).unwrap());
-        (router(storage.clone(), page), storage, folder)
+        let router = router(storage.clone(), page, "https://example.org/source");
+        (router, storage, folder)
     }
 
     async fn ask(router: &Router, method: Method, path: &str) -> (StatusCode, HeaderMap, String) {
@@ -527,6 +596,74 @@ mod tests {
             "text/plain; charset=utf-8"
         );
         assert!(body.contains("cargo xtask build"), "{body}");
+    }
+
+    #[test]
+    fn the_source_matches_the_version() {
+        let tree = "https://github.com/VKrebs/ritournelle/tree";
+        assert_eq!(default_source("0.1.0-dev"), format!("{tree}/main"));
+        assert_eq!(default_source("0.1.0"), format!("{tree}/v0.1.0"));
+    }
+
+    #[tokio::test]
+    async fn an_owner_can_name_another_source() {
+        let folder = tempfile::tempdir().unwrap();
+        let storage = Arc::new(Storage::open(folder.path()).unwrap());
+        // Characters that would end or change a JSON text if written as they are.
+        let named = source(Some(r#"https://example.org/a"b?c=\d"#.into())).unwrap();
+        let router = router(storage, fake_page, &named);
+
+        let (status, headers, body) = get(&router, "/api/about").await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(value(&headers, header::CONTENT_TYPE), "application/json");
+        assert_eq!(body, r#"{"source":"https://example.org/a\"b?c=\\d"}"#);
+    }
+
+    #[test]
+    fn a_source_that_is_not_a_web_address_is_refused() {
+        // The same whatever was refused, so that nothing of a value is echoed.
+        let refusal = source(Some(String::new())).unwrap_err().to_string();
+        for part in ["RITOURNELLE_SOURCE", "xn--"] {
+            assert!(refusal.contains(part), "{refusal}");
+        }
+        for address in [
+            "javascript:alert(1)",
+            "example.org",
+            "//example.org",
+            "ftp://example.org",
+            "HTTPS://example.org",
+            "https://",
+            "https:///path",
+            "https://:443/",
+            "https://example.org:port/",
+            "https://example.org/a b",
+            " https://example.org",
+            "https://example.org\n",
+            "https://example.org/\u{7f}",
+            "https://example.org/\u{a0}",
+            "https://someone@example.org",
+            "https://someone:s3cret@example.org",
+            // With a port, and a user name that is the host's own, so that the
+            // address begins with the host.
+            "https://git:s3cret@git:3000/me/repo",
+            "https://example.org:s3cret@example.org:443/",
+            "https://x@x:80",
+            // Not in the form that a host name takes in an address.
+            "https://ex\u{e4}mple.org/",
+        ] {
+            let error = source(Some(address.into())).map_err(|error| error.to_string());
+
+            assert_eq!(error, Err(refusal.clone()), "{address:?}");
+        }
+        for address in [
+            "https://example.org",
+            "http://192.168.1.10:3000/me/ritournelle",
+            "https://[::1]:8443/x",
+            "https://example.org/~me?ref=a@b#readme",
+        ] {
+            assert_eq!(source(Some(address.into())).unwrap(), address);
+        }
     }
 
     #[test]

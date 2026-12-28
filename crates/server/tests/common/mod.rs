@@ -23,6 +23,7 @@ pub fn program() -> Command {
         .env_remove("RITOURNELLE_LISTEN")
         .env_remove("RITOURNELLE_LOG")
         .env_remove("RITOURNELLE_BACKUP_PASSPHRASE")
+        .env_remove("RITOURNELLE_SOURCE")
         .env_remove("RITOURNELLE_COMPOSE");
     command
 }
@@ -42,7 +43,16 @@ impl Server {
     pub fn start_on(folder: &Path, listen: &str) -> Server {
         let mut command = program();
         command.env("RITOURNELLE_LISTEN", listen);
-        Server::run(command, folder)
+        Server::run(command, folder, &[])
+    }
+
+    /// With these arguments and settings besides those of every start.
+    pub fn start_with(folder: &Path, arguments: &[&str], settings: &[(&str, &str)]) -> Server {
+        let mut command = program();
+        command
+            .env("RITOURNELLE_LISTEN", "127.0.0.1:0")
+            .envs(settings.iter().copied());
+        Server::run(command, folder, arguments)
     }
 
     pub fn start_logging(folder: &Path, log: &str) -> Server {
@@ -50,12 +60,13 @@ impl Server {
         command
             .env("RITOURNELLE_LISTEN", "127.0.0.1:0")
             .env("RITOURNELLE_LOG", log);
-        Server::run(command, folder)
+        Server::run(command, folder, &[])
     }
 
-    fn run(mut command: Command, folder: &Path) -> Server {
+    fn run(mut command: Command, folder: &Path, arguments: &[&str]) -> Server {
         let mut child = command
             .arg("serve")
+            .args(arguments)
             .env("RITOURNELLE_DATA", folder)
             .stderr(Stdio::piped())
             .spawn()

@@ -87,7 +87,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let storage = Arc::new(Storage::open(folder.path()).unwrap());
         // Without its page, so that `/` is answered with 503.
-        let app = web::router(storage, |_| None);
+        let app = web::router(storage, |_| None, "https://example.org/");
         let crashing = headers(log::requests(Router::new().route("/crash", get(crash))));
 
         for (router, method, path, status) in [

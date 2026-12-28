@@ -1,0 +1,30 @@
+.product {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--touch);
+  min-height: var(--touch);
+  font-family: var(--font-hand);
+  font-size: var(--size-2);
+  font-weight: var(--weight-hand);
+  line-height: var(--leading-hand);
+  text-decoration: none;
+}
+
+/* Phones. The name, with the switch of the display at the end of its line. */
+@media (width < 720px) {
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-2);
+    padding-block-start: var(--top-room);
+    padding-inline: var(--gutter);
+  }
+}
+
+/* Not drawn, so the keyboard and screen readers pass it by too. */
+@media (width >= 720px) {
+  .display {
+    display: none;
+  }
+}

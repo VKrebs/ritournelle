@@ -20,22 +20,22 @@
 
 ## 3. Interface shell
 
-- [ ] 3.1 Define the design tokens from design.md for blackboard and whiteboard, and serve both typefaces from the app; verify contrast, typefaces and text sizes with automated checks
-- [ ] 3.2 Build navigation for the five areas; verify keyboard use and 360-pixel layout with browser tests
-- [ ] 3.3 Add the display switch with "Same as device"; verify that the choice survives reopening and that the first paint already uses it
-- [ ] 3.4 Make the app installable and cache its files; verify that it opens in under 2 seconds with the network slowed
-- [ ] 3.5 Add installation guidance for iPhone, the HTTP warning, the About section and the page "What this server knows"; verify each with a browser test
+- [x] 3.1 Load English and French texts from one file per language, with plural rules, and refuse missing translations and hard-coded texts with automated checks; verify counts of 0, 1 and 2 in both languages, and that each check fails on a deliberate mistake
+- [x] 3.2 Define the design tokens from design.md for blackboard and whiteboard, serve both typefaces from the app, and give each component its own style file; verify contrast, typefaces and text sizes, and that a style outside these rules is refused
+- [x] 3.3 Build navigation for the five areas; verify keyboard use and 360-pixel layout with browser tests
+- [x] 3.4 Add the display switch with "Same as device"; verify that the choice survives reopening and that the first paint already uses it
+- [x] 3.5 Make the app installable and cache its files; verify that it opens in under 2 seconds with the network slowed
+- [x] 3.6 Add installation guidance for iPhone, the HTTP warning, the About section and the page "What this server knows"; verify each with a browser test
 
 ## 4. Localization
 
-- [ ] 4.1 Add translation loading with plural rules, in English and French; verify counts of 0, 1 and 2 in both
-- [ ] 4.2 Add language and regional format settings, stored on the device until accounts exist; verify English with French and United States formats
-- [ ] 4.3 Add checks for missing translations and hard-coded text; verify that both fail on deliberate mistakes
-- [ ] 4.4 Add a test language with texts 40% longer; verify every screen at 360 pixels
-- [ ] 4.5 Document how to contribute a language; verify by adding a temporary third language without code changes
+- [ ] 4.1 Add language and regional format settings, stored on the device until accounts exist, and show today's date in the header; verify English with French and United States formats
+- [ ] 4.2 Add a test language with texts 40% longer; verify every screen at 360 pixels
+- [ ] 4.3 Document how to contribute a language; verify by adding a temporary third language without code changes
 
-## 5. Security before the first release
+## 5. Security and licences before the first release
 
 - [ ] 5.1 Check libraries and images for published weaknesses on every pull request and every week; verify with a library version that has a known one
 - [ ] 5.2 Fix base images by their exact content and keep them updated; verify that a changed content is noticed
 - [ ] 5.3 Publish signed images for both processor types with a list of contents, and document how to check one; verify with a published image, and with a changed one that must be refused
+- [ ] 5.4 Ship the licence texts of every library and typeface with the app and the image; verify that a part without one is refused
