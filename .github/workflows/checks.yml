@@ -121,17 +121,28 @@ jobs:
           guide 'docker compose run --rm -T ritournelle restore --replace - < home.backup'
           guide 'docker compose up --detach --wait'
           healthy
-          guide 'docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls -l /copies'
-          file=$(docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls /copies \
-            | grep '^before-restore-')
-          # Get back what the restore replaced, then delete that copy.
+          guide 'docker compose exec ritournelle ritournelle copies'
+          file=$(docker compose exec -T ritournelle ritournelle copies \
+            | grep -o '^before-restore-[^ ]*')
+          # Get back what the restore replaced.
           guide 'docker compose stop ritournelle'
+          guide 'docker compose run --rm ritournelle copies'
           guide 'docker compose run --rm -T ritournelle restore --replace /data/FILE'
           guide 'docker compose up --detach --wait'
           healthy
-          guide 'docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine rm /copies/FILE'
-          left=$(docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls /copies)
-          if echo "$left" | grep -xF "$file"; then echo "The copy is still there."; exit 1; fi
+          # Take that copy out, then delete it.
+          guide 'docker compose cp ritournelle:/data/FILE .'
+          test -s "$file"
+          # The database in use is no copy, so it must stay.
+          if refusal=$(docker compose exec -T ritournelle ritournelle copies delete ritournelle.sqlite 2>&1); then
+            echo "The database in use was deleted."
+            exit 1
+          fi
+          echo "$refusal" | grep 'Nothing was deleted'
+          healthy
+          guide 'docker compose exec ritournelle ritournelle copies delete FILE'
+          left=$(docker compose exec -T ritournelle ritournelle copies)
+          if echo "$left" | grep -F "$file"; then echo "The copy is still there."; exit 1; fi
       - if: failure()
         run: |
           docker compose logs

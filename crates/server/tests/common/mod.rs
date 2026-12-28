@@ -22,7 +22,8 @@ pub fn program() -> Command {
         .env_remove("RITOURNELLE_DATA")
         .env_remove("RITOURNELLE_LISTEN")
         .env_remove("RITOURNELLE_LOG")
-        .env_remove("RITOURNELLE_BACKUP_PASSPHRASE");
+        .env_remove("RITOURNELLE_BACKUP_PASSPHRASE")
+        .env_remove("RITOURNELLE_COMPOSE");
     command
 }
 

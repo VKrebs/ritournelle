@@ -200,8 +200,6 @@ When you read `The data is restored`, start the server:
 
     docker compose up --detach --wait
 
-The message also names `ritournelle serve`: with Docker, the command above does that. In the same way, where a message says `ritournelle restore`, type `docker compose run --rm -T ritournelle restore`.
-
 To check, open `https://` followed by your address and `/api/health`. It shows `{"status":"ok"}`.
 
 An older version of Ritournelle does not open data of a newer one.
@@ -282,11 +280,15 @@ To upgrade again later, first run `git checkout main`.
 
 The server saves `before-upgrade-…` before it changes the form of the data, and `restore --replace` saves `before-restore-…`. Ritournelle never deletes them. They are not protected by your passphrase, and they use disk space.
 
-The `ritournelle` image holds only the program, with no tool to list or delete files. Borrow the tools of the Caddy image. This lists what is in the data volume:
+They are in Docker's storage, not in the folder `ritournelle`. List them, with their sizes and dates:
 
-    docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine ls -l /copies
+    docker compose exec ritournelle ritournelle copies
 
-In the commands below, `FILE` stands for a whole name from that list, such as `before-restore-20270301T101500.000Z.sqlite`. Its date and time are in UTC.
+If the server is stopped, use this:
+
+    docker compose run --rm ritournelle copies
+
+In the commands below, `FILE` stands for a whole name from that list, such as `before-restore-20270301T101500.000Z.sqlite`.
 
 ### Get back what a restore replaced
 
@@ -304,11 +306,17 @@ Start:
 
 This also saves what it replaces, as a new `before-restore-…` copy, so nothing is lost. A copy with `-damaged` in its name cannot be restored as it is; keep it if someone may try to recover something from it.
 
-### Delete a copy
+### Take a copy out, or delete it
 
-    docker run --rm --volume ritournelle_data:/copies caddy:2.11-alpine rm /copies/FILE
+After `docker compose down`, start the server first. To get a copy into the folder where you are (the files beside a `-damaged` copy, ending in `-wal`, `-shm` or `-journal`, come one at a time):
 
-Delete only files that start with `before-`. The files that start with `ritournelle.` belong to the data in use.
+    docker compose cp ritournelle:/data/FILE .
+
+To delete a copy:
+
+    docker compose exec ritournelle ritournelle copies delete FILE
+
+If the server is stopped, replace `exec ritournelle ritournelle` with `run --rm ritournelle`.
 
 ## Settings
 

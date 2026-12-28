@@ -10,6 +10,7 @@ use age::secrecy::SecretString;
 use age::{DecryptError, Decryptor, Encryptor, scrypt};
 use anyhow::{Context, Result, anyhow, ensure};
 
+use crate::advice;
 use crate::storage::{self, Flaw, Kind, Temporary};
 
 /// The setting that holds the passphrase.
@@ -58,11 +59,12 @@ pub fn create(folder: &Path, output: &mut impl Write, passphrase: Option<&str>) 
 /// Why no backup was made, and what to do about it.
 fn not_backed_up(folder: &Path, error: anyhow::Error) -> anyhow::Error {
     let data = folder.display();
+    let restore = advice::restore_over_the_data(advice::installation());
     // Without the cause where it would name the temporary file, now gone.
     match storage::flaw_in(&error) {
         Some(Flaw::Damaged) => anyhow!(
             "The data in {data} is damaged, so no backup was made. Keep your earlier backups. To \
-             go back to one, stop the server and run `ritournelle restore --replace <file>`."
+             go back to one, {restore}."
         ),
         Some(Flaw::Newer) => anyhow!(
             "The data in {data} was written by a newer version of Ritournelle, so no backup was \
@@ -71,7 +73,7 @@ fn not_backed_up(folder: &Path, error: anyhow::Error) -> anyhow::Error {
         Some(Flaw::Foreign) => anyhow!(
             "{} is not a Ritournelle database, so no backup was made. Check --data or \
              RITOURNELLE_DATA. If the folder is the right one, the data is damaged: keep your \
-             earlier backups and restore one with `ritournelle restore --replace <file>`.",
+             earlier backups. To go back to one, {restore}.",
             storage::database_path(folder).display()
         ),
         Some(Flaw::InUse) => anyhow!(
@@ -160,18 +162,16 @@ pub fn restore(
     receive(input, passphrase, &incoming)?;
     storage::check_database(incoming.path()).map_err(as_a_backup)?;
     if let Some(saved) = storage::replace_database(folder, &incoming)? {
-        let name = saved.copy.file_name().unwrap_or_default().display();
+        let name = saved.copy.file_name().unwrap_or_default().to_string_lossy();
+        let saved_as = advice::saved_as(advice::installation(), &name);
         match saved.kind {
-            Kind::Data => {
-                eprintln!("The data that was there is saved in the data folder as {name}.");
-            }
+            Kind::Data => eprintln!("The data that was there is saved {saved_as}"),
             Kind::Damaged => eprintln!(
-                "The data that was there is damaged. Its files are saved as they were in the \
-                 data folder, as {name}."
+                "The data that was there is damaged. Its files are saved as they were {saved_as}"
             ),
             Kind::Leftovers => eprintln!(
                 "There was no database, but files were left beside one. They are saved as they \
-                 were in the data folder, as {name}."
+                 were {saved_as}"
             ),
         }
     }

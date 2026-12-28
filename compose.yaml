@@ -17,6 +17,8 @@ services:
       - RITOURNELLE_BACKUP_PASSPHRASE
       # Passed on only when .env sets it.
       - RITOURNELLE_LOG
+      # So that messages of the program name docker compose commands.
+      - RITOURNELLE_COMPOSE=1
     volumes:
       - data:/data
 

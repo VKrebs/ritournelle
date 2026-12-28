@@ -15,6 +15,8 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 use tracing::info;
 
+use crate::advice;
+
 const DATABASE: &str = "ritournelle.sqlite";
 const LOCK: &str = "ritournelle.lock";
 
@@ -37,10 +39,10 @@ const STEPS: &[&str] = &["CREATE TABLE server (
 const RESTORE: &str = "restore-";
 const TEMPORARY_WORK: [&str; 2] = ["backup-", RESTORE];
 const TEMPORARY_END: &str = ".partial";
-const BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
+pub const BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
 
-/// How the names of safety copies that are not finished begin and end.
-const SAFETY_COPIES: [&str; 2] = ["before-upgrade-", "before-restore-"];
+/// How the names of safety copies begin, and how those of unfinished ones end.
+pub const SAFETY_COPIES: [&str; 2] = ["before-upgrade-", "before-restore-"];
 const UNFINISHED_SAFETY_COPY: &str = ".sqlite.partial";
 
 /// Old enough that no command can still be writing it.
@@ -818,9 +820,9 @@ pub fn check_database(file: &Path) -> Result<()> {
 
 fn damaged_data(database: &Path) -> String {
     format!(
-        "{} is damaged, so nothing was changed. Keep your earlier backups. To go back to one, run \
-         `ritournelle restore --replace <file>`.",
-        database.display()
+        "{} is damaged, so nothing was changed. Keep your earlier backups. To go back to one, {}.",
+        database.display(),
+        advice::restore_over_the_data(advice::installation())
     )
 }
 

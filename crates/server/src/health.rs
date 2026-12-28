@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 
+use crate::advice;
+
 /// How long to wait to connect, to send and to receive.
 const LIMIT: Duration = Duration::from_secs(3);
 
@@ -14,8 +16,8 @@ pub fn check(listen: SocketAddr) -> Result<()> {
     let address = reachable(listen);
     let status = status_line(address).with_context(|| {
         format!(
-            "No server answers at {address}. Check that `ritournelle serve` runs and that \
-             --listen or RITOURNELLE_LISTEN is the same for both."
+            "No server answers at {address}. {}",
+            advice::check_that_the_server_runs(advice::installation())
         )
     })?;
     ensure!(

@@ -1,4 +1,6 @@
+mod advice;
 mod backup;
+mod copies;
 mod health;
 mod log;
 mod protection;
@@ -7,7 +9,7 @@ mod web;
 
 use std::env;
 use std::fs::File;
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -59,6 +61,13 @@ enum Command {
         /// The file to create, or - for standard output.
         file: PathBuf,
     },
+    /// List the copies made before upgrades and restores, or delete some.
+    Copies {
+        #[command(flatten)]
+        data: Data,
+        #[command(subcommand)]
+        action: Option<CopiesAction>,
+    },
     /// Put the data of a backup in the data folder, with the server stopped.
     ///
     /// The passphrase of a protected backup is read from
@@ -74,10 +83,19 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum CopiesAction {
+    /// Delete copies by their names, or nothing when one name is wrong.
+    Delete {
+        #[arg(required = true, value_name = "NAME")]
+        names: Vec<String>,
+    },
+}
+
 #[derive(Args)]
 struct Data {
     /// The folder that holds everything the server keeps.
-    #[arg(long, env = "RITOURNELLE_DATA", default_value = "data")]
+    #[arg(long, env = "RITOURNELLE_DATA", default_value = "data", global = true)]
     data: PathBuf,
 }
 
@@ -97,6 +115,11 @@ fn main() -> Result<()> {
         }
         Command::Health { listen } => health::check(listen.listen),
         Command::Backup { data, file } => back_up(&data.data, &file),
+        Command::Copies { data, action: None } => list_copies(&data.data),
+        Command::Copies {
+            data,
+            action: Some(CopiesAction::Delete { names }),
+        } => copies::delete(&data.data, &names),
         Command::Restore {
             data,
             replace,
@@ -115,8 +138,8 @@ fn back_up(folder: &Path, file: &Path) -> Result<()> {
         let mut output = io::stdout().lock();
         ensure!(
             !output.is_terminal(),
-            "A backup cannot be shown in a terminal. Send it to a file, as in \
-             `ritournelle backup - > home.backup`, or name a file."
+            "A backup cannot be shown in a terminal. Send it to a file, {}.",
+            advice::back_up_to_a_pipe(advice::installation())
         );
         backup::create(folder, &mut output, passphrase)?;
     } else {
@@ -140,8 +163,8 @@ fn restore(folder: &Path, file: &Path, replace: bool) -> Result<()> {
         let mut input = io::stdin().lock();
         ensure!(
             !input.is_terminal(),
-            "A backup cannot be typed into a terminal. Redirect it, as in \
-             `ritournelle restore - < home.backup`, or name a file."
+            "A backup cannot be typed into a terminal. Redirect it, {}.",
+            advice::restore_from_a_pipe(advice::installation())
         );
         backup::restore(folder, &mut input, passphrase, replace)?;
     } else {
@@ -153,7 +176,36 @@ fn restore(folder: &Path, file: &Path, replace: bool) -> Result<()> {
         })?;
         backup::restore(folder, &mut input, passphrase, replace)?;
     }
-    eprintln!("The data is restored. Start the server with `ritournelle serve`.");
+    eprintln!(
+        "The data is restored. Start the server with `{}`.",
+        advice::start(advice::installation())
+    );
+    Ok(())
+}
+
+/// The list goes to standard output, so that it can be processed, and what is
+/// said about it to standard error.
+fn list_copies(folder: &Path) -> Result<()> {
+    let copies = copies::list(folder)?;
+    let Some(width) = copies.iter().map(|copy| copy.name.len()).max() else {
+        eprintln!("There are no safety copies.");
+        return Ok(());
+    };
+    let mut output = io::stdout().lock();
+    for copy in &copies {
+        writeln!(
+            output,
+            "{:width$}  {:>9}  {}",
+            copy.name,
+            copies::readable(copy.size),
+            copies::date(&copy.name).unwrap_or_default()
+        )
+        .context("Could not write the list.")?;
+    }
+    eprintln!(
+        "A passphrase does not protect these copies. To delete one, run `{} delete <NAME>`.",
+        advice::copies(advice::installation())
+    );
     Ok(())
 }
 
