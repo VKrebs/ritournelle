@@ -133,3 +133,98 @@ test("the device's country", () => {
   assert.equal(deviceRegion(["en-US@posix", "fr-BE"]), "BE");
   assert.equal(deviceRegion([]), "US");
 });
+
+test("formats already made follow the time zone of the device", () => {
+  const before = process.env.TZ;
+  try {
+    const formats = formatsFor("en", "GB");
+    const summer = new Date(Date.UTC(2026, 6, 1, 23, 30));
+    const winter = new Date(Date.UTC(2026, 0, 1, 12));
+    const seen = () => [
+      formats.date(summer, written),
+      formats.date(summer, {}),
+      formats.time(summer),
+      formats.time(winter),
+    ];
+    process.env.TZ = "Europe/London";
+    assert.deepEqual(seen(), ["Thursday 2 July", "02/07/2026", "0:30", "12:00"]);
+    // In winter, London and Reykjavik have the same time, and in summer they do not.
+    process.env.TZ = "Atlantic/Reykjavik";
+    assert.deepEqual(seen(), ["Wednesday 1 July", "01/07/2026", "23:30", "12:00"]);
+    process.env.TZ = "Asia/Kolkata";
+    assert.deepEqual(seen(), ["Thursday 2 July", "02/07/2026", "5:00", "17:30"]);
+    // A form that asks for the zone's name gets the device's, not the one that formats are kept in.
+    const named = formats.date(summer, { month: "long", timeZoneName: "short" });
+    assert.match(named, /GMT\+5:30/);
+  } finally {
+    if (before === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = before;
+    }
+  }
+});
+
+test("dates chosen with the year first keep the country's order in words", () => {
+  const dates = "2026-12-28";
+  for (const region of ["US", "HU", "SE", "FR"]) {
+    const chosen = shown(formatsFor("en", region, { dates }));
+    assert.equal(chosen.words, shown(formatsFor("en", region)).words, region);
+    assert.equal(chosen.digits, dates, region);
+  }
+});
+
+test("a language that the country does not speak is written as it is", () => {
+  const form = { weekday: "short", day: "numeric", month: "short", year: "numeric" } as const;
+  for (const region of ["FR", "DE"]) {
+    assert.equal(formatsFor("es", region).date(day, form), "lun, 28 dic 2026", region);
+  }
+  // Where it is spoken, the country's own.
+  assert.equal(formatsFor("es", "US").date(day, form), "lun, 28 de dic de 2026");
+});
+
+test("a date in digits shows the parts that were asked for", () => {
+  const early = new Date(2026, 2, 8);
+  const formats = formatsFor("en", "FR");
+  assert.equal(formats.date(early, { day: "numeric" }), "8");
+  assert.equal(formats.date(early, { year: "numeric" }), "2026");
+  assert.equal(formats.date(early, { year: "numeric", month: "numeric" }), "03/2026");
+  assert.equal(formats.date(early, { day: "numeric", month: "numeric" }), "08/03");
+  assert.equal(formatsFor("en", "US").date(early, { day: "numeric", month: "numeric" }), "03/08");
+  assert.equal(formats.date(early, { dateStyle: "short" }), "08/03/2026");
+});
+
+test("no part of a date in digits brings a word of another language", () => {
+  const forms = [
+    { day: "numeric" },
+    { year: "numeric" },
+    { year: "numeric", month: "numeric" },
+    { day: "numeric", month: "numeric" },
+  ] as const;
+  for (const region of regions) {
+    for (const form of forms) {
+      const found = formatsFor("en", region).date(day, form);
+      assert.match(found, /^\d[\d./ -]*$/, `${region} ${JSON.stringify(form)}: ${found}`);
+      assert.equal(found, found.trim(), region);
+    }
+  }
+});
+
+test("a country that is not known is replaced by the language's own", () => {
+  for (const region of ["JP", "", "toString", "not a country"]) {
+    assert.deepEqual(shown(formatsFor("fr", region)), shown(formatsFor("fr", "FR")), region);
+  }
+  assert.deepEqual(shown(formatsFor("ja", "JP")), shown(formatsFor("ja", "US")));
+});
+
+test("the languages of minorities that a country writes in", () => {
+  // Each writes its own way there, not as the country's first language does.
+  for (const [language, region] of [
+    ["de", "IT"],
+    ["hu", "RO"],
+    ["hu", "SK"],
+  ] as const) {
+    const own = new Intl.NumberFormat(`${language}-${region}`).format(1000.5);
+    assert.equal(formatsFor(language, region).number(1000.5), own, `${language}-${region}`);
+  }
+});

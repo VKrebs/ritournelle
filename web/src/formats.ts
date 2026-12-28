@@ -16,12 +16,15 @@ const countries: Record<string, Country> = table;
 
 export const regions: readonly string[] = Object.keys(countries);
 
-// Each personal style is named after what it shows, and is written as this locale writes.
+type Order = "dmy" | "mdy" | "ymd";
+
+// Each personal style is named after what it shows, and is written as this locale writes. `words`
+// is the order that it asks of a date in words. A year first asks none: the country's stays.
 const dateStyles = {
-  "28/12/2026": "en-GB",
-  "12/28/2026": "en-US",
-  "2026-12-28": "sv-SE",
-  "28.12.2026": "de-DE",
+  "28/12/2026": { locale: "en-GB", words: "dmy" },
+  "12/28/2026": { locale: "en-US", words: "mdy" },
+  "2026-12-28": { locale: "sv-SE", words: undefined },
+  "28.12.2026": { locale: "de-DE", words: "dmy" },
 } as const;
 const numberStyles = {
   "1 000,5": "fr-FR",
@@ -54,8 +57,6 @@ export type Formats = {
   firstDay: number;
 };
 
-type Order = "dmy" | "mdy" | "ymd";
-
 // Making an `Intl` object is slow.
 const made = new Map<string, unknown>();
 
@@ -69,8 +70,26 @@ function kept<T>(key: unknown[], make: () => T): T {
   return found;
 }
 
+// A format holds on to the time zone that it was made in, and a phone travels. So every kept one is
+// in UTC, and is given `wallClock`, which follows the zone of the device.
 function dateFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-  return kept(["date", locale, options], () => new Intl.DateTimeFormat(locale, options));
+  return kept(
+    ["date", locale, options],
+    () => new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }),
+  );
+}
+
+/** The moment whose date and time in UTC are those that the device shows for this one. */
+function wallClock(moment: Date | number): number {
+  const at = new Date(moment);
+  return Date.UTC(
+    at.getFullYear(),
+    at.getMonth(),
+    at.getDate(),
+    at.getHours(),
+    at.getMinutes(),
+    at.getSeconds(),
+  );
 }
 
 function languageOf(locale: string): string {
@@ -96,12 +115,13 @@ function orderOf(locale: string): Order {
 /** The variant of the app's language that writes a date in words in this order, if there is one. */
 function wordsLocale(language: string, region: string, order: Order): string {
   const spoken = countries[region]?.languages.includes(languageOf(language));
-  // The country's own variant first. Then the two where English, the language with more than one
-  // order, is written most, and then any other.
-  const places = [...(spoken ? [region] : []), "US", "GB", ...regions];
-  const found = places
-    .map((place) => inRegion(language, place))
-    .find((locale) => orderOf(locale) === order);
+  // The country's own variant first, then the language as it is. Then the two where English, the
+  // language with more than one order, is written most, and then any other.
+  const found = [
+    ...(spoken ? [inRegion(language, region)] : []),
+    language,
+    ...["US", "GB", ...regions].map((place) => inRegion(language, place)),
+  ].find((locale) => orderOf(locale) === order);
   return found ?? language;
 }
 
@@ -127,14 +147,20 @@ function inLanguage(format: Intl.DateTimeFormat, moment: Date | number, language
     .join("");
 }
 
-export function formatsFor(language: string, region: string, personal: Personal = {}): Formats {
+/**
+ * The formats of a country, with the choices of a person. A country that is not known here, such as
+ * one kept by another version, is replaced by the language's own, or by the United States.
+ */
+export function formatsFor(language: string, wanted: string, personal: Personal = {}): Formats {
+  const region = Object.hasOwn(countries, wanted) ? wanted : deviceRegion([language]);
   const country = countries[region] as Country;
   const spoken = country.languages.includes(languageOf(language));
   // A locale that exists, for what is written in digits.
   const locale =
     country.writesLike ?? inRegion(spoken ? language : (country.languages[0] as string), region);
   const numberLocale = personal.numbers ? numberStyles[personal.numbers] : locale;
-  const dateLocale = personal.dates ? dateStyles[personal.dates] : locale;
+  const dateStyle = personal.dates ? dateStyles[personal.dates] : undefined;
+  const dateLocale = dateStyle?.locale ?? locale;
   const timeLocale = personal.hours ? clock.locale : locale;
   const hourCycle = personal.hours
     ? clock[personal.hours]
@@ -155,15 +181,27 @@ export function formatsFor(language: string, region: string, personal: Personal 
             ? form.weekday !== undefined
             : form.month !== "numeric" && form.month !== "2-digit";
       if (inWords) {
-        return dateFormat(wordsLocale(language, region, orderOf(dateLocale)), form).format(day);
+        const words = wordsLocale(language, region, dateStyle?.words ?? orderOf(locale));
+        // A form that names a time zone, or asks for its name, needs the moment as it is.
+        return (form.timeZone ?? form.timeZoneName)
+          ? new Intl.DateTimeFormat(words, form).format(day)
+          : dateFormat(words, form).format(wallClock(day));
       }
-      const digits = dateFormat(dateLocale, { day: "2-digit", month: "2-digit", year: "numeric" });
-      return inLanguage(digits, day, language);
+      // The parts that the form names, or else the whole date.
+      const named = form.day ?? form.month ?? form.year;
+      const shows = (part: "day" | "month" | "year") => !named || form[part] !== undefined;
+      const padded = shows("day") && shows("month") ? "2-digit" : "numeric";
+      const digits = dateFormat(dateLocale, {
+        day: shows("day") ? padded : undefined,
+        month: shows("month") ? padded : undefined,
+        year: shows("year") ? "numeric" : undefined,
+      });
+      return inLanguage(digits, wallClock(day), language);
     },
     time: (moment) =>
       inLanguage(
         dateFormat(timeLocale, { hour: "numeric", minute: "2-digit", hourCycle }),
-        moment,
+        wallClock(moment),
         language,
       ),
     firstDay: personal.firstDay ?? country.firstDay,
