@@ -195,6 +195,7 @@ function missingForms(plural: Plural, language: string): Set<string> {
 }
 
 function codeProblems(web: string): string[] {
+  const names = textNames(join(web, "src", "languages", "en.json"));
   return readdirSync(join(web, "src"), { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".tsx"))
     .sort()
@@ -202,11 +203,20 @@ function codeProblems(web: string): string[] {
       const path = join(web, "src", file);
       // With `/` on every system.
       const name = relative(web, path).split(sep).join("/");
-      return fileProblems(name, readFileSync(path, "utf8"));
+      return fileProblems(name, readFileSync(path, "utf8"), names);
     });
 }
 
-function fileProblems(name: string, source: string): string[] {
+function textNames(english: string): Set<string> {
+  try {
+    return new Set(Object.keys(JSON.parse(readFileSync(english, "utf8"))));
+  } catch {
+    // The check of the languages says what is wrong with the file.
+    return new Set();
+  }
+}
+
+function fileProblems(name: string, source: string, names: Set<string>): string[] {
   const { program, errors } = parseSync(name, source);
   if (errors.length > 0) {
     return [`${name} cannot be read: ${errors[0]?.message}`];
@@ -225,9 +235,22 @@ function fileProblems(name: string, source: string): string[] {
     }
   };
   new Visitor({
-    JSXAttribute(node) {
-      if (node.name.type === "JSXIdentifier" && spoken.includes(node.name.name)) {
-        refuse(node.value, `in ${node.name.name}`);
+    JSXOpeningElement(node) {
+      // A component of ours, such as `<Page>`, rather than an element of HTML.
+      const component = node.name.type !== "JSXIdentifier" || /^[A-Z]/.test(node.name.name);
+      for (const attribute of node.attributes) {
+        if (attribute.type !== "JSXAttribute" || attribute.name.type !== "JSXIdentifier") {
+          continue;
+        }
+        const { value } = attribute;
+        // A component takes the name of a text, as in `title="today.title"`, and looks it up.
+        const named =
+          component &&
+          value?.type === "Literal" &&
+          names.has(String((value as ESTree.StringLiteral).value));
+        if (!named && spoken.includes(attribute.name.name)) {
+          refuse(value, `in ${attribute.name.name}`);
+        }
       }
     },
     JSXElement: children,

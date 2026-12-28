@@ -1,0 +1,77 @@
+/* What plain elements look like. A component's own look is in its module. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--board);
+  color: var(--ink);
+  font-family: var(--font-text);
+  font-size: var(--size-4);
+  font-weight: var(--weight-text);
+  line-height: var(--leading-text);
+  /* A long word never makes a screen scroll sideways. */
+  overflow-wrap: break-word;
+}
+
+p {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: var(--leading-hand);
+}
+
+/* Only these two are handwritten. */
+h1,
+h2 {
+  font-family: var(--font-hand);
+  font-weight: var(--weight-hand);
+}
+
+h1 {
+  font-size: var(--size-1);
+}
+
+h2 {
+  font-size: var(--size-2);
+}
+
+h3 {
+  font-size: var(--size-3);
+  font-weight: var(--weight-strong);
+}
+
+:focus-visible {
+  outline: var(--outline) solid var(--ink);
+  outline-offset: var(--outline);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* It has to win over every component, so both linters are told. */
+    /* stylelint-disable declaration-no-important */
+    /* biome-ignore lint/complexity/noImportantStyles: has to win over every component */
+    animation: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: has to win over every component */
+    transition: none !important;
+    /* stylelint-enable declaration-no-important */
+  }
+}

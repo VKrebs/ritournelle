@@ -73,9 +73,46 @@ The name of the product, "Ritournelle", is not translated: it is `productName` i
 
 A new language is a new file in `web/src/languages`, named after its code, such as `es.json`, with every text of `en.json`. Its `language.name` is the name of the language in that language. No code changes.
 
-`useText()` gives a `Text`, not just a string. A component whose property people read or hear asks for that type, as in `label: Text`, so that a plain string cannot be passed to it.
+`useText()` gives a `Text`, not just a string. A component whose property people read or hear asks for that type, as in `label: Text`, so that a plain string cannot be passed to it. A component that looks the text up itself asks for its name, a `TextName`, as in `<Page title="today.title">`.
 
 `npm --prefix web run lint` refuses a language that lacks a text, a value or a plural, or has a broken text. In `.tsx` files it refuses words written between tags and in attributes such as `aria-label`, `title` or `label`. It does not follow a text kept in a variable or passed to a function: the type `Text` is for that.
+
+## Where to change a look
+
+| To change | Edit, under `web/src` |
+|---|---|
+| A colour, typeface, text size, weight, line height, spacing, radius or width, everywhere | `styles/tokens.css` |
+| What a plain element looks like, such as a heading or the focus outline | `styles/base.css` |
+| One component or screen | The `.module.css` file beside it |
+
+A colour is written `light-dark(whiteboard, blackboard)`. The names in a module are its own: the build makes them unique, so a change there stays there.
+
+`npm --prefix web run lint` refuses, with the file and the line:
+
+- in a module or in `base.css`, a literal colour, size, weight, typeface, spacing or radius, and a variable that `tokens.css` does not have. `0`, `none`, `inherit`, `transparent` and `currentColor` are fine, and so is `%` for a width or a height. A new value gets a variable in `tokens.css`, and only there;
+- in a module, a rule that reaches other components: every selector starts with a class, or `&`, and has no element, `*`, `#id` or `:global`;
+- `left` and `right`: write `start` and `end`;
+- `!important`;
+- a style file that is not a module, other than `tokens.css` and `base.css`;
+- a screen width other than `(width < 720px)` for phones and `(width >= 720px)` for the rest.
+
+The browser tests in `web/e2e/look.spec.ts` check every screen on both displays: typefaces, sizes, contrast and accessibility.
+
+## How to add a component
+
+A building block used by several screens goes in `web/src/parts`: `Name.tsx`, with `Name.module.css` beside it.
+
+    import styles from "./Name.module.css";
+
+Then `className={styles.title}` uses the class `.title` of that file. A property that people read or hear is a `Text` or a `TextName`, as in [How to add a text](#how-to-add-a-text). `Page` and `Button` are there already.
+
+## How to add a screen
+
+1. Add its title to the language files.
+2. Write `web/src/screens/Name.tsx`, which draws a `<Page title="…">`, with a module beside it only if it needs a look of its own.
+3. Add its address and title to `web/src/screen-list.ts`, then its component to `web/src/screens.ts`.
+
+The look checks read that list, so the new screen is checked without anything else to do. For now the app shows only the first screen of the list.
 
 ## Rules of the project
 

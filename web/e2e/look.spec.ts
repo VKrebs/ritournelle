@@ -1,0 +1,163 @@
+// The look of every screen, on both displays, in both languages, on a phone and a computer.
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { screenList } from "../src/screen-list.ts";
+
+const hand = "Caveat Variable";
+const plain = "Inter Variable";
+
+/** Every text on the page that can be seen, with the look it has. */
+function visibleTexts(page: Page) {
+  return page.evaluate(() => {
+    const elements = new Set<Element>(document.querySelectorAll("input, select, textarea"));
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if (node.textContent?.trim() && node.parentElement !== null) {
+        elements.add(node.parentElement);
+      }
+    }
+    return [...elements]
+      .filter((element) => element.checkVisibility({ visibilityProperty: true }))
+      .map((element) => {
+        const style = getComputedStyle(element);
+        return {
+          text: element.textContent?.trim() || element.tagName,
+          size: style.fontSize,
+          typeface: (style.fontFamily.split(",")[0] ?? "").replaceAll('"', ""),
+          weight: style.fontWeight,
+          heading: element.closest("h1, h2, [data-member]") !== null,
+        };
+      });
+  });
+}
+
+/** How well one colour can be read on another, from 1 to 21, as WCAG counts it. */
+function contrast(one: number[], other: number[]): number {
+  const [lighter, darker] = [luminance(one), luminance(other)].sort((a, b) => b - a) as [
+    number,
+    number,
+  ];
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function luminance(colour: number[]): number {
+  const [red, green, blue] = colour.map((value) => {
+    const part = value / 255;
+    return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+/** The colours that these variables of the page give, and the one the page is drawn on. */
+function colours(page: Page, names: string[]) {
+  return page.evaluate((names) => {
+    const probe = document.body.appendChild(document.createElement("span"));
+    const numbers = (colour: string) => (colour.match(/[\d.]+/g) ?? []).map(Number);
+    const found = names.map((name) => {
+      // Without this, a variable that is not there would pass with the colour of the page's text.
+      if (getComputedStyle(probe).getPropertyValue(name) === "") {
+        return { name, colour: undefined };
+      }
+      probe.style.color = `var(${name})`;
+      return { name, colour: numbers(getComputedStyle(probe).color) };
+    });
+    probe.remove();
+    return { found, background: numbers(getComputedStyle(document.body).backgroundColor) };
+  }, names);
+}
+
+for (const { path } of screenList) {
+  for (const display of ["light", "dark"] as const) {
+    for (const [locale, language] of [
+      ["en-US", "en"],
+      ["fr-FR", "fr"],
+    ] as const) {
+      for (const width of [360, 1280]) {
+        test.describe(`${path}, ${display}, ${language}, ${width} px`, () => {
+          test.use({ colorScheme: display, locale, viewport: { width, height: 800 } });
+
+          let fontHosts: string[];
+
+          test.beforeEach(async ({ page }) => {
+            fontHosts = [];
+            page.on("request", (request) => {
+              if (request.resourceType() === "font") {
+                fontHosts.push(new URL(request.url()).host);
+              }
+            });
+            await page.goto(path, { waitUntil: "networkidle" });
+            await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+            await page.evaluate(() => document.fonts.ready);
+          });
+
+          test("every text uses the two typefaces, four sizes and their weights", async ({
+            page,
+          }) => {
+            // The largest size is smaller on phones.
+            const sizes = [width < 720 ? "40px" : "48px", "30px", "18px", "15px"];
+            const texts = await visibleTexts(page);
+            expect(texts.length).toBeGreaterThan(0);
+            const wrong = texts.filter(
+              ({ size, typeface, weight }) =>
+                !sizes.includes(size) ||
+                !(
+                  (typeface === plain && ["400", "600"].includes(weight)) ||
+                  (typeface === hand && weight === "700")
+                ),
+            );
+            expect(wrong).toEqual([]);
+          });
+
+          test("Caveat appears only in headings and members' names", async ({ page }) => {
+            const written = (await visibleTexts(page)).filter(({ typeface }) => typeface === hand);
+            // The screen's own heading at least, so that the check has something to look at.
+            expect(written.length).toBeGreaterThan(0);
+            expect(written.filter(({ heading }) => !heading)).toEqual([]);
+          });
+
+          test("the typefaces come from this server and are really used", async ({
+            page,
+            baseURL,
+          }) => {
+            const loaded = await page.evaluate(() =>
+              [...document.fonts]
+                .filter((font) => font.status === "loaded")
+                .map((font) => font.family.replaceAll('"', "")),
+            );
+            expect(loaded).toContain(plain);
+            expect(loaded).toContain(hand);
+            expect([...new Set(fontHosts)]).toEqual([new URL(baseURL ?? "").host]);
+          });
+
+          test("the screen has no accessibility fault", async ({ page }) => {
+            const { violations } = await new AxeBuilder({ page })
+              .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+              .analyze();
+            expect(violations).toEqual([]);
+          });
+
+          test("every colour can be read on its board", async ({ page }) => {
+            // Text needs 4.5 to 1, the outline of a control 3 to 1.
+            const needed: Record<string, number> = {
+              "--ink": 4.5,
+              "--ink-soft": 4.5,
+              "--late": 4.5,
+              ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((member) => [`--name-${member}`, 4.5])),
+              "--edge": 3,
+            };
+            const { found, background } = await colours(page, ["--board", ...Object.keys(needed)]);
+            const [board, ...others] = found;
+            // The page is drawn on the board, and the board is the one of this display.
+            expect(background).toEqual(board?.colour);
+            expect(luminance(background) > 0.5).toBe(display === "light");
+            const faint = others.flatMap(({ name, colour }) => {
+              const ratio = colour === undefined ? 0 : contrast(colour, background);
+              return ratio >= (needed[name] ?? 0) ? [] : [`${name}: ${ratio.toFixed(2)} to 1`];
+            });
+            expect(faint).toEqual([]);
+          });
+        });
+      }
+    }
+  }
+}

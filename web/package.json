@@ -8,17 +8,20 @@
   },
   "scripts": {
     "build": "tsc && vite build",
-    "lint": "biome ci . && node scripts/lint-texts.ts",
+    "lint": "biome ci . && node scripts/lint-texts.ts && stylelint \"src/**/*.css\"",
     "format": "biome check --write .",
     "test": "node --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource-variable/caveat": "^6.0.1",
+    "@fontsource-variable/inter": "^6.0.1",
     "intl-messageformat": "^13.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@biomejs/biome": "^2.6.12",
     "@formatjs/icu-messageformat-parser": "^3.5.23",
     "@playwright/test": "^1.66.1",
@@ -27,6 +30,8 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "binaryen": "^134.0.0",
+    "stylelint": "^18.3.0",
+    "stylelint-declaration-strict-value": "^1.13.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }

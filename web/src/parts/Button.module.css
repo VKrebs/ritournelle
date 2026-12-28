@@ -1,0 +1,30 @@
+/* What the variants share. */
+.button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: var(--touch);
+  min-height: var(--touch);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  cursor: pointer;
+}
+
+/* Words alone. */
+.plain {
+  composes: button;
+}
+
+.outline {
+  composes: button;
+  padding-inline: var(--space-4);
+  border: var(--stroke) solid var(--edge);
+  font-weight: var(--weight-strong);
+}
+
+.icon {
+  composes: button;
+  border: var(--stroke) solid var(--edge);
+}

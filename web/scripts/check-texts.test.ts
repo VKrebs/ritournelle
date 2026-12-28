@@ -120,6 +120,22 @@ test("refuses a visible text in program code, naming the file and the line", () 
   }
 });
 
+test("accepts the name of a text given to a component, and only there", () => {
+  const top = folder({
+    "languages/en.json": { "today.title": "Today" },
+    "Today.tsx": `export const Today = () => (
+      <Page title="today.title">
+        <p title="today.title" />
+        <Page title="Today" />
+      </Page>
+    );`,
+  });
+  assert.deepEqual(findProblems(top), [
+    'src/Today.tsx:3: hard-coded text in title: "today.title"',
+    'src/Today.tsx:4: hard-coded text in title: "Today"',
+  ]);
+});
+
 test("finds a text inside an expression", () => {
   const source = `export const Close = ({ open, name, t }) => (
     <p
