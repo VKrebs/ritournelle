@@ -330,6 +330,51 @@ Fixed values: build stage `rust:1.100.1-alpine`; final stage `scratch`; user `10
 
 - [ ] **Step 5: Commit** `docs: add hosting guide`
 
+### Task 7: Safety copies and messages that fit Docker (OpenSpec 2.7)
+
+Added after the owner tried the guide: the copies are in a volume that an image without tools cannot show, and the messages name commands that do not exist in Docker.
+
+**Files:**
+- Create: `crates/server/src/copies.rs`, `crates/server/src/advice.rs`, `crates/server/tests/copies.rs`
+- Modify: `crates/server/src/{main,backup,storage,health}.rs`, `compose.yaml`, `docs/hosting.md`, `.github/workflows/checks.yml`, `openspec/changes/add-app-foundation/tasks.md`
+
+**Interfaces:**
+- Produces:
+  - `ritournelle copies`: lists the copies on standard output, newest first
+  - `ritournelle copies delete <NAME>...`: deletes them, or nothing at all when one name is wrong
+  - `copies::list(folder: &Path) -> anyhow::Result<Vec<Copy>>` and `copies::delete(folder: &Path, names: &[String]) -> anyhow::Result<()>`, with `Copy { name: String, size: u64 }`; the date is part of the name
+  - `advice.rs`: the one place that knows how commands are written, for each kind of installation
+  - Setting `RITOURNELLE_COMPOSE`, set to `1` by `compose.yaml` and by nothing else
+
+A copy is a file directly in the data folder whose name starts with `before-upgrade-` or `before-restore-` and ends with `.sqlite`. The files beside a `…-damaged.sqlite` copy (`-wal`, `-shm`, `-journal`) belong to it: they count in its size and are deleted with it. Neither command needs the lock.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+#[test] fn lists_copies_with_date_and_size_newest_first()
+// the database, its -wal, the lock, *.partial and other files are not listed
+#[test] fn a_damaged_copy_is_one_entry_with_its_files()
+#[test] fn says_so_when_there_is_no_copy()
+#[test] fn deletes_only_the_named_copy_while_the_server_runs()   // real program
+#[test] fn refuses_everything_that_is_not_a_copy()
+// ritournelle.sqlite, ritournelle.sqlite-wal, ../x, /etc/hosts, a folder and a missing file with a
+// good name, "before-restore-x.sqlite/../ritournelle.sqlite", an empty name: nothing is deleted
+#[test] fn one_wrong_name_deletes_nothing()
+#[test] fn messages_name_docker_compose_commands_only_there()
+// after a restore: with RITOURNELLE_COMPOSE=1 "docker compose up --detach --wait" and
+// "docker compose cp ritournelle:/data/before-restore-…", never "`ritournelle serve`"; without it the reverse
+```
+
+- [ ] **Step 2: See them fail.** Expected: the command `copies` does not exist, the messages name `ritournelle serve`.
+
+- [ ] **Step 3: Implement.** Every message that names a command takes it from `advice.rs`.
+
+- [ ] **Step 4: Shorten the guide.** The section on safety copies uses the new commands and `docker compose cp`, and needs the Caddy image no more. The workflow runs the same lines.
+
+- [ ] **Step 5: See everything pass.** Run `cargo xtask check`. Expected: `All checks passed`.
+
+- [ ] **Step 6: Commit** `feat(server): list and delete safety copies`
+
 ---
 
 **OpenSpec 1.3, left open by group 1:** the coordinating session pushes the failing tests of Task 1 before their code, checks that GitHub reports the pull request as blocked, then ticks 1.3. The final commit replaces this one, so every commit left on the branch passes.

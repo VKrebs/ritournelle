@@ -15,6 +15,7 @@
 - [x] 2.4 Build images for both processor types and a Docker example with a reverse proxy; verify a fresh installation on each
 - [x] 2.5 Send the content security policy and keep personal data out of the log; verify that every screen contacts only the server, and that requests leave no address or secret in the log
 - [x] 2.6 Document installation, HTTPS options, upgrades and backup; verify by following it from an empty machine
+- [ ] 2.7 Add commands that list and delete safety copies, and name the right commands in messages for each kind of installation; verify with tests, and in the container with the guide's own commands
 
 ## 3. Interface shell
 
