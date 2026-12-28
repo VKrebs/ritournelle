@@ -29,7 +29,7 @@
 
 ## 4. Localization
 
-- [ ] 4.1 Add language and regional format settings, stored on the device until accounts exist, and show today's date in the header; verify English with French and United States formats
+- [ ] 4.1 Add language and regional format settings, stored on the device until accounts exist, and show today's date in the header; verify English with French and United States formats, and a personal first day of the week
 - [ ] 4.2 Add a test language with texts 40% longer; verify every screen at 360 pixels
 - [ ] 4.3 Document how to contribute a language; verify by adding a temporary third language without code changes
 

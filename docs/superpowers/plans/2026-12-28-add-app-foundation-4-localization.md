@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** People choose the language of the app and, separately, the country whose dates, times, numbers and weeks they are used to. The header shows today's date, and a new language is one contributed file.
+**Goal:** People choose the language of the app and, separately, the country whose dates, times, numbers and weeks they are used to. Each of these four can then be changed on its own. The header shows today's date, and a new language is one contributed file.
 
 **Architecture:** One pure module turns a language and a country into formats, and everything that shows a date or a number goes through it, texts included. The choice of both is kept on the device, like the display, and changes the page at once. A lengthened test language, made only by the browser tests, shows where longer texts break and where a text escaped translation.
 
@@ -23,7 +23,7 @@
 ## Review Focus
 
 1. A tab left open while the server was upgraded: the file of the other language is gone. Choosing it still leads to the app in that language. (Task 2)
-2. The page stays open past midnight, or a phone brings it back the next morning: the date in the header is right. (Task 3)
+2. The page stays open past midnight, or a phone brings it back the next morning: the date in the header is right. (Task 4)
 3. A browser set to a language or a country that the app does not know, such as Japanese: everything is readable, with one consistent way of writing dates and numbers. (Task 1)
 4. The language is changed while a notice is open, on any screen: nothing stays behind in the earlier language, the tab's title and what a screen reader says included. (Task 2)
 5. The browser refuses storage: both choices work until the page closes. (Task 2)
@@ -32,7 +32,9 @@
 
 | Decision | Why | Instead of |
 |---|---|---|
-| A country is chosen, not a style of dates | People know their country; it gives dates, times, numbers and weeks at once | Four settings |
+| A country sets dates, times, numbers and weeks at once; each can then be changed on its own | Quick for most, and nobody is held to the habits of a country. Decided by the owner | The country alone, or four settings from the start |
+| A personal choice stays when another country is chosen | It was made on purpose; "Spain: Monday" gives it back to the country | Starting over |
+| The personal choices are shown as examples: "28/12/2026", "2:30 PM" | They say what one gets, and need no translation | Names such as "Day first" |
 | Our own small rule for "English words, French formats" | Tried: browsers do it well for English, but French with the United States gave French numbers and dates | Trusting the browser |
 | A written-out date keeps the natural order of the language when that language never uses the country's order: "lundi 28 décembre" also with the United States. Digits do follow: 12/28/2026 | "lundi décembre 28" is not French | Forcing the order |
 | About 35 countries, in a small data file: Europe, North America, Australia, New Zealand, Brazil, Mexico | The languages planned; a line adds another | All 250 |
@@ -50,13 +52,14 @@
 | `web/src/formats.ts` | Dates, times, numbers and weeks for a language and a country |
 | `web/src/format.ts` | Texts; its counts, numbers and dates go through `formats.ts` |
 | `web/src/language.ts`, `web/src/region.ts` | What is chosen, and changing it |
+| `web/src/screens/Formats.tsx` | Country, example and personal choices, a part of Household |
 | `web/src/parts/{Choices,Select}.tsx` with their modules | A group of buttons to choose one from; a labelled list |
 | `web/src/shell/Today.tsx` | The date in the header |
 | `web/e2e/longer.ts`, `web/e2e/longer.spec.ts` | The lengthened language and what it checks |
 
 ---
 
-### Task 1: Formats of a country (OpenSpec 4.1, first half)
+### Task 1: Formats of a country (OpenSpec 4.1)
 
 **Files:**
 - Create: `web/src/regions.json`, `web/src/formats.ts`, `web/src/formats.test.ts`
@@ -64,11 +67,23 @@
 
 **Interfaces:**
 - Produces:
-  - `formatsFor(language: string, region: string): Formats`, with `number(value: number): string`, `date(day: Date, form: Intl.DateTimeFormatOptions): string`, `time(moment: Date): string` and `firstDay: number`, from 1 for Monday to 7 for Sunday
+  - `type Personal = { firstDay?: 1 | 6 | 7; dates?: DateStyle; hours?: 12 | 24; numbers?: NumberStyle }`
+  - `formatsFor(language: string, region: string, personal?: Personal): Formats`, with `number(value: number): string`, `date(day: Date, form: Intl.DateTimeFormatOptions): string`, `time(moment: Date): string` and `firstDay: number`, from 1 for Monday to 7 for Sunday
   - `regions: readonly string[]` and `deviceRegion(languages: readonly string[]): string`
   - `formatText(message, formats, values)`, whose values may be a `Date`
 
 How a country's formats are found: the locale is the app's language in that country if it is spoken there, or else the country's first language, so `fr` with Canada is `fr-CA`, and `en` with France is `fr-FR`. Numbers, times and dates in digits use it. A date with words uses the app's language: its variant that puts day, month and year in the country's order if there is one, or else the language as it is.
+
+A personal choice replaces the country's for its part alone:
+
+| Part | Choices |
+|---|---|
+| `dates` | 28/12/2026, 12/28/2026, 2026-12-28, 28.12.2026 |
+| `hours` | 14:30, 2:30 PM |
+| `numbers` | 1 000,5; 1,000.5; 1.000,5; 1'000.5 |
+| `firstDay` | Monday, Saturday, Sunday |
+
+A date with words takes the order of day, month and year from the choice of dates, by the same rule as for a country.
 
 The device's country is the first one named by the browser's languages and known here. A language without a country stands for its main one (`fr`: France, `en`: United States). When none is known, it is the one of the app's language.
 
@@ -83,6 +98,8 @@ test("French with the format of the United States keeps French dates in words", 
 // "lundi 28 décembre", "12/28/2026", "1,000.5"
 test("a country with several languages uses the one of the app", …)      // Canada, Switzerland, Belgium
 test("the first day of the week is the one that the browser's data gives", …) // every country, against Intl
+test("a personal choice changes its part alone", …)
+// Spain with firstDay 7: the rest as in Spain; France with dates 12/28/2026, in English: "Monday, December 28"; Spain with hours 12: "2:30 PM"
 test("the device's country", …)
 // ["fr-CA"]: CA; ["fr"]: FR; ["ja-JP", "de-AT"]: AT; ["ja-JP"] with the app in English: US
 test("counts and dates in a text follow the country", …)
@@ -95,7 +112,7 @@ test("counts and dates in a text follow the country", …)
 - [ ] **Step 4: See everything pass.**
 - [ ] **Step 5: Commit** `feat(web): add formats of a country`
 
-### Task 2: Choosing language and country (OpenSpec 4.1, second half)
+### Task 2: Choosing language and country (OpenSpec 4.1)
 
 **Files:**
 - Create: `web/src/region.ts`, `web/src/parts/{Choices,Select}.tsx` with their modules, `web/e2e/settings.spec.ts`
@@ -118,7 +135,7 @@ test("counts and dates in a text follow the country", …)
 
 The last line is an example under the list. It is made from the day itself, 14:30 and 1000.5, and follows the choice at once.
 
-"What this server knows": "Your choice of appearance, which stays on this device." becomes "Your choices of appearance and country, which stay on this device." / « Vos choix d’apparence et de pays, qui restent sur cet appareil. » The language is not among them: the server can see it from what a device asks for, as the page already says.
+"What this server knows": "Your choice of appearance, which stays on this device." becomes "Your choices of appearance, dates and numbers, which stay on this device." / « Vos choix d’apparence, de dates et de nombres, qui restent sur cet appareil. » The language is not among them: the server can see it from what a device asks for, as the page already says.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -141,7 +158,46 @@ test("only the file of the chosen language is asked for", …)             // se
 - [ ] **Step 4: See everything pass** with `cargo xtask check`.
 - [ ] **Step 5: Commit** `feat(web): add language and country settings`
 
-### Task 3: Today's date in the header (OpenSpec 4.1)
+### Task 3: Personal formats (OpenSpec 4.1)
+
+**Files:**
+- Create: `web/src/screens/Formats.tsx` with its module, `web/e2e/formats.spec.ts`
+- Modify: `web/src/region.ts`, `web/src/screens/Household.tsx`, both language files
+
+**Interfaces:**
+- Consumes: `Personal`, `formatsFor`, `<Select>`, `useRegion`, `keep`, `kept`
+- Produces: `usePersonal(): [Personal, (change: Partial<Personal>) => void]`; `useFormats()` includes the personal choices
+
+Under the country, a part that opens and closes, "Personalise". It is open when something in it was changed. Four lists:
+
+| English | French | Choices |
+|---|---|---|
+| Personalise | Personnaliser | |
+| First day of the week | Premier jour de la semaine | Spain: Monday, then Monday, Saturday, Sunday |
+| Short dates | Dates courtes | Spain: 28/12/2026, then the four |
+| Time | Heure | Spain: 14:30, then the two |
+| Numbers | Nombres | Spain: 1000,5, then the four |
+
+The first choice names the country in force and what it gives, as a text "{country}: {example}" / « {country}\u00a0: {example} ». It is what applies until one chooses, and the way back.
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+test("weeks can start on Sunday in Spain, and nothing else changes", …)       // the example line, before and after
+test("a personal choice stays when another country is chosen", …)
+test("the first choice gives the part back to the country", …)
+test("each part changes the example and the date in words at once", …)
+test("personal choices last, reach another tab, and work without storage", …)
+test("a kept value that is no choice counts as none", …)
+test("the part is open when something was changed, and works with the keyboard", …)
+```
+
+- [ ] **Step 2: See them fail.**
+- [ ] **Step 3: Implement.** Each choice is kept under a name of its own.
+- [ ] **Step 4: See everything pass** with `cargo xtask check`.
+- [ ] **Step 5: Commit** `feat(web): add personal formats`
+
+### Task 4: Today's date in the header (OpenSpec 4.1)
 
 **Files:**
 - Create: `web/src/shell/Today.tsx` with its module, `web/src/day.ts`, `web/e2e/today.spec.ts`
@@ -168,7 +224,7 @@ test("the longest date leaves room for the switch on a phone", …)   // "Mercre
 - [ ] **Step 4: See everything pass;** the look checks cover the new text on every screen.
 - [ ] **Step 5: Commit** `feat(web): show today's date`
 
-### Task 4: Room for longer texts (OpenSpec 4.2)
+### Task 5: Room for longer texts (OpenSpec 4.2)
 
 **Files:**
 - Create: `web/e2e/longer.ts`, `web/e2e/longer.spec.ts`, `web/scripts/longer.test.ts`
@@ -184,7 +240,7 @@ The browser tests answer the request for the French file with it.
 ```ts
 test("every text is at least 40% longer and still a valid message", …)   // node --test
 test("every screen has room for longer texts", …)
-// each address and both notices, 360 px, both displays: no text cut off, nothing scrolls sideways, every link and control reachable
+// each address, Household with its closed part open, and both notices, 360 px, both displays: no text cut off, nothing scrolls sideways, every link and control reachable
 test("every visible text comes from the language files", …)
 // each visible text and accessible name is between ⟦ and ⟧, except the product's name, names of languages and countries, dates and numbers
 ```
@@ -193,7 +249,7 @@ test("every visible text comes from the language files", …)
 - [ ] **Step 3: Correct what is too narrow.** On phones the navigation may take two rows.
 - [ ] **Step 4: Commit** `test(web): check room for longer texts`
 
-### Task 5: Contributing a language (OpenSpec 4.3)
+### Task 6: Contributing a language (OpenSpec 4.3)
 
 **Files:**
 - Modify: `CONTRIBUTING.md`, `README.md`, `openspec/changes/add-app-foundation/tasks.md`
