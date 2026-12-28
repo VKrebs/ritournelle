@@ -128,6 +128,25 @@ jobs:
             | jq -r '[.services[].ports[]? | "\(.published):\(.target)/\(.protocol)"] | sort | join(" ")')" \
             "443:443/tcp 443:443/udp 80:80/tcp"
           exit "$failed"
+      # A checkout with a strict umask: the file belongs to the owner alone, and
+      # root in the container, without root's rights, is someone else.
+      - name: A proxy that cannot read its settings fails the start
+        run: |
+          docker compose stop caddy
+          chmod 600 Caddyfile
+          # The command of the guide, which must end by itself: 124 is the time limit.
+          status=0
+          timeout 90 docker compose up --detach --wait || status=$?
+          if [ "$status" = 0 ] || [ "$status" = 124 ]; then
+            echo "Expected the start to fail, got $status."
+            exit 1
+          fi
+          # Failed for this reason, and no other.
+          docker compose logs caddy | grep 'Caddyfile: permission denied'
+          chmod 644 Caddyfile
+          # Stopped first, so that the start does not meet the failed state.
+          docker compose stop caddy
+          docker compose up --detach --wait --wait-timeout 60
       # With the server stopped, the proxy cannot answer. The marker in the address
       # and the browser name shows whether the log keeps anything of the request.
       - name: The proxy logs nothing of a visitor

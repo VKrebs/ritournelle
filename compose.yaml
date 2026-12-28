@@ -38,6 +38,15 @@ services:
     pids_limit: 200
     # Where Caddy keeps a copy of its configuration, in memory only.
     tmpfs: [/config]
+    # Without it, `up --wait` reports success for a Caddy that cannot start and
+    # restarts for ever. It asks Caddy itself, not for a page: a certificate can
+    # take minutes. Without the proxy that Docker may be set to use.
+    healthcheck:
+      test: [CMD, wget, -q, -Y, "off", -O, /dev/null, "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 1s
     depends_on:
       ritournelle:
         condition: service_healthy

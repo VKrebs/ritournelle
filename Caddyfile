@@ -1,8 +1,9 @@
-# These two loggers write what a request holds when it cannot be answered, such
-# as the address of the visitor. Errors about certificates are still shown.
+# The first two loggers write what a request holds when it cannot be answered,
+# such as the address of the visitor. Errors about certificates are still shown.
+# The third writes a line, with an address, for each health check.
 {
 	log default {
-		exclude http.log.error http.handlers.reverse_proxy
+		exclude http.log.error http.handlers.reverse_proxy admin.api
 	}
 }
 

@@ -24,8 +24,9 @@ const PROTECTED: &[u8] = b"age-encryption.org/";
 /// speed, and a fast one asks for 1 GiB.
 const COST: u8 = 17;
 
-/// The most that opening accepts: 1 GiB of memory.
-const MOST_COST: u8 = 20;
+/// The most that opening accepts: 256 MiB of memory. A container has 512, and
+/// one that asks for more is killed without a word.
+const MOST_COST: u8 = 18;
 
 const DAMAGED: &str =
     "The backup is damaged or was cut off. Nothing was changed. Use another copy.";
@@ -249,8 +250,8 @@ fn not_opened(error: DecryptError) -> anyhow::Error {
              again."
         ),
         DecryptError::ExcessiveWork { .. } => anyhow!(
-            "Opening this backup asks for more memory than this program uses. Open it with the \
-             age tool, then restore what that gives."
+            "Opening this backup needs more memory than Ritournelle uses. Open it with an age \
+             program, then restore what that gives."
         ),
         error => anyhow::Error::new(error).context(DAMAGED),
     }
@@ -671,15 +672,26 @@ mod tests {
             .unwrap();
         assert!(line.ends_with(" 17"), "{line}");
 
-        // More than 2^20 is refused before any of it is spent.
+        // The cost that the header of a changed file asks for.
         let at = backup.windows(4).position(|part| part == b" 17\n").unwrap();
-        let mut costly = backup.clone();
-        costly[at + 1..at + 3].copy_from_slice(b"21");
         let new = tempfile::tempdir().unwrap();
+        let asking = |cost: &[u8; 2]| {
+            let mut changed = backup.clone();
+            changed[at + 1..at + 3].copy_from_slice(cost);
+            refusal(new.path(), &changed, Some(PASSPHRASE), false)
+        };
 
-        let message = refusal(new.path(), &costly, Some(PASSPHRASE), false);
+        // 256 MiB are still spent, and then the key is wrong.
+        let message = asking(b"18");
+        assert!(message.contains("does not open"), "{message}");
 
-        assert!(message.contains("more memory"), "{message}");
+        // More is refused before any of it is spent.
+        let message = asking(b"19");
+        assert!(
+            message.contains("more memory than Ritournelle uses"),
+            "{message}"
+        );
+        assert!(message.contains("age program"), "{message}");
     }
 
     /// An owner who deleted the database, but not the file beside it.

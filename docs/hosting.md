@@ -32,6 +32,10 @@ Make your settings file. Do this only if there is no `.env` yet: the command rep
 
     cp .env.example .env
 
+On Linux or a NAS, let Caddy read its settings file: it cannot when your account keeps new files to itself.
+
+    chmod 644 Caddyfile
+
 ### Before you choose the address
 
 **With the steps below, your address becomes publicly known, for good.** As soon as Caddy starts, it asks a public certificate authority for a certificate, the proof of your address that HTTPS needs. Every such certificate is written into public lists (certificate transparency), where anyone can read the name.
@@ -50,6 +54,13 @@ Build and start. The first time takes several minutes:
     docker compose up --detach --build --wait
 
 Then open `https://` followed by your address in a browser. You see the name Ritournelle and a version number. The certificate can take a minute.
+
+If the command ends with an error, these show what happened:
+
+    docker compose logs ritournelle
+    docker compose logs caddy
+
+If Caddy says `permission denied` for the `Caddyfile`, run `chmod 644 Caddyfile`, then `docker compose stop caddy`, and start again.
 
 Two programs now run. `ritournelle` holds your data. `caddy` is a proxy: it stands in front, adds HTTPS, and passes requests on.
 
@@ -230,6 +241,10 @@ Get the new files:
 
     git pull
 
+On Linux or a NAS, let Caddy read its settings file again, as a changed file may be closed to it:
+
+    chmod 644 Caddyfile
+
 Get the newest Caddy (not needed behind your own proxy):
 
     docker compose pull caddy
@@ -238,9 +253,10 @@ Build and start:
 
     docker compose up --detach --build --wait
 
-When a new version changes the form of the data, the server first saves a copy named `before-upgrade-…`, then upgrades. If the upgrade fails, the data stays as it was. This shows what happened:
+When a new version changes the form of the data, the server first saves a copy named `before-upgrade-…`, then upgrades. If the upgrade fails, the data stays as it was. These show what happened, also when the start fails for another reason:
 
     docker compose logs ritournelle
+    docker compose logs caddy
 
 Each build leaves the old image and the layers that it was built from on the disk. To free that space, you can run these two commands. Each asks before it removes anything, and neither touches your data.
 
@@ -356,4 +372,4 @@ Two warnings:
 - Its log holds no names and no addresses of visitors.
 - Caddy keeps no access log here, and is set to leave out the errors that would show a visitor's address.
 - The page loads nothing from other sites.
-- Neither program may change files outside its data, gain rights over the system, or use more than 512 MB of memory and 200 processes. Some NAS systems warn that they cannot apply a limit; this does no harm.
+- Neither program may change files outside its data or gain rights over the system, and each may use at most 512 MB of memory and 200 processes. Where a NAS warns that it cannot apply a limit, that limit does not apply there; that is all that happens.
