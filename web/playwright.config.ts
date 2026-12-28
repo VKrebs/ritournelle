@@ -32,6 +32,8 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   use: {
     baseURL: url,
+    // A test that looks for words sets its own; this keeps the others from following the machine.
+    locale: "en-US",
     // An installed browser, where Playwright's own cannot be downloaded.
     launchOptions: { executablePath: process.env.CHROME_PATH },
   },

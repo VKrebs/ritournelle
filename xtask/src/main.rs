@@ -105,8 +105,11 @@ fn check() -> Result<(), String> {
     // Before the checks of the web page, which need the package and `npm ci`.
     step("cargo xtask build", build)?;
     step("size of the WebAssembly file", check_size)?;
-    step("biome ci", || {
+    step("biome ci and the texts", || {
         tools::run("npm", &["--prefix=web", "run", "lint"])
+    })?;
+    step("unit tests of the web page", || {
+        tools::run("npm", &["--prefix=web", "run", "test"])
     })?;
     step("browser tests", || {
         tools::run("npm", &["--prefix=web", "run", "e2e"])

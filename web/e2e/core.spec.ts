@@ -10,6 +10,9 @@ const program = join(
   process.platform === "win32" ? "ritournelle.exe" : "ritournelle",
 );
 
+// These tests look for words.
+test.use({ locale: "en-US" });
+
 test("the browser gives the same version as the server program", async ({ page }) => {
   const native = execFileSync(program, ["--version"], { encoding: "utf8" }).trim();
   await page.goto("/");

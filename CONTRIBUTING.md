@@ -18,7 +18,7 @@ Install:
 - Git.
 - Rust, through [rustup](https://rustup.rs). `rust-toolchain.toml` then picks the exact version and the browser target by itself.
 - A C linker, which Rust needs: `gcc` on Linux, the Xcode command line tools on macOS, the Visual Studio Build Tools on Windows.
-- [Node.js](https://nodejs.org) 22.12 or later. It comes with `npm`.
+- [Node.js](https://nodejs.org) 22.18 or later. It comes with `npm`.
 
 Then, in the folder of your copy of the repository, install `wasm-bindgen`:
 
@@ -59,8 +59,24 @@ Tests come first: write a test, see it fail, then write the code. The exceptions
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org) in their short form: one line such as `fix(web): catch errors when calling rules`, without a body or footer. The title of a pull request has the same form, because it becomes the commit on `main`.
 
+## How to add a text
+
+1. Add it to `web/src/languages/en.json` and `fr.json` under the same name, grouped by place, such as `today.empty`.
+2. In the component, take `const text = useText();` and write `{text("today.empty")}`.
+
+A text is in the [ICU message format](https://unicode-org.github.io/icu/userguide/format_parse/messages/). `{name}` is a value given by the code: `text("today.hello", { name })`. A count needs each plural form that the language uses:
+
+    "{count, plural, one {# chore} other {# chores}}"
+    "{count, plural, one {# tâche} other {# tâches}}"
+
+The name of the product, "Ritournelle", is not translated: it is `productName` in `web/src/product.ts`.
+
+A new language is a new file in `web/src/languages`, named after its code, such as `es.json`, with every text of `en.json`. Its `language.name` is the name of the language in that language. No code changes.
+
+`npm --prefix web run lint` refuses a text missing from a language, a broken one, and a text written in the code.
+
 ## Rules of the project
 
-- **Texts only in translation files.** Every text that people see is there, in English and French, never in the code. The translation files do not exist yet: the first page still has its English text in the code.
+- **Texts only in translation files.** Every text that people see or hear from a screen reader is there, in English and French, never in the code. [How to add a text](#how-to-add-a-text).
 - **Tell the truth on "What this server knows".** A change that lets the server or another company learn something new updates the page "What this server knows" in the same change. The page does not exist yet.
 - **Never edit a released data upgrade.** Servers have already run it. Add a new upgrade instead.

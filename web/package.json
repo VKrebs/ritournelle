@@ -4,20 +4,23 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.18"
   },
   "scripts": {
     "build": "tsc && vite build",
-    "lint": "biome ci .",
+    "lint": "biome ci . && node scripts/check-texts.ts",
     "format": "biome check --write .",
+    "test": "node --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "e2e": "playwright test"
   },
   "dependencies": {
+    "intl-messageformat": "^13.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
+    "@formatjs/icu-messageformat-parser": "^3.5.23",
     "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.4",
