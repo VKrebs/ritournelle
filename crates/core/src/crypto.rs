@@ -161,13 +161,11 @@ impl Secret {
     /// The bytes, to seal or lock a secret for those who may have it, or to send
     /// one that was derived for the server to see. Never to log, store as they
     /// are or compare.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the modules of the keys"))]
     pub(crate) fn expose(&self) -> &[u8; 32] {
         &self.0
     }
 
     /// Reads a secret out of what was opened, straight into its wiped place.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the modules of the keys"))]
     pub(crate) fn from_slice(bytes: &[u8]) -> Result<Self, Unreadable> {
         if bytes.len() != 32 {
             return Err(Unreadable);

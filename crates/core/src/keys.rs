@@ -1,0 +1,300 @@
+//! A member's keys, a link's keys and the household's keys.
+//!
+//! What a household writes is sealed with its key. The key is locked to each
+//! member, and to each open invitation. A new one is made when someone loses
+//! access, and each older key is sealed with the one after it, so that the
+//! newest leads to all of them and never the other way.
+
+use std::cmp::Reverse;
+use std::fmt;
+
+use rand_core::CryptoRng;
+
+use crate::Id;
+use crate::crypto::{
+    self, Receiving, ReceivingPublic, Secret, Signing, SigningPublic, Unreadable, UnusableKey,
+};
+
+const FINGERPRINT_PURPOSE: &str = "ritournelle/v1/household-key";
+const LOCK_PURPOSE: &str = "ritournelle/v1/household-key-lock";
+const OLDER_PURPOSE: &str = "ritournelle/v1/older-household-key";
+
+/// The public halves of a member's or a link's keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Public {
+    pub sign: SigningPublic,
+    pub receive: ReceivingPublic,
+}
+
+/// A secret and the key pairs made from it. They are kept, as making them again
+/// at each use would be slow. All of them are wiped when dropped.
+struct Pairs {
+    secret: Secret,
+    signing: Signing,
+    receiving: Receiving,
+}
+
+impl Pairs {
+    fn new(secret: Secret, signing_purpose: &str, receiving_purpose: &str) -> Self {
+        let signing = Signing::new(&secret.derive(signing_purpose));
+        let receiving = Receiving::new(&secret.derive(receiving_purpose));
+        Self {
+            secret,
+            signing,
+            receiving,
+        }
+    }
+
+    fn public(&self) -> Public {
+        Public {
+            sign: self.signing.public(),
+            receive: self.receiving.public(),
+        }
+    }
+}
+
+/// Thirty-two secret bytes that stand for two key pairs. Each kind has its own
+/// purposes, so that the same bytes give other keys for another kind.
+macro_rules! key_pairs {
+    ($(#[$doc:meta])* $name:ident, $signing:literal, $receiving:literal) => {
+        $(#[$doc])*
+        pub struct $name(Pairs);
+
+        impl $name {
+            pub fn random(rng: &mut impl CryptoRng) -> Self {
+                Self::from_secret(Secret::random(rng))
+            }
+
+            pub fn public(&self) -> Public {
+                self.0.public()
+            }
+
+            pub fn signing(&self) -> &Signing {
+                &self.0.signing
+            }
+
+            pub fn receiving(&self) -> &Receiving {
+                &self.0.receiving
+            }
+
+            /// The secret, to lock it for those who may have it. Never to log,
+            /// store as it is or compare.
+            #[cfg_attr(not(test), expect(dead_code, reason = "for the modules to come"))]
+            pub(crate) fn to_bytes(&self) -> &[u8; 32] {
+                self.0.secret.expose()
+            }
+
+            /// Reads the secret out of what was opened.
+            #[cfg_attr(not(test), expect(dead_code, reason = "for the modules to come"))]
+            pub(crate) fn from_slice(bytes: &[u8]) -> Result<Self, Unreadable> {
+                Secret::from_slice(bytes).map(Self::from_secret)
+            }
+
+            fn from_secret(secret: Secret) -> Self {
+                Self(Pairs::new(secret, $signing, $receiving))
+            }
+        }
+
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(stringify!($name))
+            }
+        }
+    };
+}
+
+key_pairs!(
+    /// What a member with a login signs and unlocks with.
+    MemberSecret,
+    "ritournelle/v1/member-signing",
+    "ritournelle/v1/member-receiving"
+);
+key_pairs!(
+    /// What the secret in an invitation link signs and unlocks with.
+    LinkSecret,
+    "ritournelle/v1/link-signing",
+    "ritournelle/v1/link-receiving"
+);
+
+/// One of the keys that a household seals its content with. The first is
+/// number 1.
+pub struct HouseholdKey {
+    number: u32,
+    secret: Secret,
+}
+
+/// What the signed list of members says about the present key, so that no
+/// device takes another for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyNotice {
+    pub number: u32,
+    pub fingerprint: [u8; 32],
+}
+
+/// Key number `number`, sealed with the one after it. The server keeps it.
+#[derive(Clone, Debug)]
+pub struct Older {
+    pub number: u32,
+    pub sealed: Vec<u8>,
+}
+
+/// Every key of a household up to the newest.
+pub struct KeyRing {
+    /// From number 1 on.
+    older: Vec<HouseholdKey>,
+    newest: HouseholdKey,
+}
+
+impl fmt::Debug for HouseholdKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HouseholdKey")
+    }
+}
+
+impl fmt::Debug for KeyRing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("KeyRing")
+    }
+}
+
+impl HouseholdKey {
+    pub fn first(rng: &mut impl CryptoRng) -> Self {
+        Self {
+            number: 1,
+            secret: Secret::random(rng),
+        }
+    }
+
+    /// A new key, and this one sealed with it. `None` if there is no number
+    /// left for it.
+    pub fn next(&self, rng: &mut impl CryptoRng) -> Option<(HouseholdKey, Older)> {
+        let next = HouseholdKey {
+            number: self.number.checked_add(1)?,
+            secret: Secret::random(rng),
+        };
+        let about = older_about(self.number, next.number);
+        let older = Older {
+            number: self.number,
+            sealed: crypto::seal(
+                &next.secret,
+                OLDER_PURPOSE,
+                &about,
+                self.secret.expose(),
+                rng,
+            ),
+        };
+        Some((next, older))
+    }
+
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// Names this key without telling anything about it.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        crypto::fingerprint(FINGERPRINT_PURPOSE, self.secret.expose())
+    }
+
+    /// Locks this key to a member or an invitation, `holder`.
+    pub fn lock_for(
+        &self,
+        household: Id,
+        holder: Id,
+        to: &Public,
+        rng: &mut impl CryptoRng,
+    ) -> Result<Vec<u8>, UnusableKey> {
+        let about = lock_about(household, holder, self.number);
+        crypto::lock_to(&to.receive, LOCK_PURPOSE, &about, self.secret.expose(), rng)
+    }
+
+    /// Opens what `lock_for` made. A lock does not say who made it, and the
+    /// server could lock a key of its own: only the key that `expected`, from
+    /// the signed list, announces is taken.
+    pub fn unlock(
+        household: Id,
+        holder: Id,
+        with: &Receiving,
+        locked: &[u8],
+        expected: &KeyNotice,
+    ) -> Result<HouseholdKey, Unreadable> {
+        if expected.number == 0 {
+            return Err(Unreadable);
+        }
+        let about = lock_about(household, holder, expected.number);
+        let opened = crypto::unlock(with, LOCK_PURPOSE, &about, locked)?;
+        let key = HouseholdKey {
+            number: expected.number,
+            secret: Secret::from_slice(&opened)?,
+        };
+        // Fingerprints are public, so comparing them this way gives nothing away.
+        if key.fingerprint() != expected.fingerprint {
+            return Err(Unreadable);
+        }
+        Ok(key)
+    }
+
+    /// The key before this one.
+    fn open_older(&self, older: &Older) -> Result<HouseholdKey, Unreadable> {
+        if older.number.checked_add(1) != Some(self.number) {
+            return Err(Unreadable);
+        }
+        let about = older_about(older.number, self.number);
+        let opened = crypto::open(&self.secret, OLDER_PURPOSE, &about, &older.sealed)?;
+        Ok(HouseholdKey {
+            number: older.number,
+            secret: Secret::from_slice(&opened)?,
+        })
+    }
+}
+
+impl KeyRing {
+    /// Opens every older key, from the newest down. Each number from 1 to the
+    /// one before the newest must be there exactly once, in any order.
+    pub fn open(newest: HouseholdKey, older: &[Older]) -> Result<KeyRing, Unreadable> {
+        // First, so that the work follows what was given and not a number.
+        if u32::try_from(older.len()).ok() != newest.number.checked_sub(1) {
+            return Err(Unreadable);
+        }
+        let mut sorted: Vec<&Older> = older.iter().collect();
+        sorted.sort_unstable_by_key(|older| Reverse(older.number));
+        // Its full size at once, so that no copy of a key is left by growing.
+        let mut opened: Vec<HouseholdKey> = Vec::with_capacity(sorted.len());
+        for older in sorted {
+            let after = opened.last().unwrap_or(&newest);
+            opened.push(after.open_older(older)?);
+        }
+        opened.reverse();
+        Ok(KeyRing {
+            older: opened,
+            newest,
+        })
+    }
+
+    pub fn get(&self, number: u32) -> Option<&HouseholdKey> {
+        if number == self.newest.number {
+            return Some(&self.newest);
+        }
+        let place = usize::try_from(number.checked_sub(1)?).ok()?;
+        self.older.get(place)
+    }
+
+    pub fn newest(&self) -> &HouseholdKey {
+        &self.newest
+    }
+}
+
+/// What a lock belongs to. Each part has one length, so that none runs into the
+/// next.
+fn lock_about(household: Id, holder: Id, number: u32) -> Vec<u8> {
+    let number = number.to_be_bytes();
+    [&household.as_bytes()[..], holder.as_bytes(), &number].concat()
+}
+
+/// What a sealed older key belongs to: its number and the one that sealed it.
+/// The household needs no naming: no other has the same key.
+fn older_about(number: u32, sealed_with: u32) -> Vec<u8> {
+    [number.to_be_bytes(), sealed_with.to_be_bytes()].concat()
+}
+
+#[cfg(test)]
+mod tests;

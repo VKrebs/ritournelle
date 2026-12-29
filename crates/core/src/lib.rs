@@ -3,6 +3,7 @@
 pub mod crypto;
 mod household;
 mod id;
+pub mod keys;
 mod permission;
 #[cfg(any(test, feature = "vectors"))]
 mod vectors;
