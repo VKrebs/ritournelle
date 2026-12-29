@@ -66,7 +66,8 @@ After signing in on a new device, a member SHALL be able to unlock the content w
 
 #### Scenario: Approval compared by eye
 - **WHEN** a member approves a new device
-- **THEN** both devices show the same short code, and the member confirms that they match
+- **THEN** both devices show the same short code, and the member confirms on each of them that they match
+- **AND** a device on which nobody confirmed neither gives nor takes any key
 
 ### Requirement: Recovery code
 The app SHALL give each member with a login a recovery code, and SHALL ask them to confirm that they stored it. They can replace it at any time. The server SHALL then delete what the old one opens.

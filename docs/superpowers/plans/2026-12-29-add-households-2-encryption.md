@@ -171,6 +171,8 @@ fn the_real_work_gives_the_expected_values()          // the one slow test, fixe
 
 The four messages go through the server. The new device is bound to its key before it learns the other's, so a server in the middle cannot search for keys whose digits agree.
 
+The person confirms on both devices. Confirming only on the known one would leave the new one open to a server that plays the known device and sends keys of its own.
+
 | # | From | Content |
 |---|---|---|
 | 1 | New device | Fingerprint of its public key and 32 random bytes |
@@ -179,7 +181,7 @@ The four messages go through the server. The new device is bound to its key befo
 | 4 | Known device, once the member has confirmed the digits | The bundle, locked to the new device's key and signed, with everything exchanged, by the key of message 2 |
 
 **Interfaces:**
-- Produces: `NewDevice::start(member: Id, rng) -> (NewDevice, Vec<u8>)`; `KnownDevice::answer(member: Id, first: &[u8], rng) -> Result<(KnownDevice, Vec<u8>), Unreadable>`; `NewDevice::reveal(&mut self, second: &[u8]) -> Result<(Vec<u8>, Code), Unreadable>`, once only; `KnownDevice::check(&mut self, third: &[u8]) -> Result<Code, Unreadable>`; `KnownDevice::approve(self, bundle: &Bundle, rng) -> Result<Vec<u8>, Unreadable>`, only after `check`; `NewDevice::finish(self, fourth: &[u8]) -> Result<Bundle, Unreadable>`. `Code` shows 6 digits as `123 456`, made from the member and everything exchanged.
+- Produces: states as types, each step using up the one before. New device: `NewDevice::start(member: Id, rng) -> (NewDevice, Vec<u8>)`, `NewDevice::reveal(self, second: &[u8]) -> Result<(Revealed, Vec<u8>), Unreadable>`, `Revealed::code() -> Code`, `Revealed::confirm(self) -> Confirmed`, `Confirmed::finish(self, fourth: &[u8]) -> Result<Bundle, Unreadable>`. Known device: `KnownDevice::answer(member: Id, first: &[u8], rng) -> Result<(KnownDevice, Vec<u8>), Unreadable>`, `KnownDevice::check(self, third: &[u8]) -> Result<Checked, Unreadable>`, `Checked::code() -> Code`, `Checked::approve(self, bundle: &Bundle, rng) -> Result<Vec<u8>, Unreadable>`. `confirm` and `approve` stand for the person saying, on that device, that the digits match. `Code` shows 6 digits as `123 456`, made from the member and everything exchanged.
 
 - [ ] **Step 1: Write the failing tests**
 
