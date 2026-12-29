@@ -38,7 +38,7 @@
 | Decision | Why | Instead of |
 |---|---|---|
 | The server can read the list of members: numbers, roles, public keys, invitations. It keeps every change since the founding | It may know these already, and so it can check signatures and rights itself. Devices need the whole list to trust it. It holds no name, no user name and no time | Sealing it: the server could then only believe what it is told |
-| Being away is in the same sealed record as the name, language and formats | The server sees that something about Sam changed, not that Sam left | A record of its own, which would show when a home may be empty |
+| Being away is in the same sealed record as the name, language and formats | The server sees that something about Sam changed, not that Sam left. If a manager marks Sam, who has a login, the server can infer it, as a manager may change nothing else there | A record of its own, which would show when a home may be empty |
 | Each part of a record is signed by who wrote it | A manager can mark Sam as away, but not change Sam's name, and any device can tell | One signature for all |
 | Records are filled up to steps of 8 KiB | Each signed part takes about 3.4 kB, so a smaller step would show whether someone was ever marked as away | Exact sizes |
 | Keys are locked to a member with `hpke`, a published standard. The crate had one review by Cloudflare, of an older version, and no paid audit | The alternative is to combine the parts ourselves | Combining the parts by hand |
@@ -47,6 +47,8 @@
 | A password costs 64 MB of memory and 3 passes: about a quarter of a second here, perhaps a second on a phone | Makes guessing slow. It can be raised later, as each lock says its own work | Less, for older phones |
 | The recovery code has 28 letters and digits in 7 groups of 4, without I, L, O and U | Cannot be guessed, can be read aloud, and a typing mistake is noticed at once | 24 words, which would need a list for each language |
 | Approving a device compares 6 digits | The other side is bound before the digits exist, so a dishonest server has one chance in a million for each time that a device takes part. The devices therefore take part only when the person taps, once for each tap | Longer codes, which people do not compare |
+| A new household key can be made by someone who never got the one before. The server keeps all locks and older keys | A member with a modified app could otherwise announce a false key and make everything older unreadable for good | Demanding a complete chain of keys |
+| A record whose parts cannot all be read is not written over, unless the person asks for it | A missing key or an old list would otherwise lose a name without a word | Replacing it |
 | Every removal brings a new household key, also of someone who never had one | One rule | An exception to get wrong |
 | `/api/members` and `/api/invitations` of group 1 disappear | Nothing uses them yet, and one address for all signed changes is one place to check | Keeping two ways to change a role |
 
@@ -115,7 +117,7 @@ fn stored_forms_still_open()                         // fixed bytes of format 1
 - Produces:
   - `struct Public { sign: SigningPublic, receive: ReceivingPublic }`
   - `MemberSecret` and `LinkSecret`, 32 bytes each, both with `random(rng)`, `public()`, and signing and receiving keys derived for their own purposes
-  - `struct HouseholdKey { number: u32, … }`: `first(rng)`, `next(&self, household: Id, rng) -> Option<(HouseholdKey, Older)>`, where `Older` is the present key sealed with the new one; `fingerprint()`; `lock_for(&self, household: Id, holder: Id, to: &Public, rng) -> Vec<u8>`; `unlock(household, holder, with, locked, expected: &KeyNotice) -> Result<HouseholdKey, Unreadable>`
+  - `struct HouseholdKey { number: u32, … }`: `first(rng)`, `after(&self, household: Id, announced: &KeyNotice, rng) -> Option<(HouseholdKey, Older)>`, where `Older` is the newest key that the caller holds, sealed with the new one; `fingerprint()`; `lock_for(&self, household: Id, holder: Id, to: &Public, rng) -> Vec<u8>`; `unlock(household, holder, with, locked, expected: &KeyNotice) -> Result<HouseholdKey, Unreadable>`
   - `struct KeyNotice { number: u32, fingerprint: [u8; 32] }`, which the list of members signs
   - `KeyRing::open(household: Id, newest: HouseholdKey, older: &[Older], notices: &[KeyNotice]) -> Result<KeyRing, Unreadable>`, `get(number: u32) -> Option<&HouseholdKey>`, `newest()`
 
@@ -280,11 +282,11 @@ fn stored_forms_still_open()
 
 **Interfaces:**
 - Consumes: all of the above
-- Produces: `wire::Everything { entries, lock, older, records, invitations: Vec<(Id, i64)> }` and `wire::Submitted { entry: SignedEntry, older: Option<Older>, locks: Vec<(Id, Vec<u8>)>, record: Option<SealedRecord>, forget: bool }`, sent as `application/octet-stream`, at most 256 KiB. Refusals stay JSON.
+- Produces: `wire::Everything { entries, locks: Vec<(u32, Vec<u8>)>, older: Vec<Older>, records, invitations: Vec<(Id, i64)> }` and `wire::Submitted { entry: SignedEntry, older: Option<Older>, locks: Vec<(Id, Vec<u8>)>, record: Option<SealedRecord>, forget: bool }`, sent as `application/octet-stream`, at most 256 KiB. Refusals stay JSON.
 
 | Address | Does |
 |---|---|
-| `GET /api/household` | `Everything` that the caller's device needs; `lock` is the caller's own; times of expiry only for managers |
+| `GET /api/household` | `Everything` that the caller's device needs, read in one transaction; `locks` are the caller's own, for every household key; times of expiry only for managers |
 | `POST /api/household/changes` | Takes `Submitted`, checks the entry with `Roster::accept`, and stores all of it in one transaction |
 | `PUT /api/household/record` | Takes the household's record, from a manager |
 | `PUT /api/members/{member}/record` | Takes a member's record, from that member or a manager |
@@ -294,7 +296,7 @@ fn stored_forms_still_open()
 | `Add` | the member's record, version 1 |
 | `Invite` | the present key, locked for the invitation; the server sets the expiry to 7 days |
 | `CancelInvitation`, `ChangeRole` | nothing |
-| `Remove` | the older key, and the new one locked for every present member with a login and every open invitation, no more and no less. `forget` deletes the member's record |
+| `Remove` | one older key, sealed with the new one, and the new one locked for every present member with a login and every open invitation, no more and no less. Earlier locks and older keys are kept, except those of the removed member and of closed invitations. `forget` deletes the member's record |
 | `RenewKeys` | the same, without `forget` |
 | `Found`, `Join` | refused here with 400; group 3 gives them their own address |
 
@@ -319,6 +321,7 @@ async fn of_two_changes_at_once_one_is_out_of_date()          // nothing of it i
 async fn a_removal_that_forgets_someone_is_refused()          // one lock missing, one too many
 async fn a_repeated_change_is_accepted_once()
 fn data_of_the_second_version_is_upgraded()
+async fn a_member_who_spoils_the_household_key_can_be_removed()   // everything older stays readable
 ```
 
 `no_address_reveals_another_household` covers the new addresses. It now also gives each identifier *inside a body* to the server in turn, signed by a member of the first household.

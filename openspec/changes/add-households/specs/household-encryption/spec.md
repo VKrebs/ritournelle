@@ -25,7 +25,7 @@ The server MAY know user names, which account belongs to which household, how ma
 - **THEN** it is off by default, and turning it on first shows exactly what becomes readable and by whom
 
 #### Scenario: Someone goes away
-- **WHEN** a member is marked as away
+- **WHEN** a member marks themself as away
 - **THEN** the server can tell that something about this member changed, but not what
 
 ### Requirement: Forbidden changes refused twice
@@ -44,6 +44,15 @@ The server SHALL refuse every change that its sender is not allowed to make, as 
 #### Scenario: Member invented by the server
 - **WHEN** the server adds a member or a public key of its own to the household
 - **THEN** no device accepts it, and none locks a key to it
+
+#### Scenario: Member spoils the key
+- **GIVEN** a member with a modified app who replaces the household key with one that nobody else can use
+- **WHEN** a manager removes them
+- **THEN** the household goes on with a new key, and everything written before the spoiled one is still readable
+
+#### Scenario: Something cannot be read
+- **WHEN** a device cannot read a part of what it is about to change
+- **THEN** it says so and changes nothing, unless the person decides to replace it
 
 ### Requirement: Links carry the key
 Invitation and reset links SHALL carry the means to unlock the household's content in the part of the address that browsers do not send to the server.
