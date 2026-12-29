@@ -151,18 +151,58 @@ fn a_changed_or_cut_lock_does_not_open() {
     }
 }
 
-/// The stored form, so that a change of format cannot go unnoticed.
+/// Bits that a code was written from, and the code. Members keep it on paper,
+/// so it must read the same for good.
+const KNOWN_BITS: [u8; 16] = [
+    0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+];
+const WRITTEN: &str = "008J-4CT4-ANK7-F24S-NAXW-SQFE-ZWXR";
+
 #[test]
-fn a_lock_keeps_its_stored_form() {
-    assert_eq!(
-        hex(&locked(Means::Passkey)),
-        "01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4d4778f8e54d5879\
-         fb7ac7e3e6c3bf6dfae227b7e1649d49230be08ff5d6bdafbfc95affc5b0308f\
-         d54b4f1211155d07f4c8553e986c2a7e686bdc448159dd53422ec7fdba699e5a\
-         ee1c09225303877734251587000c3efcdeb1623ac262c0b2e2a9e8bd1a34cb5b\
-         aaf55bbfb250806b3c"
-    );
+fn a_recovery_code_keeps_its_written_form() {
+    let code = RecoveryCode(Zeroizing::new(KNOWN_BITS));
+
+    assert_eq!(code.to_string(), WRITTEN);
+    assert_eq!(WRITTEN.parse::<RecoveryCode>().unwrap().0, code.0);
 }
+
+/// The lock of each means, as the server keeps it. They must open for good, so
+/// neither a key nor what a lock belongs to may change unnoticed.
+#[test]
+fn a_lock_keeps_its_stored_form_for_each_means() {
+    let recovery = WRITTEN.parse::<RecoveryCode>().unwrap().unlock_key();
+    let kept = [
+        (Means::Password, password(PASSWORD).1, STORED_BY_PASSWORD),
+        (Means::Passkey, from_passkey(&[3; 32]), STORED_BY_PASSKEY),
+        (Means::Recovery, recovery, STORED_BY_RECOVERY),
+    ];
+
+    for (means, key, stored) in kept {
+        let made = lock(&bundle(), means, &key, &mut NotRandom::default());
+
+        assert_eq!(hex(&made), stored, "{means:?}");
+        assert!(open_as_sam(means, &key, &made).is_ok(), "{means:?}");
+    }
+}
+
+const STORED_BY_PASSWORD: &str = "\
+    01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4dc156e5e7735f15\
+     6e6d5686465eaad1084df9c7e9c7bac9df28a137f119bd4e15a4b29be7160bad\
+     587e7cf52e78e4f011a25d9c47d6021d40e4e4e4715a9721cc400e88a3a57ba1\
+     b81f80419509fb53a9a1f373b235f82bc6e895d9ecbf7e5c0d9c2b4393c79135\
+     cd2ddce14e006d7df2";
+const STORED_BY_PASSKEY: &str = "\
+    01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4d4778f8e54d5879\
+     fb7ac7e3e6c3bf6dfae227b7e1649d49230be08ff5d6bdafbfc95affc5b0308f\
+     d54b4f1211155d07f4c8553e986c2a7e686bdc448159dd53422ec7fdba699e5a\
+     ee1c09225303877734251587000c3efcdeb1623ac262c0b2e2a9e8bd1a34cb5b\
+     aaf55bbfb250806b3c";
+const STORED_BY_RECOVERY: &str = "\
+    01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4d48d4b417c74635\
+     71f97ee9245fc57221ea62b88d13945d92e28d39d2efef8f9dd7e5ed2f063e25\
+     2d13656d076c70abdcc67f3d42b4be492158b227f742195ffe09aaa562146395\
+     31dec56275a061feece620725655d2a582cc4429c0547844a754eb713b8cb3df\
+     b747d822e3477f358b";
 
 #[test]
 fn the_proof_does_not_unlock() {
@@ -170,8 +210,13 @@ fn the_proof_does_not_unlock() {
     let locked = lock(&bundle(), Means::Password, &key, &mut NotRandom::default());
     let from_proof = UnlockKey(Secret::from_bytes(*proof.as_bytes()));
 
+    // Nor the key made from it as the key is made from the stretched password,
+    // which a proof that is the stretched password would give.
+    let derived = UnlockKey(from_proof.0.derive(PASSWORD_PURPOSE));
+
     assert_ne!(proof.as_bytes(), key.0.expose());
     assert!(refused(open_as_sam(Means::Password, &from_proof, &locked)));
+    assert!(refused(open_as_sam(Means::Password, &derived, &locked)));
 }
 
 #[test]
