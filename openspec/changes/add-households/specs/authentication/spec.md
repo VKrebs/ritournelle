@@ -7,7 +7,7 @@ Lets household members prove who they are in the way that suits them, and lets t
 ## ADDED Requirements
 
 ### Requirement: Password sign-in
-A member SHALL be able to sign in with a user name and a password of at least 12 characters. The app SHALL refuse commonly used passwords before anything is sent, and SHALL NOT send the password itself to the server.
+A member SHALL be able to sign in with a user name and a password of at least 16 characters. The app SHALL refuse commonly used passwords before anything is sent, and SHALL NOT send the password itself to the server.
 
 #### Scenario: Wrong credentials
 - **WHEN** someone enters a wrong user name or password
@@ -16,6 +16,22 @@ A member SHALL be able to sign in with a user name and a password of at least 12
 #### Scenario: Repeated failures
 - **WHEN** ten sign-in attempts for an account fail within ten minutes
 - **THEN** further attempts are delayed
+
+### Requirement: Check against known leaks
+The owner of the server SHALL be able to turn on a check of new passwords against a public list of leaked ones. It SHALL be off by default, since it contacts another service. A device SHALL ask that service directly, never through the server, and SHALL send only a part of a fingerprint that many passwords share.
+
+#### Scenario: Leaked password
+- **GIVEN** the check is turned on
+- **WHEN** a member chooses a password that is known from a leak
+- **THEN** the app refuses it and explains why
+
+#### Scenario: Service does not answer
+- **WHEN** the list cannot be reached
+- **THEN** the member can still set their password, and the other rules apply
+
+#### Scenario: Check left off
+- **WHEN** the owner has not turned it on
+- **THEN** no device contacts any service but the household's own server
 
 ### Requirement: Passkey sign-in
 A member SHALL be able to add one or more passkeys and sign in with them.

@@ -32,6 +32,7 @@
 - [ ] 4.2 Add managing sign-in methods with confirmation after 10 minutes; verify changing a password, the last method, and a session older than 10 minutes
 - [ ] 4.3 Add signing out and deleting an account; verify that no household data is left on the device, and the cases of the last manager, also when only members without a login remain, and of the only member
 - [ ] 4.4 Add the household export with its documented format; verify that it contains everything the household wrote, and no passwords, keys or links
+- [ ] 4.5 Offer to check a new password against known leaks (Pwned Passwords): off until the server's owner turns it on, asked by the device itself and never through the server, with only the first 5 characters of the fingerprint and with padded answers; verify what is sent, that it is refused when found, and that a new password is still accepted when the service does not answer
 
 ## 5. Screens
 

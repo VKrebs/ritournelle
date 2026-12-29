@@ -6,7 +6,7 @@
 
 **Architecture:** All of the encryption is in `crates/core`, which the browser and the server share. Two things are stored: a *list of members*, made of signed changes that the server can read and check, and *records*, which are sealed and hold parts signed by who wrote them. The server runs the same check of the list as the devices do. The addresses of group 1 that changed roles and members are replaced by one that takes a signed change.
 
-**Tech Stack:** New in `core`: `chacha20poly1305` 0.11, `argon2` 0.6, `ed25519-dalek` 3, `hpke` 0.15 (X25519, HKDF-SHA-256, ChaCha20-Poly1305), `hkdf` 0.13, `sha2` 0.11, `rand_core` 0.10, `zeroize` 1, `serde` 1, `postcard` 1. For the browser only: `getrandom` 0.4. A trial with all of them gave about 47 kB after compression, of the 150 kB allowed.
+**Tech Stack:** New in `core`: `chacha20poly1305` 0.11, `argon2` 0.6, `ed25519-dalek` 3, `ml-dsa` 0.1, `hpke` 0.15 (X-Wing, which is X25519 with ML-KEM-768; HKDF-SHA-256; ChaCha20-Poly1305), `hkdf` 0.13, `sha2` 0.11, `rand_core` 0.10, `zeroize` 1, `serde` 1, `postcard` 1. For the browser only: `getrandom` 0.4. A trial with all of them gave about 70 kB after compression, of the 150 kB allowed.
 
 **Spec:** `openspec/changes/add-households/`: `design.md` (End-to-end encryption), `specs/household-encryption/spec.md`, and group 2 of `tasks.md`.
 
@@ -16,6 +16,7 @@
 - `core` has no input or output, no clock, and no randomness of its own: functions that need randomness take `&mut impl CryptoRng`.
 - A secret is wiped from memory when dropped, cannot be printed (`Debug` shows only its type), and is never compared with `==`.
 - Every use of a key has its own purpose, a text such as `ritournelle/v1/record`. It goes into the derived key, the sealed data and what is signed, so that nothing made for one use works for another.
+- Whatever a quantum computer could break is doubled: keys are locked with X25519 and ML-KEM-768 together, and signatures are made with Ed25519 and ML-DSA-65 together. An attacker has to break both, and both signatures must fit. What is only sealed, derived or stretched uses 256-bit keys, which such a computer does not break.
 - A signature is checked on the exact bytes received, before they are read. Bytes left over after reading are an error.
 - Every stored form begins with a format number, 1. A test holds stored bytes of each form, so that a change of format cannot go unnoticed.
 - What fails to open says only that it does not open, never why, and nothing panics on data from outside.
@@ -40,7 +41,9 @@
 | Being away is in the same sealed record as the name, language and formats | The server sees that something about Sam changed, not that Sam left | A record of its own, which would show when a home may be empty |
 | Each part of a record is signed by who wrote it | A manager can mark Sam as away, but not change Sam's name, and any device can tell | One signature for all |
 | Records are filled up to steps of 256 bytes | Their size does not show the length of a name | Exact sizes |
-| Keys are locked to a member with `hpke`, a published standard. The crate had one review by Cloudflare, of an older version, and no paid audit | The alternative is to combine the parts ourselves | Combining X25519 and ChaCha20-Poly1305 by hand |
+| Keys are locked to a member with `hpke`, a published standard. The crate had one review by Cloudflare, of an older version, and no paid audit | The alternative is to combine the parts ourselves | Combining the parts by hand |
+| Resistant to quantum computers from the start, with today's method and a new one together. The libraries for the new ones (ML-KEM, ML-DSA) were never audited | Content copied today could be opened years later. If a new library is weak, today's method still holds | The new methods alone, or adding them later, when everything would have to be locked again |
+| A public key is about 3 kB and a signature about 3.4 kB | The price of the new methods. A household has few of them | Smaller keys that are not resistant |
 | A password costs 64 MB of memory and 3 passes: about a quarter of a second here, perhaps a second on a phone | Makes guessing slow. It can be raised later, as each lock says its own work | Less, for older phones |
 | The recovery code has 28 letters and digits in 7 groups of 4, without I, L, O and U | Cannot be guessed, can be read aloud, and a typing mistake is noticed at once | 24 words, which would need a list for each language |
 | Approving a device compares 6 digits | The other side is bound before the digits exist, so a dishonest server has one chance in a million | Longer codes, which people do not compare |
@@ -76,20 +79,21 @@ On the server: `storage/households.rs`, `api.rs`, and a third step in `STEPS`.
   - `struct Secret([u8; 32])`: `random(rng)`, `from_bytes`, `derive(&self, purpose: &str) -> Secret`
   - `seal(key: &Secret, purpose: &str, about: &[u8], content: &[u8], rng) -> Vec<u8>`: format number, 24 random bytes, XChaCha20-Poly1305 with the key derived for `purpose`, bound to `about`
   - `open(key, purpose, about, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, Unreadable>`
-  - `lock_to(to: &[u8; 32], from: Option<&Receiving>, purpose, about, content, rng) -> Vec<u8>` and `unlock(with: &Receiving, from: Option<&[u8; 32]>, purpose, about, locked) -> Result<Zeroizing<Vec<u8>>, Unreadable>`: HPKE, authenticated when `from` is given
-  - `struct Receiving` and `struct Signing`, each made from a `Secret`, with `public() -> [u8; 32]`
-  - `Signing::sign(&self, purpose, content) -> [u8; 64]`, `verify(public: &[u8; 32], purpose, content, signature) -> Result<(), Unreadable>`, strict
+  - `lock_to(to: &ReceivingPublic, purpose, about, content, rng) -> Result<Vec<u8>, UnusableKey>` and `unlock(with: &Receiving, purpose, about, locked) -> Result<Zeroizing<Vec<u8>>, Unreadable>`: HPKE with X-Wing. It does not say who locked it: the caller checks that another way
+  - `struct Receiving` and `struct Signing`, each made from a `Secret`, with `public()`: `ReceivingPublic` (1216 bytes) and `SigningPublic` (Ed25519, then ML-DSA-65: 1984 bytes)
+  - `Signing::sign(&self, purpose, content) -> Signature` (3373 bytes, in the same order), `verify(public: &SigningPublic, purpose, content, signature: &Signature) -> Result<(), Unreadable>`: both must fit, Ed25519 strictly
   - `stretch(password: &[u8], salt: &[u8; 16], memory_kib: u32, passes: u32) -> Secret`: Argon2id, one lane
   - `fingerprint(purpose, content) -> [u8; 32]`: SHA-256
   - `vectors::check() -> Vec<(&'static str, bool)>`
 
-- [ ] **Step 1: Write the failing tests.** `vectors.rs` checks the libraries with the settings used here against XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha, A.3.1), Argon2id (RFC 9106, 5.3), HKDF-SHA-256 (RFC 5869, A.1), Ed25519 (RFC 8032, 7.1, tests 1 to 3), and HPKE base and auth mode (RFC 9180, A.2.1 and A.2.3, opening the first message). Then, in `crypto.rs`:
+- [ ] **Step 1: Write the failing tests.** `vectors.rs` checks the libraries with the settings used here against XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha, A.3.1), Argon2id (RFC 9106, 5.3), HKDF-SHA-256 (RFC 5869, A.1), Ed25519 (RFC 8032, 7.1, tests 1 to 3), ML-DSA-65 (Wycheproof), and HPKE with X-Wing, HKDF-SHA-256 and ChaCha20-Poly1305 (test vectors of draft-ietf-hpke-pq, opening the first message). Then, in `crypto.rs`:
 
 ```rust
 fn what_is_sealed_opens_only_with_the_same_key_purpose_and_about()
 fn a_change_of_any_byte_is_noticed()                 // sealed, locked and signed: each byte in turn
 fn sealing_twice_gives_different_bytes()
-fn a_lock_from_someone_else_does_not_open()          // `from` given, another sender
+fn both_signatures_must_fit()                        // each half replaced by one of another key
+fn both_halves_of_a_lock_count()                     // each half of the public key replaced
 fn anything_too_short_is_unreadable()                // every length from 0 to the shortest real one
 fn a_signature_for_one_purpose_does_not_serve_another()
 fn secrets_cannot_be_printed()                       // Debug output holds no byte of them
@@ -109,8 +113,8 @@ fn stored_forms_still_open()                         // fixed bytes of format 1
 **Interfaces:**
 - Consumes: `crypto`
 - Produces:
-  - `struct Public { sign: [u8; 32], receive: [u8; 32] }`
-  - `MemberSecret` (32 bytes) and `LinkSecret` (16 bytes), each with `random(rng)`, `public()`, and signing and receiving keys derived for their own purposes
+  - `struct Public { sign: SigningPublic, receive: ReceivingPublic }`
+  - `MemberSecret` and `LinkSecret`, 32 bytes each, both with `random(rng)`, `public()`, and signing and receiving keys derived for their own purposes
   - `struct HouseholdKey { number: u32, … }`: `first(rng)`, `next(&self, rng) -> (HouseholdKey, Older)`, where `Older` is the present key sealed with the new one; `fingerprint()`; `lock_for(&self, household: Id, holder: Id, to: &Public, rng) -> Vec<u8>`; `unlock(household, holder, with, locked, expected: &KeyNotice) -> Result<HouseholdKey, Unreadable>`
   - `struct KeyNotice { number: u32, fingerprint: [u8; 32] }`, which the list of members signs
   - `KeyRing::open(newest: HouseholdKey, older: &[Older]) -> Result<KeyRing, Unreadable>`, `get(number: u32) -> Option<&HouseholdKey>`, `newest()`
@@ -170,9 +174,9 @@ The four messages go through the server. The new device is bound to its key befo
 | # | From | Content |
 |---|---|---|
 | 1 | New device | Fingerprint of its public key and 32 random bytes |
-| 2 | Known device | A public key made for this approval |
+| 2 | Known device | A signing key made for this approval, its public half, and 32 random bytes |
 | 3 | New device | Its public key and the random bytes |
-| 4 | Known device, once the member has confirmed the digits | The bundle, locked to the new device's key and authenticated with the key of message 2 |
+| 4 | Known device, once the member has confirmed the digits | The bundle, locked to the new device's key and signed, with everything exchanged, by the key of message 2 |
 
 **Interfaces:**
 - Produces: `NewDevice::start(member: Id, rng) -> (NewDevice, Vec<u8>)`; `KnownDevice::answer(member: Id, first: &[u8], rng) -> Result<(KnownDevice, Vec<u8>), Unreadable>`; `NewDevice::reveal(&mut self, second: &[u8]) -> Result<(Vec<u8>, Code), Unreadable>`, once only; `KnownDevice::check(&mut self, third: &[u8]) -> Result<Code, Unreadable>`; `KnownDevice::approve(self, bundle: &Bundle, rng) -> Result<Vec<u8>, Unreadable>`, only after `check`; `NewDevice::finish(self, fourth: &[u8]) -> Result<Bundle, Unreadable>`. `Code` shows 6 digits as `123 456`, made from the member and everything exchanged.
@@ -203,7 +207,7 @@ The codes in these tests come from fixed randomness, so that two that must diffe
 - Produces:
   - `struct Entry { household: Id, number: u32, previous: [u8; 32], by: Id, change: RosterChange, key: Option<KeyNotice> }`
   - `enum RosterChange { Found { member: Id, public: Public }, Add { member: Id }, Invite { invitation: Id, to: Option<Id>, public: Public }, CancelInvitation { invitation: Id }, Join { invitation: Id, member: Id, public: Public }, ChangeRole { of: Id, to: Role }, Remove { of: Id }, RenewKeys { public: Public } }`
-  - `struct SignedEntry { entry: Vec<u8>, signature: [u8; 64], link: Option<[u8; 64]> }`; `link` is the signature with the key of the link, for `Join` only
+  - `struct SignedEntry { entry: Vec<u8>, signature: Signature, link: Option<Signature> }`; `link` is the signature with the key of the link, for `Join` only
   - `Roster::found(household, member, secret: &MemberSecret, key: &HouseholdKey) -> (Roster, SignedEntry)`
   - `Roster::read(entries: &[SignedEntry], anchor: &Anchor) -> Result<Roster, Refused>`, for devices
   - `Roster::accept(&mut self, &SignedEntry) -> Result<(), Refused>`; `Roster::write(&self, by, change, key, secret) -> Result<SignedEntry, Refused>`, and `join(…)`, which signs twice
@@ -240,8 +244,8 @@ fn stored_forms_still_open()
 
 **Interfaces:**
 - Produces:
-  - `enum Slot { Household, Member(Id) }`; `struct SealedRecord { slot: Slot, version: u32, key: u32, sealed: Vec<u8> }`, at most 8 KiB, bound to the household, slot, version and key number
-  - `struct Part { by: Id, roster: u32, content: Vec<u8>, signature: [u8; 64] }`, signed with the household, the slot and the kind of part; `roster` is the number of the list when it was written
+  - `enum Slot { Household, Member(Id) }`; `struct SealedRecord { slot: Slot, version: u32, key: u32, sealed: Vec<u8> }`, at most 32 KiB, bound to the household, slot, version and key number
+  - `struct Part { by: Id, roster: u32, content: Vec<u8>, signature: Signature }`, signed with the household, the slot and the kind of part; `roster` is the number of the list when it was written
   - Household record: `Settings { time_zone: String }`. Member record: `Profile { name: String }` and `Away(bool)`. A name has 1 to 50 characters, without spaces around it.
   - `Household::open(roster: &Roster, keys: &KeyRing, records: &[SealedRecord]) -> Household`, which leaves out what is not allowed and lists it in `ignored: Vec<Slot>`; `Household::write(&self, by, secret, change: Change, …) -> Result<SealedRecord, Rejected>`, which keeps the other parts as they are
 
@@ -272,7 +276,7 @@ fn stored_forms_still_open()
 
 **Interfaces:**
 - Consumes: all of the above
-- Produces: `wire::Everything { entries, lock, older, records, invitations: Vec<(Id, i64)> }` and `wire::Submitted { entry: SignedEntry, older: Option<Older>, locks: Vec<(Id, Vec<u8>)>, record: Option<SealedRecord>, forget: bool }`, sent as `application/octet-stream`. Refusals stay JSON.
+- Produces: `wire::Everything { entries, lock, older, records, invitations: Vec<(Id, i64)> }` and `wire::Submitted { entry: SignedEntry, older: Option<Older>, locks: Vec<(Id, Vec<u8>)>, record: Option<SealedRecord>, forget: bool }`, sent as `application/octet-stream`, at most 256 KiB. Refusals stay JSON.
 
 | Address | Does |
 |---|---|
@@ -335,7 +339,7 @@ fn data_of_the_second_version_is_upgraded()
 2. Who might attack, one section each: a stranger, someone with a stolen link, a member with a modified app, a removed member, someone with a copy of the server's data or a backup, someone who controls the running server, someone with an unlocked or a locked device, someone who tampers with a library
 3. For each: what they can do, what they cannot, what prevents it, and the test or the file where that can be checked
 4. Known limits, without softening: the server delivers the app; an older state can be shown until `add-offline-sync`; a former manager together with a dishonest server; times and sizes; no independent review so far
-5. The building blocks with their settings, and each stored form
+5. The building blocks with their settings, and each stored form; what stands against quantum computers, including the connection to the server (Caddy and current browsers) and sign-in, and what does not
 6. What is planned and not there yet, by the name of its OpenSpec change
 
 - [ ] **Step 1: Write both files.** Every protection names a test or a file that exists; a claim without one is moved to the limits or to what is planned.

@@ -25,14 +25,14 @@ Server-side sessions can be ended immediately, which signed tokens cannot. Chang
 - *Alternative:* long-lived signed tokens. Rejected because they cannot be revoked reliably.
 
 ### Passwords
-The device derives values with Argon2id and the server hashes what it receives again (see End-to-end encryption). Require at least 12 characters, refuse common passwords, and slow down repeated failures per account and per address.
+The device derives values with Argon2id and the server hashes what it receives again (see End-to-end encryption). Require at least 16 characters, refuse common passwords, and slow down repeated failures per account and per address.
 
 ### End-to-end encryption
 The server stores household content it cannot read. This has to come before the first household data exists: adding it later would mean re-encrypting everything and changing every sign-in method.
 
 **Keys**
 - *Household key:* random, 256 bits, made on the first manager's device. It encrypts content. A new one is made whenever someone loses access; older ones stay available to read older content.
-- *Member keys:* each member with a login has a key pair for signing changes (Ed25519) and one for receiving keys (X25519). The household key is locked to each member's public key.
+- *Member keys:* each member with a login has a key pair for signing changes and one for receiving keys. The household key is locked to each member's public key.
 - *Unlocking:* a member's private keys are stored on the server, locked separately by each means they have: password, passkey, recovery code.
 
 **Names are kept apart from everything else:** a member's name, colour, language and format are one sealed record per member, replaced as a whole. All other content refers to a member only by a random number. Deleting the record therefore removes the name everywhere, even though the later list of changes (`add-offline-sync`) is never rewritten.
@@ -42,6 +42,8 @@ The server stores household content it cannot read. This has to come before the 
 **List of members:** a list of signed changes from the founding of the household on: who was added, invited, joined, given a role or removed, with public keys. Each names the one before it by fingerprint. It is signed but not sealed, since it holds only what the server may know, so the server and every device check it with the same code. Links and locked member keys carry the fingerprint of the first change, so that nobody can be shown another household.
 
 **Who wrote what:** inside a sealed record, each part (settings, profile, absence) is signed by who wrote it. The server sees only whether a record is the household's or a member's, and refuses what that already forbids.
+
+**Quantum computers:** content copied today could be opened years later, so what they could break is doubled from the start: X25519 with ML-KEM-768 (X-Wing) for receiving keys, Ed25519 with ML-DSA-65 for signatures. Both have to be broken. The new libraries have not been audited, and today's methods still hold if one of them is weak.
 
 **Building blocks:** XChaCha20-Poly1305 for content, Argon2id for passwords, HKDF-SHA-256 to derive keys for different uses. Keys are locked to a public key with HPKE (RFC 9180). All come from the RustCrypto family or its neighbours, audited where possible, run in `core`, and are never written by hand.
 

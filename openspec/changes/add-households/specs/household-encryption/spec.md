@@ -13,6 +13,10 @@ Everything a household writes SHALL be encrypted on a member's device before it 
 - **WHEN** someone obtains the complete data folder and log of the server
 - **THEN** they cannot read any member's name or anything else the household wrote
 
+#### Scenario: Copy kept for a later quantum computer
+- **WHEN** someone keeps a copy of the server's data until a quantum computer can break today's key exchange
+- **THEN** they still cannot read anything that the household wrote
+
 ### Requirement: What stays visible to the server
 The server MAY know user names, which account belongs to which household, how many members a household has and which of them have a login, roles, public keys, sign-in methods, the names of signed-in devices, open invitations, the changes made to the list of members, and for every other change its time, its approximate size, and whether it concerns the household or which member. It SHALL NOT need anything else to work, except for features that say otherwise when turned on.
 

@@ -58,7 +58,7 @@ Role changes are operations too. An operation is allowed if its author had the r
 Each operation contains the last number its author knew and a fingerprint of everything up to it. If the server hides, reorders or removes operations, fingerprints stop matching and the app warns its members. The server can still delay operations; it cannot forge them.
 
 ### Size and history
-An operation takes well under 1 KB, padded to fixed steps so that its size reveals little. Ten thousand operations, many years of a household, are a few megabytes, so a new device simply downloads the whole log. Shortening old history is left for later.
+An operation takes well under 1 KB if it is signed with Ed25519 alone, which this change has to settle: a signature that also resists quantum computers takes 3.4 kB. The operations are sealed with the household key, which such a computer does not break, so only members could forge them for one another. They are padded to fixed steps so that its size reveals little. Ten thousand operations, many years of a household, are a few megabytes, so a new device simply downloads the whole log. Shortening old history is left for later.
 
 ### Storage on the device
 Data and waiting operations are kept in IndexedDB. The app asks the browser for persistent storage.
