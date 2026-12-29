@@ -1,0 +1,52 @@
+// The published test values of the building blocks, checked in WebAssembly as browsers run it.
+// `cargo xtask check` builds this variant of the shared rules, which is never part of the app.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+
+const built = join(import.meta.dirname, "..", "..", "target", "vectors", "pkg");
+
+test("the browser reproduces the published test values", async ({ page }) => {
+  expect(existsSync(built), "Run `cargo xtask check`, which builds what this test loads.").toBe(
+    true,
+  );
+  // Served beside the app, so that the app's content security policy applies.
+  await page.route("**/vectors/*", (route) => {
+    const file = new URL(route.request().url()).pathname.split("/").pop() ?? "";
+    const contentType = file.endsWith(".wasm") ? "application/wasm" : "text/javascript";
+    return route.fulfill({ body: readFileSync(join(built, file)), contentType });
+  });
+  const blocked: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes("Content Security Policy")) {
+      blocked.push(message.text());
+    }
+  });
+  await page.goto("/about");
+
+  const { results, milliseconds } = await page.evaluate(async () => {
+    // A variable, as the file exists only after the build.
+    const address = "/vectors/ritournelle_core.js";
+    const rules = await import(/* @vite-ignore */ address);
+    await rules.default();
+    const results: string[] = rules.check_vectors();
+    const start = performance.now();
+    rules.stretch_as_for_a_password();
+    return { results, milliseconds: Math.round(performance.now() - start) };
+  });
+
+  expect(results).toEqual([
+    "XChaCha20-Poly1305: ok",
+    "Argon2id: ok",
+    "HKDF-SHA-256: ok",
+    "Ed25519, test 1: ok",
+    "HPKE, base mode: ok",
+    "HPKE, auth mode: ok",
+    "sealing and locking with real randomness: ok",
+  ]);
+  expect(blocked).toEqual([]);
+  // Said, not judged: it depends on the machine.
+  const taken = `stretching a password with 65536 KiB and 3 passes took ${milliseconds} ms`;
+  test.info().annotations.push({ type: "time", description: taken });
+  console.log(taken);
+});

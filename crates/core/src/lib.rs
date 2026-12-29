@@ -1,8 +1,11 @@
 //! Rules shared by the server and the browser. No input or output here.
 
+pub mod crypto;
 mod household;
 mod id;
 mod permission;
+#[cfg(any(test, feature = "vectors"))]
+mod vectors;
 #[cfg(feature = "wasm")]
 mod wasm;
 

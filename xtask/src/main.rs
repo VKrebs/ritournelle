@@ -13,6 +13,10 @@ use clap::{Parser, Subcommand};
 /// Where the browser package is written; emptied by every build.
 const PACKAGE: &str = "web/src/core/pkg";
 
+/// Where the browser test finds the rules with the published test values. Its own
+/// target folder, so that neither the app nor the server can ever hold them.
+const VECTORS: &str = "target/vectors";
+
 #[derive(Parser)]
 struct Arguments {
     #[command(subcommand)]
@@ -48,9 +52,9 @@ fn main() -> ExitCode {
 }
 
 fn build() -> Result<(), String> {
-    build_package()?;
+    build_package("wasm", "target", PACKAGE)?;
     install_packages()?;
-    shrink_package()?;
+    shrink_package(&package_file(PACKAGE))?;
     tools::run("npm", &["--prefix=web", "run", "build"])?;
     tools::run(
         "cargo",
@@ -91,7 +95,8 @@ fn check() -> Result<(), String> {
                 "clippy",
                 "--locked",
                 "--package=ritournelle-core",
-                "--features=wasm",
+                // Includes the code of the browser test.
+                "--features=vectors",
                 "--all-targets",
                 "--",
                 "-D",
@@ -104,7 +109,10 @@ fn check() -> Result<(), String> {
     })?;
     // Before the checks of the web page, which need the package and `npm ci`.
     step("cargo xtask build", build)?;
-    step("size of the WebAssembly file", check_size)?;
+    step("size of the WebAssembly file", || {
+        check_size(&package_file(PACKAGE))
+    })?;
+    step("rules with the published test values", build_vectors)?;
     step("biome ci and the texts", || {
         tools::run("npm", &["--prefix=web", "run", "lint"])
     })?;
@@ -124,9 +132,35 @@ fn step(name: &str, check: impl FnOnce() -> Result<(), String>) -> Result<(), St
     check().map_err(|message| format!("Check failed: {name}: {message}"))
 }
 
-fn check_size() -> Result<(), String> {
-    let file = package_file();
-    let size = fs::read(tools::root().join(&file))
+/// The variant of the rules that the browser test loads, held to the same budget.
+fn build_vectors() -> Result<(), String> {
+    let package = format!("{VECTORS}/pkg");
+    build_package("vectors", VECTORS, &package)?;
+    shrink_package(&package_file(&package))?;
+    check_size(&package_file(&package))?;
+    let script = |package: &str| {
+        let file = format!("{package}/ritournelle_core.js");
+        fs::read_to_string(tools::root().join(&file))
+            .map_err(|error| format!("{file} could not be read: {error}."))
+    };
+    check_no_vectors(&script(PACKAGE)?, &script(&package)?)
+}
+
+/// Refuses an app that can run the check of the test values, which shows that the
+/// code of the tests is in it. The variant must have it, or nothing was proved.
+fn check_no_vectors(app: &str, variant: &str) -> Result<(), String> {
+    const EXPORT: &str = "check_vectors";
+    if !variant.contains(EXPORT) {
+        return Err(format!("the variant for the test lacks {EXPORT}."));
+    }
+    if app.contains(EXPORT) {
+        return Err(format!("the package of the app holds {EXPORT}."));
+    }
+    Ok(())
+}
+
+fn check_size(file: &str) -> Result<(), String> {
+    let size = fs::read(tools::root().join(file))
         .and_then(|content| size::compressed_size(&content))
         .map_err(|error| format!("{file} could not be measured: {error}."))?;
     size::check(size, size::BUDGET)?;
@@ -134,13 +168,13 @@ fn check_size() -> Result<(), String> {
     Ok(())
 }
 
-/// The compiled rules in the browser package.
-fn package_file() -> String {
-    format!("{PACKAGE}/ritournelle_core_bg.wasm")
+/// The compiled rules in a browser package.
+fn package_file(package: &str) -> String {
+    format!("{package}/ritournelle_core_bg.wasm")
 }
 
 /// Compiles the shared rules for browsers, with the JavaScript that loads them.
-fn build_package() -> Result<(), String> {
+fn build_package(feature: &str, target: &str, package: &str) -> Result<(), String> {
     // First, so that a wrong tool is reported before a long compilation.
     let lock = fs::read_to_string(tools::root().join("Cargo.lock"))
         .map_err(|error| format!("Cargo.lock could not be read: {error}."))?;
@@ -155,17 +189,17 @@ fn build_package() -> Result<(), String> {
             "build",
             "--package=ritournelle-core",
             "--profile=wasm",
-            "--features=wasm",
+            &format!("--features={feature}"),
             "--target=wasm32-unknown-unknown",
-            "--target-dir=target",
+            &format!("--target-dir={target}"),
             "--locked",
         ],
     )?;
 
     // Emptied, so that no file of an earlier build stays in the package.
-    match fs::remove_dir_all(tools::root().join(PACKAGE)) {
+    match fs::remove_dir_all(tools::root().join(package)) {
         Err(error) if error.kind() != ErrorKind::NotFound => {
-            return Err(format!("{PACKAGE} could not be emptied: {error}."));
+            return Err(format!("{package} could not be emptied: {error}."));
         }
         _ => {}
     }
@@ -174,8 +208,8 @@ fn build_package() -> Result<(), String> {
         &[
             "--target=web",
             "--out-dir",
-            PACKAGE,
-            "target/wasm32-unknown-unknown/wasm/ritournelle_core.wasm",
+            package,
+            &format!("{target}/wasm32-unknown-unknown/wasm/ritournelle_core.wasm"),
         ],
     )
 }
@@ -194,17 +228,32 @@ fn install_packages() -> Result<(), String> {
 }
 
 /// Makes the file that browsers download smaller.
-fn shrink_package() -> Result<(), String> {
-    let file = package_file();
+fn shrink_package(file: &str) -> Result<(), String> {
     tools::run(
         &tools::web_program("wasm-opt"),
         &[
-            &file,
+            file,
             "--output",
-            &file,
+            file,
             "-Oz",
             "--strip-debug",
             "--strip-producers",
         ],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const APP: &str = "export function version() {}";
+    const VARIANT: &str = "export function version() {} export function check_vectors() {}";
+
+    #[test]
+    fn refuses_an_app_package_that_holds_the_test_values() {
+        assert_eq!(check_no_vectors(APP, VARIANT), Ok(()));
+        assert!(check_no_vectors(VARIANT, VARIANT).is_err());
+        // Without the name in the variant, the check would prove nothing.
+        assert!(check_no_vectors(APP, APP).is_err());
+    }
 }
