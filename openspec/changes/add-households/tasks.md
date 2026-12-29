@@ -18,7 +18,7 @@
 
 ## 3. Sign-in
 
-- [ ] 3.1 Add password sign-in with delays after failures; write a password the same way whatever keyboard typed its accents (NFC), and derive values from it without freezing the page; settle how user names are compared and that none is empty, and that people with only a passkey or a home login need none, before the first account is stored; verify identical answers for unknown and known accounts, and that the password never appears in a request
+- [ ] 3.1 Add password sign-in with delays after failures; write a password the same way whatever keyboard typed its accents (NFC), and derive values from it without freezing the page; settle how user names are compared and that none is empty, that a password belongs to the user name it was set with, and that people with only a passkey or a home login need none, before the first account is stored; verify identical answers for unknown and known accounts, and that the password never appears in a request
 - [ ] 3.2 Add sessions with secure cookies and origin checks, and the addresses that carry the approval of a device, with few attempts; verify that an ended session is refused at once, also when it ends while a request is still being sent, and that a failing database is not taken for a missing session
 - [ ] 3.3 Add first-run setup with the one-time code, which also seals the household's first settings, the time zone of its first manager's device and the first day of its weeks from their format; delete expired invitations whenever one is created; verify that it works once, is refused without the code, and that nobody can register uninvited
 - [ ] 3.4 Add passkeys; verify adding, using and removing one with a simulated device, and one that signs in but cannot unlock
@@ -29,7 +29,7 @@
 ## 4. Accounts
 
 - [ ] 4.1 Add profile changes with free colours, roles and the list of open invitations; verify each scenario, including the seventh member's colour
-- [ ] 4.2 Add managing sign-in methods with confirmation after 10 minutes; verify changing a password, the last method, and a session older than 10 minutes
+- [ ] 4.2 Add managing sign-in methods with confirmation after 10 minutes; offer new keys when a password or a recovery code may be known to someone else; verify changing a password, the last method, new keys, and a session older than 10 minutes
 - [ ] 4.3 Add signing out and deleting an account; verify that no household data is left on the device, and the cases of the last manager, also when only members without a login remain, and of the only member
 - [ ] 4.4 Add the household export with its documented format; verify that it contains everything the household wrote, and no passwords, keys or links
 - [ ] 4.5 Offer to check a new password against known leaks (Pwned Passwords): off until the server's owner turns it on, asked by the device itself and never through the server, with only the first 5 characters of the fingerprint and with padded answers; verify what is sent, that it is refused when found, and that a new password is still accepted when the service does not answer

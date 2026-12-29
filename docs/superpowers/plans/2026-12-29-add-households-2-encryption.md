@@ -115,9 +115,9 @@ fn stored_forms_still_open()                         // fixed bytes of format 1
 - Produces:
   - `struct Public { sign: SigningPublic, receive: ReceivingPublic }`
   - `MemberSecret` and `LinkSecret`, 32 bytes each, both with `random(rng)`, `public()`, and signing and receiving keys derived for their own purposes
-  - `struct HouseholdKey { number: u32, … }`: `first(rng)`, `next(&self, rng) -> (HouseholdKey, Older)`, where `Older` is the present key sealed with the new one; `fingerprint()`; `lock_for(&self, household: Id, holder: Id, to: &Public, rng) -> Vec<u8>`; `unlock(household, holder, with, locked, expected: &KeyNotice) -> Result<HouseholdKey, Unreadable>`
+  - `struct HouseholdKey { number: u32, … }`: `first(rng)`, `next(&self, household: Id, rng) -> Option<(HouseholdKey, Older)>`, where `Older` is the present key sealed with the new one; `fingerprint()`; `lock_for(&self, household: Id, holder: Id, to: &Public, rng) -> Vec<u8>`; `unlock(household, holder, with, locked, expected: &KeyNotice) -> Result<HouseholdKey, Unreadable>`
   - `struct KeyNotice { number: u32, fingerprint: [u8; 32] }`, which the list of members signs
-  - `KeyRing::open(newest: HouseholdKey, older: &[Older]) -> Result<KeyRing, Unreadable>`, `get(number: u32) -> Option<&HouseholdKey>`, `newest()`
+  - `KeyRing::open(household: Id, newest: HouseholdKey, older: &[Older], notices: &[KeyNotice]) -> Result<KeyRing, Unreadable>`, `get(number: u32) -> Option<&HouseholdKey>`, `newest()`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -142,9 +142,9 @@ fn a_link_and_a_member_never_share_keys()             // same bytes, different k
 - Produces:
   - `struct Bundle { household: Id, member: Id, secret: MemberSecret, anchor: Anchor }`, with `Anchor([u8; 32])`, the fingerprint of the first change in the list of members
   - `struct Work { memory_kib: u32, passes: u32, salt: [u8; 16] }`; `Work::new(rng)` asks for 65536 and 3
-  - `from_password(password: &str, work: &Work) -> Result<(Proof, UnlockKey), WeakWork>`. `Proof` goes to the server, `UnlockKey` never leaves the device, and neither can be found from the other. Refused under 65536 and 3, and over 4 times either. In tests only, the lower limit can be passed.
+  - `from_password(user_name: &str, password: &str, work: &Work) -> Result<(Proof, UnlockKey), WeakWork>`. `Proof` goes to the server, `UnlockKey` never leaves the device, and neither can be found from the other. Refused under 65536 and 3, and over 4 times either. In tests only, the lower limit can be passed.
   - `from_passkey(prf: &[u8; 32]) -> UnlockKey`
-  - `RecoveryCode::random(rng)`, `Display` as `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`, `FromStr`, `unlock_key()`: 128 random bits and 12 of checksum in Crockford's base 32. Reading ignores case, spaces and dashes, and takes O for 0, I and L for 1.
+  - `RecoveryCode::random(rng)`, `Display` as `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`, `FromStr`, `unlock_key()`: 128 random bits in 26 characters of Crockford's base 32, and 2 check characters that notice any one or two wrong ones. Reading ignores case, spaces and dashes, and takes O for 0, I and L for 1.
   - `enum Means { Password, Passkey, Recovery }`; `lock(bundle, means, key: &UnlockKey, rng) -> Vec<u8>`, `unlock(…) -> Result<Bundle, Unreadable>`
 
 - [ ] **Step 1: Write the failing tests**
@@ -207,16 +207,16 @@ The codes in these tests come from fixed randomness, so that two that must diffe
 - Produces:
   - `struct Entry { household: Id, number: u32, previous: [u8; 32], by: Id, change: RosterChange, key: Option<KeyNotice> }`
   - `enum RosterChange { Found { member: Id, public: Public }, Add { member: Id }, Invite { invitation: Id, to: Option<Id>, public: Public }, CancelInvitation { invitation: Id }, Join { invitation: Id, member: Id, public: Public }, ChangeRole { of: Id, to: Role }, Remove { of: Id }, RenewKeys { public: Public } }`
-  - `struct SignedEntry { entry: Vec<u8>, signature: Signature, link: Option<Signature> }`; `link` is the signature with the key of the link, for `Join` only
+  - `struct SignedEntry { entry: Vec<u8>, signature: Signature, second: Option<Signature> }`; `second` is made with the key of the link for `Join`, and with the new key for `RenewKeys`; nothing else has one
   - `Roster::found(household, member, secret: &MemberSecret, key: &HouseholdKey) -> (Roster, SignedEntry)`
   - `Roster::read(entries: &[SignedEntry], anchor: &Anchor) -> Result<Roster, Refused>`, for devices
   - `Roster::accept(&mut self, &SignedEntry) -> Result<(), Refused>`; `Roster::write(&self, by, change, key, secret) -> Result<SignedEntry, Refused>`, and `join(…)`, which signs twice
-  - `Roster::{people() -> Vec<Person>, former(), public_of(Id), invitations(), key() -> &KeyNotice, anchor(), number(), at(number) -> Option<View>}`; `View` gives the people and public keys at an earlier number
+  - `Roster::{people() -> Vec<Person>, former(), public_of(Id), invitations(), key() -> &KeyNotice, notices() -> &[KeyNotice], anchor(), number(), at(number) -> Option<View>}`; `View` gives the people and public keys at an earlier number
   - `Roster::continues(&self, known: &Roster) -> bool`: whether it holds everything of the one that the device already knows
   - `enum Refused { NotAllowed(Refusal), OutOfDate, Broken }`
   - `Action::RenewKeys`, open to every member with a login, for a lost device
 
-Rules, besides `may`: `Found` comes first and only then. The number and fingerprint follow the previous entry (`OutOfDate` if not). An identifier is new, and not all zeros. `Join` answers an open invitation, for the member it names, and uses it up. `Remove` and `RenewKeys` announce the next household key, and nothing else does. A removal drops the invitations created by the member and those for them.
+Rules, besides `may`: `Found` comes first and only then. The number and fingerprint follow the previous entry (`OutOfDate` if not). An identifier is new, and not all zeros. `Join` answers an open invitation, for the member it names, and uses it up. `Remove` and `RenewKeys` announce the next household key, and nothing else does. A removal drops the invitations created by the member and those for them. `RenewKeys` drops those that its author created, as a lost device may hold their links.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -229,6 +229,8 @@ fn another_household_is_refused_by_the_anchor()       // a false list with the s
 fn nobody_joins_without_the_link()
 fn a_link_works_once()
 fn the_link_of_a_removed_manager_stops_working()
+fn the_links_of_a_lost_device_stop_working()
+fn nobody_renews_to_a_key_that_is_not_theirs()
 fn two_changes_made_at_once_cannot_both_be_accepted() // the second: OutOfDate
 fn a_removal_without_a_new_key_is_refused()
 fn a_device_refuses_a_list_shorter_than_the_one_it_knows()

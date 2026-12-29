@@ -69,7 +69,12 @@ After signing in on a new device, a member SHALL be able to unlock the content w
 - **THEN** both devices show the same short code, and the member confirms that they match
 
 ### Requirement: Recovery code
-The app SHALL give each member with a login a recovery code, and SHALL ask them to confirm that they stored it. They can replace it at any time, which makes the old one useless.
+The app SHALL give each member with a login a recovery code, and SHALL ask them to confirm that they stored it. They can replace it at any time. The server SHALL then delete what the old one opens.
+
+#### Scenario: Someone else knows a password or a recovery code
+- **GIVEN** a member who changes their password or recovery code because someone else may know the old one
+- **WHEN** they say so
+- **THEN** the app gives them new keys and the household a new key, so that an old copy of the server's data opens nothing written afterwards
 
 #### Scenario: All devices lost
 - **GIVEN** a member who lost their only device and kept the recovery code
