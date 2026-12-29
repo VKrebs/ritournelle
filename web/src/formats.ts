@@ -65,8 +65,20 @@ declare const fromFormats: unique symbol;
  */
 export type Formatted = string & { readonly [fromFormats]: true };
 
-/** How a date is written. It has no time zone: a day is the same in all of them. */
-type DateForm = Omit<Intl.DateTimeFormatOptions, "timeZone" | "timeZoneName">;
+/** How a date is written. It has no time, and no time zone: a day is the same in all of them. */
+type DateForm = Omit<
+  Intl.DateTimeFormatOptions,
+  | "hour"
+  | "minute"
+  | "second"
+  | "fractionalSecondDigits"
+  | "dayPeriod"
+  | "timeStyle"
+  | "hour12"
+  | "hourCycle"
+  | "timeZone"
+  | "timeZoneName"
+>;
 
 export type Formats = {
   /** The language of the app, which the words are in. */

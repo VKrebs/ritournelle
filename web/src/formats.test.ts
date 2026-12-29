@@ -216,6 +216,33 @@ test("formats already made follow the time zone of the device", () => {
   }
 });
 
+test("the form of a date takes no time and no time zone", () => {
+  const formats = formatsFor("en", "FR");
+  // Never called: the type check fails if one of these forms is accepted.
+  const _refused = () => [
+    // @ts-expect-error
+    formats.date(day, { hour: "numeric" }),
+    // @ts-expect-error
+    formats.date(day, { minute: "2-digit" }),
+    // @ts-expect-error
+    formats.date(day, { second: "2-digit" }),
+    // @ts-expect-error
+    formats.date(day, { fractionalSecondDigits: 1 }),
+    // @ts-expect-error
+    formats.date(day, { dayPeriod: "short" }),
+    // @ts-expect-error
+    formats.date(day, { timeStyle: "short" }),
+    // @ts-expect-error
+    formats.date(day, { hour12: true }),
+    // @ts-expect-error
+    formats.date(day, { hourCycle: "h23" }),
+    // @ts-expect-error
+    formats.date(day, { timeZone: "UTC" }),
+    // @ts-expect-error
+    formats.date(day, { timeZoneName: "short" }),
+  ];
+});
+
 test("dates chosen with the year first keep the country's order in words", () => {
   const dates = "ymd";
   for (const region of ["US", "HU", "SE", "FR"]) {

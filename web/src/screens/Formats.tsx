@@ -21,7 +21,8 @@ const weekday = (day: number) => ({ year: 2024, month: 1, day });
 
 // The same whatever day it is, and with a day and a month that cannot be mistaken for each other.
 const sampleDay = { year: 2026, month: 12, day: 28 };
-const sampleTime = new Date(2026, 11, 28, 14, 30);
+// Made when it is used: a moment made once would show another time after a move to another zone.
+const sampleTime = () => new Date(2026, 11, 28, 14, 30);
 const amount = 1000.5;
 
 /** Each part that can be changed, with what some formats write of it. */
@@ -36,7 +37,7 @@ const parts: readonly {
     write: (formats) => formats.date(weekday(formats.firstDay), { weekday: "long" }),
   },
   { part: "dates", label: "formats.dates", write: (formats) => formats.date(sampleDay, {}) },
-  { part: "hours", label: "formats.time", write: (formats) => formats.time(sampleTime) },
+  { part: "hours", label: "formats.time", write: (formats) => formats.time(sampleTime()) },
   { part: "numbers", label: "formats.numbers", write: (formats) => formats.number(amount) },
 ];
 
@@ -113,7 +114,7 @@ export function Formats() {
       <p role="status">
         {text("formats.example", {
           day: today,
-          time: sampleTime,
+          time: sampleTime(),
           amount,
           first: weekday(firstDay),
         })}

@@ -34,6 +34,8 @@ const counts = Array.from({ length: 1001 }, (_, count) => count);
 // and a time a moment, which is not written as a date.
 const timeFields = /[abBhHkKjJmsSAzZOvVXx]/;
 const dateFields = /[GyYuUrQqMLwWdDFgEec]/;
+// Without one of these, the app takes the form of a time for that of a date.
+const hourFields = /[hHkKjJ]/;
 
 type Plural = {
   value: string;
@@ -350,6 +352,8 @@ function collect(elements: MessageFormatElement[], message: Message): void {
         message.times.add(element.value);
         if (dateFields.test(skeleton)) {
           message.misasked.add(`{${element.value}} is a time, which has no date`);
+        } else if (skeleton !== "" && !hourFields.test(skeleton)) {
+          message.misasked.add(`{${element.value}} is a time, which needs an hour`);
         }
       }
     }

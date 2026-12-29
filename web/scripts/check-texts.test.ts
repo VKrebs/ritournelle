@@ -275,6 +275,8 @@ test("refuses a date that asks for a moment, and a time that asks for a day", ()
     ["{day, date, ::yMdz}", "{day} is a date, which has no time or time zone"],
     ["{at, time, ::dMMMM}", "{at} is a time, which has no date"],
     ["{at, time, ::EEEEjmm}", "{at} is a time, which has no date"],
+    ["{at, time, ::mmss}", "{at} is a time, which needs an hour"],
+    ["{at, time, ::z}", "{at} is a time, which needs an hour"],
     [
       "{n, plural, one {{at, date, short}} other {{at, time, short}}}",
       "{at} cannot be both a date and a time",
@@ -282,7 +284,8 @@ test("refuses a date that asks for a moment, and a time that asks for a day", ()
   ] as const) {
     assert.deepEqual(beside(text, text), [`en.json: a: ${problem}`, `fr.json: a: ${problem}`]);
   }
-  const fine = "{day, date, full} {day, date, ::GyMMMMEEEEd} {at, time, long} {to, time, ::Hmsz}";
+  const fine =
+    "{day, date, full} {day, date, ::GyMMMMEEEEd} {at, time, long} {to, time, ::Hmsz} {on, time, ::h} {by, time}";
   assert.deepEqual(beside(fine, fine), []);
 });
 
