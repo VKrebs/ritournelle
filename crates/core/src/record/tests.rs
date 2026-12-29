@@ -51,7 +51,7 @@ fn make_ring(newest: u32) -> KeyRing {
     let mut older: Vec<Older> = Vec::new();
     let mut notices = vec![notice(&key)];
     while key.number() < newest {
-        let (next, before) = key.next(id(HOUSEHOLD), &mut rng).unwrap();
+        let (next, before) = key.after(id(HOUSEHOLD), &notice(&key), &mut rng).unwrap();
         notices.push(notice(&next));
         older.push(before);
         key = next;
@@ -960,6 +960,139 @@ fn a_record_that_does_not_open_is_replaced() {
     assert_eq!(home.record_of(SAM).version, 8);
     assert_eq!(home.name_of(SAM).as_deref(), Some("Samuel"));
     assert_eq!(home.shown().ignored, []);
+}
+
+/// Sam, who is about to be removed, makes household key 2 so that others cannot
+/// use it: with a lock for nobody else, or for Kim but not for Alex. Alex has
+/// only key 1, and still removes Sam.
+#[test]
+fn a_member_who_spoils_a_household_key_is_removed_all_the_same() {
+    let household = id(HOUSEHOLD);
+    for kim_gets_it in [false, true] {
+        let mut rng = NotRandom::default();
+        let mut home = Home::with_names();
+        home.joins(KIM, Some(KIM));
+        home.makes(ALEX, away(KIM, true));
+        let first = ring(1).newest();
+        let mut lock_for = |key: &HouseholdKey, holder: u8| {
+            let public = home.roster.public_of(id(holder)).unwrap();
+            let lock = key.lock_for(household, id(holder), public, &mut rng);
+            lock.unwrap()
+        };
+        let unlock = |holder: u8, lock: &[u8], roster: &Roster| {
+            let with = keys_of(holder).receiving();
+            HouseholdKey::unlock(household, id(holder), with, lock, roster.key())
+        };
+
+        // The key that Sam announces, and another one that the locks hold.
+        let mut others = NotRandom::default();
+        // It would begin with the first key again.
+        others.fill_bytes(&mut [0; 32]);
+        let present = home.roster.key();
+        let (second, first_by_second) = first.after(household, present, &mut others).unwrap();
+        let (useless, _) = first.after(household, present, &mut others).unwrap();
+        let locks = [
+            (ALEX, lock_for(&useless, ALEX)),
+            (
+                KIM,
+                lock_for(if kim_gets_it { &second } else { &useless }, KIM),
+            ),
+        ];
+        let (old, new) = (keys_of(SAM), keys_of(SAM + 10));
+        let renewed = home.roster.renew(id(SAM), &second, old, new).unwrap();
+        home.roster.accept(&renewed).unwrap();
+        let unlocked = locks.map(|(holder, lock)| unlock(holder, &lock, &home.roster).is_ok());
+        assert_eq!(unlocked, [false, kim_gets_it]);
+
+        // Sam writes with it.
+        let of_sam = std::slice::from_ref(&first_by_second);
+        let ring_of_sam = KeyRing::open(household, second, of_sam, home.roster.notices()).unwrap();
+        let mut writes = |home: &mut Home, by: u8, secret, keys: &KeyRing, change: Change| {
+            let slot = match &change {
+                Change::TimeZone(_) => Slot::Household,
+                Change::Away { of, .. } | Change::Profile { of, .. } => Slot::Member(*of),
+            };
+            let present = home.record(slot);
+            let written = Household::write(
+                &home.roster,
+                keys,
+                present,
+                id(by),
+                secret,
+                change,
+                &mut rng,
+            );
+            home.stores(written.unwrap());
+        };
+        writes(&mut home, SAM, new, &ring_of_sam, name(SAM, "Samuel"));
+
+        // Alex removes Sam, with a third key made from the first.
+        let present = home.roster.key();
+        let (third, first_by_third) = first.after(household, present, &mut others).unwrap();
+        assert_eq!(third.number(), 3);
+        let change = RosterChange::Remove { of: id(SAM) };
+        let removed = home
+            .roster
+            .write(id(ALEX), change, Some(&third), keys_of(ALEX));
+        home.roster.accept(&removed.unwrap()).unwrap();
+        let mut lock_for = |holder: u8| {
+            let public = home.roster.public_of(id(holder)).unwrap();
+            let lock = third.lock_for(household, id(holder), public, &mut others);
+            lock.unwrap()
+        };
+        let locks = [ALEX, KIM].map(|holder| (holder, lock_for(holder)));
+        let older = [first_by_second, first_by_third];
+        let rings = locks.clone().map(|(holder, lock)| {
+            let newest = unlock(holder, &lock, &home.roster).unwrap();
+            KeyRing::open(household, newest, &older, home.roster.notices()).unwrap()
+        });
+        writes(
+            &mut home,
+            ALEX,
+            keys_of(ALEX),
+            &rings[0],
+            time_zone("America/Montreal"),
+        );
+
+        // Everything written under 1 and 3 is there, for both.
+        for keys in &rings {
+            assert_eq!(keys.missing(), [2]);
+            let shown = Household::open(&home.roster, keys, &home.records);
+            let expected = Household {
+                time_zone: Some("America/Montreal".to_owned()),
+                members: vec![
+                    person(ALEX, Some("Alex"), Role::Manager),
+                    Member {
+                        away: true,
+                        ..person(KIM, Some("Kim"), Role::Member)
+                    },
+                    Member {
+                        present: false,
+                        login: false,
+                        ..person(SAM, None, Role::Member)
+                    },
+                ],
+                // Written under 2.
+                ignored: vec![slot_of(SAM)],
+            };
+            assert_eq!(shown, expected);
+        }
+
+        // Sam has the first two keys, both secrets, and all that the server has.
+        let of_sam = Household::open(&home.roster, &ring_of_sam, &home.records);
+        assert_eq!(of_sam.time_zone, None);
+        assert_eq!(of_sam.ignored, [Slot::Household]);
+        for (holder, lock) in &locks {
+            for secret in [keys_of(SAM), keys_of(SAM + 10)] {
+                for as_holder in [*holder, SAM] {
+                    let with = secret.receiving();
+                    let key = home.roster.key();
+                    let opened = HouseholdKey::unlock(household, id(as_holder), with, lock, key);
+                    assert!(opened.is_err());
+                }
+            }
+        }
+    }
 }
 
 #[test]

@@ -2,10 +2,15 @@
 //!
 //! What a household writes is sealed with its key. The key is locked to each
 //! member, and to each open invitation. A new one is made when someone loses
-//! access, and each older key is sealed with the one after it, so that the
-//! newest leads to all of them and never the other way.
+//! access, and the one before it is sealed with it, so that the newest leads to
+//! all of them and never the other way.
+//!
+//! Whoever makes a key can keep it from the others: announce one and lock
+//! another. So the next can be made by someone who lacks it. It then seals an
+//! earlier one, and only what was written with the lost key stays closed.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::fmt;
 
 use rand_core::CryptoRng;
@@ -142,17 +147,19 @@ pub struct KeyNotice {
     pub fingerprint: [u8; 32],
 }
 
-/// Key number `number`, sealed with the one after it. The server keeps it.
+/// Key number `number`, sealed with the later one `sealed_with`. The server
+/// keeps it.
 #[derive(Clone, Debug)]
 pub struct Older {
     pub number: u32,
+    pub sealed_with: u32,
     pub sealed: Vec<u8>,
 }
 
-/// Every key of a household up to the newest.
+/// The keys of a household up to the newest, as far as they can be reached.
 pub struct KeyRing {
-    /// From number 1 on.
-    older: Vec<HouseholdKey>,
+    /// By their numbers.
+    older: BTreeMap<u32, HouseholdKey>,
     newest: HouseholdKey,
 }
 
@@ -176,16 +183,29 @@ impl HouseholdKey {
         }
     }
 
-    /// A new key, and this one sealed with it. `None` if there is no number
-    /// left for it.
-    pub fn next(&self, household: Id, rng: &mut impl CryptoRng) -> Option<(HouseholdKey, Older)> {
+    /// The new key that comes after `announced`, the present one of the signed
+    /// list, and this key sealed with it. This is the newest key that the caller
+    /// has: the present one, or an earlier one if they did not get that.
+    ///
+    /// `None` if there is no number left, or if the list does not announce this
+    /// key where it says what the present one is.
+    pub fn after(
+        &self,
+        household: Id,
+        announced: &KeyNotice,
+        rng: &mut impl CryptoRng,
+    ) -> Option<(HouseholdKey, Older)> {
+        if self.number >= announced.number {
+            self.check_announced(announced).ok()?;
+        }
         let next = HouseholdKey {
-            number: self.number.checked_add(1)?,
+            number: announced.number.checked_add(1)?,
             secret: Secret::random(rng),
         };
         let about = older_about(household, self.number, next.number);
         let older = Older {
             number: self.number,
+            sealed_with: next.number,
             sealed: crypto::seal(
                 &next.secret,
                 OLDER_PURPOSE,
@@ -271,11 +291,8 @@ impl HouseholdKey {
         Ok(())
     }
 
-    /// The key before this one.
+    /// A key that was sealed with this one.
     fn open_older(&self, household: Id, older: &Older) -> Result<HouseholdKey, Unreadable> {
-        if older.number.checked_add(1) != Some(self.number) {
-            return Err(Unreadable);
-        }
         let about = older_about(household, older.number, self.number);
         let opened = crypto::open(&self.secret, OLDER_PURPOSE, &about, &older.sealed)?;
         Ok(HouseholdKey {
@@ -286,11 +303,12 @@ impl HouseholdKey {
 }
 
 impl KeyRing {
-    /// Opens every older key, from the newest down. Each number from 1 to the
-    /// one before the newest must be there exactly once, in any order.
+    /// Opens the older keys, from the newest down. They come in any order, and
+    /// one may be sealed several times: the first that is right is taken. What
+    /// cannot be reached is left out, and `missing` names it.
     ///
     /// `notices` is what the signed list says of every key from 1 to the
-    /// newest, in order, and each key must be the one announced: whoever holds
+    /// newest, in order. Only keys that it announces are taken: whoever holds
     /// one key could otherwise seal false keys before it.
     pub fn open(
         household: Id,
@@ -298,39 +316,59 @@ impl KeyRing {
         older: &[Older],
         notices: &[KeyNotice],
     ) -> Result<KeyRing, Unreadable> {
-        // First, so that the work follows what was given and not a number.
-        let (present, before) = notices.split_last().ok_or(Unreadable)?;
-        if u32::try_from(notices.len()).ok() != Some(newest.number) || older.len() != before.len() {
+        let present = notices.last().ok_or(Unreadable)?;
+        if u32::try_from(notices.len()).ok() != Some(newest.number) {
             return Err(Unreadable);
         }
         newest.check_announced(present)?;
-        let mut sorted: Vec<&Older> = older.iter().collect();
-        sorted.sort_unstable_by_key(|older| Reverse(older.number));
-        // Its full size at once, so that no copy of a key is left by growing.
-        let mut opened: Vec<HouseholdKey> = Vec::with_capacity(sorted.len());
-        for (older, notice) in sorted.into_iter().zip(before.iter().rev()) {
-            let after = opened.last().unwrap_or(&newest);
-            let key = after.open_older(household, older)?;
-            key.check_announced(notice)?;
-            opened.push(key);
-        }
-        opened.reverse();
-        Ok(KeyRing {
-            older: opened,
+        let mut ring = KeyRing {
+            older: BTreeMap::new(),
             newest,
-        })
+        };
+        // A key is sealed with a later one. In this order, whatever leads to
+        // a key was tried before it is needed, and each sealed one is looked at
+        // once.
+        let mut sorted: Vec<&Older> = older.iter().collect();
+        sorted.sort_by_key(|older| Reverse(older.sealed_with));
+        for older in sorted {
+            if let Some(key) = ring.reach(household, older, notices) {
+                ring.older.insert(key.number, key);
+            }
+        }
+        Ok(ring)
+    }
+
+    /// The key in `older`, if it is still needed, opens and is the announced one.
+    fn reach(&self, household: Id, older: &Older, notices: &[KeyNotice]) -> Option<HouseholdKey> {
+        // Not a second time, which would only cost time.
+        if self.get(older.number).is_some() {
+            return None;
+        }
+        let place = usize::try_from(older.number.checked_sub(1)?).ok()?;
+        let notice = notices.get(place)?;
+        let with = self.get(older.sealed_with)?;
+        let key = with.open_older(household, older).ok()?;
+        key.check_announced(notice).ok()?;
+        Some(key)
     }
 
     pub fn get(&self, number: u32) -> Option<&HouseholdKey> {
         if number == self.newest.number {
             return Some(&self.newest);
         }
-        let place = usize::try_from(number.checked_sub(1)?).ok()?;
-        self.older.get(place)
+        self.older.get(&number)
     }
 
     pub fn newest(&self) -> &HouseholdKey {
         &self.newest
+    }
+
+    /// The numbers of the announced keys that are not here. What was written
+    /// with them does not open.
+    pub fn missing(&self) -> Vec<u32> {
+        let announced = 1..self.newest.number;
+        let missing = announced.filter(|number| !self.older.contains_key(number));
+        missing.collect()
     }
 }
 

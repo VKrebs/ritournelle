@@ -39,7 +39,8 @@ static KEYS: LazyLock<Vec<HouseholdKey>> = LazyLock::new(|| {
     let mut rng = NotRandom::default();
     let mut keys = vec![HouseholdKey::first(&mut rng)];
     for _ in 1..6 {
-        let (next, _) = keys.last().unwrap().next(id(HOUSEHOLD), &mut rng).unwrap();
+        let last = keys.last().unwrap();
+        let (next, _) = last.after(id(HOUSEHOLD), &notice(last), &mut rng).unwrap();
         keys.push(next);
     }
     keys
