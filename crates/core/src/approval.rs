@@ -16,15 +16,25 @@
 //! them: without that, a server that plays the known device could give it keys
 //! of its own.
 //!
-//! **What the server can still do:** stop the approval, or try to stand between
-//! the devices and hope that both show the same digits. That is one chance in a
-//! million for each attempt, so attempts must be few, which is for the server's
-//! addresses to see to.
+//! **What the server can still do:** stop the approval, or stand between the
+//! devices and hope that both show the same digits. That is one chance in a
+//! million for each exchange that a device takes part in, and each `start` and
+//! each `answer` is such a try. The server can have the new device show its
+//! digits and then ask the known one again and again, until an answer gives the
+//! same, with nothing on any screen meanwhile.
+//!
+//! **So the devices limit the tries**, as the server cannot be trusted to: a
+//! device takes part only once for each tap of the person, in one exchange at a
+//! time, never by itself, on a timer, after a reload or as a retry, and drops
+//! the exchange after a few minutes by its own clock. These rules are for the
+//! caller to keep: nothing here can tell a tap from a request of the server.
+//! Limits on the server's addresses only keep other people out.
 //!
 //! **Why the new device commits first:** with message 1 it is bound to its key
 //! before it sees anything of the other side. So whoever stands between has to
-//! choose their own values without knowing what the digits will be, and cannot
-//! try keys until two codes agree.
+//! choose their own values without knowing what the digits will be, and within
+//! one exchange cannot try keys until two codes agree. A new exchange is a new
+//! try.
 //!
 //! Each step uses up the one before, so none is done twice or before its turn.
 //! Nothing is stored: a device that is reloaded starts again.
@@ -135,6 +145,9 @@ pub struct Checked {
 
 impl NewDevice {
     /// Asks for the keys of `member`. Gives message 1.
+    ///
+    /// Only for a tap of the person on this device, once for each, with no other
+    /// exchange open: each call is a try for whoever stands between.
     pub fn start(member: Id, rng: &mut impl CryptoRng) -> (NewDevice, Vec<u8>) {
         let keys = Receiving::new(&Secret::random(rng));
         let random = random_bytes(rng);
@@ -200,6 +213,10 @@ impl Confirmed {
 impl KnownDevice {
     /// Takes message 1 for `member`, whose keys this device holds, and gives
     /// message 2.
+    ///
+    /// Only for a tap of the person on this device, once for each, with no other
+    /// exchange open, never because a request has arrived: each call is a try
+    /// for whoever stands between.
     pub fn answer(
         member: Id,
         first: &[u8],

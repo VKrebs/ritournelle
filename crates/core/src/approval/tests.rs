@@ -206,6 +206,47 @@ fn a_server_that_plays_the_known_device_gets_nothing_without_a_confirmation() {
     assert_eq!(got.anchor, Anchor([66; 32]));
 }
 
+/// Every answer is a new try at the digits of a new device that has shown
+/// them, so a device must answer only when its person asks it to.
+#[test]
+fn two_answers_to_one_first_message_give_different_codes() {
+    let mut rng = NotRandom::default();
+    // The server's own first message, sent to the known device twice. Message
+    // 3 does not depend on the answer, so it serves for both.
+    let (pretender, first) = NewDevice::start(id(SAM), &mut rng);
+    let (known, second) = KnownDevice::answer(id(SAM), &first, &mut rng).unwrap();
+    let (again, _) = KnownDevice::answer(id(SAM), &first, &mut rng).unwrap();
+    let (_, third) = pretender.reveal(&second).unwrap();
+
+    let code = known.check(&third).unwrap().code();
+
+    assert_ne!(code, again.check(&third).unwrap().code());
+}
+
+/// A change of what the digits are made of, or of a message, shows here.
+#[test]
+fn one_exchange_keeps_its_code_and_messages() {
+    let mut rng = NotRandom::default();
+    let Met {
+        known,
+        messages: [first, second, third],
+        ..
+    } = meet(&mut rng);
+    let code = known.code().to_string();
+    let fourth = known.approve(&bundle(), &mut rng).unwrap();
+    let messages = [first, second, third, fourth].concat();
+    let named: String = crypto::fingerprint("test", &messages)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+
+    assert_eq!(code, "427 758");
+    assert_eq!(
+        named,
+        "4df4b003157aa7588391eb737d9e46502dfe64d7b1870cb5e10e6bc9b25c3cbd"
+    );
+}
+
 #[test]
 fn a_bundle_from_someone_else_is_refused() {
     let mut rng = NotRandom::default();
