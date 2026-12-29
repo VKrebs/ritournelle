@@ -550,10 +550,19 @@ mod tests {
     const NAME: &str = "bertille-longname";
 
     /// The files of the folder that hold the name.
+    ///
+    /// Windows refuses to read a file of which a part is locked, as in two files
+    /// of a running server. Neither can hold a name: the lock file is empty, and
+    /// `-shm` is an index of page numbers.
     fn files_with_the_name(folder: &Path) -> Vec<String> {
+        let index = format!("{}-shm", super::super::DATABASE);
+        let locked = [super::super::LOCK, &index];
         fs::read_dir(folder)
             .unwrap()
             .map(|entry| entry.unwrap())
+            .filter(|entry| {
+                !(cfg!(windows) && locked.iter().any(|name| entry.file_name() == *name))
+            })
             .filter(|entry| {
                 let content = fs::read(entry.path()).unwrap();
                 content
