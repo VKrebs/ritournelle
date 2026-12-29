@@ -167,12 +167,12 @@ impl HouseholdKey {
 
     /// A new key, and this one sealed with it. `None` if there is no number
     /// left for it.
-    pub fn next(&self, rng: &mut impl CryptoRng) -> Option<(HouseholdKey, Older)> {
+    pub fn next(&self, household: Id, rng: &mut impl CryptoRng) -> Option<(HouseholdKey, Older)> {
         let next = HouseholdKey {
             number: self.number.checked_add(1)?,
             secret: Secret::random(rng),
         };
-        let about = older_about(self.number, next.number);
+        let about = older_about(household, self.number, next.number);
         let older = Older {
             number: self.number,
             sealed: crypto::seal(
@@ -226,19 +226,25 @@ impl HouseholdKey {
             number: expected.number,
             secret: Secret::from_slice(&opened)?,
         };
-        // Fingerprints are public, so comparing them this way gives nothing away.
-        if key.fingerprint() != expected.fingerprint {
-            return Err(Unreadable);
-        }
+        key.check_announced(expected)?;
         Ok(key)
     }
 
+    /// Whether this is the key that the signed list announces.
+    fn check_announced(&self, notice: &KeyNotice) -> Result<(), Unreadable> {
+        // Fingerprints are public, so comparing them this way gives nothing away.
+        if notice.number != self.number || notice.fingerprint != self.fingerprint() {
+            return Err(Unreadable);
+        }
+        Ok(())
+    }
+
     /// The key before this one.
-    fn open_older(&self, older: &Older) -> Result<HouseholdKey, Unreadable> {
+    fn open_older(&self, household: Id, older: &Older) -> Result<HouseholdKey, Unreadable> {
         if older.number.checked_add(1) != Some(self.number) {
             return Err(Unreadable);
         }
-        let about = older_about(older.number, self.number);
+        let about = older_about(household, older.number, self.number);
         let opened = crypto::open(&self.secret, OLDER_PURPOSE, &about, &older.sealed)?;
         Ok(HouseholdKey {
             number: older.number,
@@ -250,18 +256,31 @@ impl HouseholdKey {
 impl KeyRing {
     /// Opens every older key, from the newest down. Each number from 1 to the
     /// one before the newest must be there exactly once, in any order.
-    pub fn open(newest: HouseholdKey, older: &[Older]) -> Result<KeyRing, Unreadable> {
+    ///
+    /// `notices` is what the signed list says of every key from 1 to the
+    /// newest, in order, and each key must be the one announced: whoever holds
+    /// one key could otherwise seal false keys before it.
+    pub fn open(
+        household: Id,
+        newest: HouseholdKey,
+        older: &[Older],
+        notices: &[KeyNotice],
+    ) -> Result<KeyRing, Unreadable> {
         // First, so that the work follows what was given and not a number.
-        if u32::try_from(older.len()).ok() != newest.number.checked_sub(1) {
+        let (present, before) = notices.split_last().ok_or(Unreadable)?;
+        if u32::try_from(notices.len()).ok() != Some(newest.number) || older.len() != before.len() {
             return Err(Unreadable);
         }
+        newest.check_announced(present)?;
         let mut sorted: Vec<&Older> = older.iter().collect();
         sorted.sort_unstable_by_key(|older| Reverse(older.number));
         // Its full size at once, so that no copy of a key is left by growing.
         let mut opened: Vec<HouseholdKey> = Vec::with_capacity(sorted.len());
-        for older in sorted {
+        for (older, notice) in sorted.into_iter().zip(before.iter().rev()) {
             let after = opened.last().unwrap_or(&newest);
-            opened.push(after.open_older(older)?);
+            let key = after.open_older(household, older)?;
+            key.check_announced(notice)?;
+            opened.push(key);
         }
         opened.reverse();
         Ok(KeyRing {
@@ -290,10 +309,11 @@ fn lock_about(household: Id, holder: Id, number: u32) -> Vec<u8> {
     [&household.as_bytes()[..], holder.as_bytes(), &number].concat()
 }
 
-/// What a sealed older key belongs to: its number and the one that sealed it.
-/// The household needs no naming: no other has the same key.
-fn older_about(number: u32, sealed_with: u32) -> Vec<u8> {
-    [number.to_be_bytes(), sealed_with.to_be_bytes()].concat()
+/// What a sealed older key belongs to: the household, its number and the one
+/// that sealed it. Each has one length.
+fn older_about(household: Id, number: u32, sealed_with: u32) -> Vec<u8> {
+    let numbers = [number.to_be_bytes(), sealed_with.to_be_bytes()].concat();
+    [&household.as_bytes()[..], &numbers].concat()
 }
 
 #[cfg(test)]
