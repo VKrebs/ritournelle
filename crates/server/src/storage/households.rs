@@ -73,8 +73,7 @@ impl Storage {
 
     pub fn change_role(&self, caller: &Caller, of: Id, to: Role) -> Result<(), Denied> {
         let mut connection = self.connection();
-        let transaction = writing(&mut connection)?;
-        allowed(&transaction, caller, Action::ChangeRole { of, to })?;
+        let transaction = allowed_to_write(&mut connection, caller, Action::ChangeRole { of, to })?;
         transaction.execute(
             "UPDATE member SET manager = ?3 WHERE household_id = ?1 AND id = ?2",
             (
@@ -91,8 +90,7 @@ impl Storage {
     /// or that are for them.
     pub fn remove_member(&self, caller: &Caller, of: Id) -> Result<(), Denied> {
         let mut connection = self.connection();
-        let transaction = writing(&mut connection)?;
-        allowed(&transaction, caller, Action::Remove { of })?;
+        let transaction = allowed_to_write(&mut connection, caller, Action::Remove { of })?;
         let member = (caller.household.as_bytes(), of.as_bytes());
         transaction.execute(
             "DELETE FROM invitation
@@ -134,8 +132,7 @@ impl Storage {
     /// An invitation that has expired at `now` is not there any more.
     pub fn cancel_invitation(&self, caller: &Caller, id: Id, now: i64) -> Result<(), Denied> {
         let mut connection = self.connection();
-        let transaction = writing(&mut connection)?;
-        allowed(&transaction, caller, Action::CancelInvitation)?;
+        let transaction = allowed_to_write(&mut connection, caller, Action::CancelInvitation)?;
         let cancelled = transaction.execute(
             "DELETE FROM invitation
              WHERE household_id = ?1 AND id = ?2 AND expires_at > ?3",
@@ -166,9 +163,16 @@ impl Storage {
     }
 }
 
-/// A transaction that no other change can come between.
-fn writing(connection: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
-    connection.transaction_with_behavior(TransactionBehavior::Immediate)
+/// Opens a transaction that no other change can come between, and asks `may` in
+/// it. One step, so that nobody writes after asking outside the transaction.
+fn allowed_to_write<'a>(
+    connection: &'a mut Connection,
+    caller: &Caller,
+    action: Action,
+) -> Result<Transaction<'a>, Denied> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    allowed(&transaction, caller, action)?;
+    Ok(transaction)
 }
 
 /// Asks `may`, with the members and the role of the caller as stored.
@@ -666,53 +670,92 @@ mod tests {
         }
     }
 
-    #[test]
-    fn two_managers_cannot_demote_each_other() {
-        let (folder, storage) = home();
-        let other = beside(folder.path());
-        let (ada, sam) = (caller(100, ADA), caller(100, SAM));
-        // SQLite would sleep while it waits, and so let the other change finish
-        // all of its work first, even in more than one transaction.
-        for server in [&storage, &other] {
-            server
-                .hold_database()
-                .busy_handler(Some(|_| {
-                    std::thread::yield_now();
-                    true
-                }))
-                .unwrap();
+    /// What one manager does to the other.
+    #[derive(Clone, Copy, Debug)]
+    enum Change {
+        Demote,
+        Remove,
+    }
+
+    impl Change {
+        fn make(self, storage: &Storage, caller: &Caller, of: Id) -> Result<(), Denied> {
+            match self {
+                Self::Demote => storage.change_role(caller, of, Role::Member),
+                Self::Remove => storage.remove_member(caller, of),
+            }
         }
 
-        for _ in 0..50 {
+        /// Whether a change was refused because this one came first.
+        fn refused(self, result: &Result<(), Denied>) -> bool {
+            match self {
+                Self::Demote => matches!(result, Err(Denied::Refused(Refusal::NotAManager))),
+                Self::Remove => matches!(result, Err(Denied::NotFound)),
+            }
+        }
+    }
+
+    #[test]
+    fn two_managers_cannot_demote_or_remove_each_other() {
+        for changes in [
+            [Change::Demote, Change::Demote],
+            [Change::Remove, Change::Demote],
+            [Change::Remove, Change::Remove],
+        ] {
+            only_the_first_succeeds(changes);
+        }
+    }
+
+    /// Ada and Sam, both managers, make these changes to each other at once.
+    fn only_the_first_succeeds(changes: [Change; 2]) {
+        let folder = tempfile::tempdir().unwrap();
+        let storage = Storage::open(folder.path()).unwrap();
+        let other = beside(folder.path());
+
+        for round in 0..50 {
             storage
                 .hold_database()
-                .execute(
-                    "UPDATE member SET manager = 1 WHERE account_id NOT NULL",
-                    [],
-                )
+                .execute_batch("DELETE FROM member; DELETE FROM account; DELETE FROM household;")
                 .unwrap();
+            storage.add_test_household(TestHousehold {
+                id: id(100),
+                members: vec![
+                    TestMember::manager(id(ADA), "ada"),
+                    TestMember::manager(id(SAM), "sam"),
+                ],
+                invitations: vec![],
+            });
+            // SQLite would sleep while it waits, and so let the other change
+            // finish all of its work first, even in more than one transaction.
+            // Each round, as a removal brings the usual waiting back.
+            for server in [&storage, &other] {
+                server
+                    .hold_database()
+                    .busy_handler(Some(|_| {
+                        std::thread::yield_now();
+                        true
+                    }))
+                    .unwrap();
+            }
             let barrier = Barrier::new(2);
-            let demote = |storage: &Storage, caller: &Caller, of: Id| {
+            let make = |change: Change, storage: &Storage, by: u8, of: u8| {
                 barrier.wait();
-                storage.change_role(caller, of, Role::Member)
+                change.make(storage, &caller(100, by), id(of))
             };
 
             let results = std::thread::scope(|scope| {
-                let first = scope.spawn(|| demote(&storage, &ada, id(SAM)));
-                let second = scope.spawn(|| demote(&other, &sam, id(ADA)));
+                let first = scope.spawn(|| make(changes[0], &storage, ADA, SAM));
+                let second = scope.spawn(|| make(changes[1], &other, SAM, ADA));
                 [first.join().unwrap(), second.join().unwrap()]
             });
 
-            assert!(
-                matches!(
-                    results,
-                    [Ok(()), Err(Denied::Refused(Refusal::NotAManager))]
-                        | [Err(Denied::Refused(Refusal::NotAManager)), Ok(())]
-                ),
-                "{results:?}"
-            );
+            let one_refused = match &results {
+                [Ok(()), second] => changes[0].refused(second),
+                [first, Ok(())] => changes[1].refused(first),
+                _ => false,
+            };
+            assert!(one_refused, "{changes:?}, round {round}: {results:?}");
             let managers = rows(&storage, "SELECT hex(id) FROM member WHERE manager = 1");
-            assert_eq!(managers.len(), 1, "{managers:?}");
+            assert_eq!(managers.len(), 1, "{changes:?}, round {round}");
         }
     }
 
