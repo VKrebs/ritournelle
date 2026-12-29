@@ -76,19 +76,20 @@ test("a day in a text", () => {
   assert.equal(formatText("{day, date, short}", formats, { day: monday }), "28/12/2026");
 });
 
-test("the day of a zone is the same object until it changes", () => {
-  // 26 hours apart, so never on the same date.
-  const [behind, ahead] = ["Etc/GMT+12", "Pacific/Kiritimati"];
-  process.env.TZ = ahead;
-  const here = currentDay();
-  const there = currentDay(ahead);
-  assert.equal(currentDay(), here);
-  // Each zone keeps its own, whichever was asked for last.
-  assert.notDeepEqual(currentDay(behind), there);
-  assert.equal(currentDay(ahead), there);
-  assert.equal(currentDay(), here);
-  // The device travels: its day changes, and that of a zone does not.
-  process.env.TZ = behind;
-  assert.notDeepEqual(currentDay(), here);
-  assert.equal(currentDay(ahead), there);
+test("the day of a zone is the same object until it changes there", (context) => {
+  process.env.TZ = "Europe/Paris";
+  const zone = "America/Montreal";
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-28T12:00:00-05:00") });
+  const first = currentDay(zone);
+  const device = currentDay();
+  assert.deepEqual(first, monday);
+  assert.deepEqual(device, monday);
+  // Each zone keeps its own: by now it is the 29th on the device, and not yet in Montreal.
+  context.mock.timers.setTime(Date.parse("2026-12-28T23:59:59-05:00"));
+  assert.deepEqual(currentDay(), { year: 2026, month: 12, day: 29 });
+  assert.equal(currentDay(zone), first);
+  context.mock.timers.setTime(Date.parse("2026-12-29T00:00:00-05:00"));
+  const next = currentDay(zone);
+  assert.deepEqual(next, { year: 2026, month: 12, day: 29 });
+  assert.equal(currentDay(zone), next);
 });
