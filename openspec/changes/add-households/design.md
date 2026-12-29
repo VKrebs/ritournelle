@@ -41,6 +41,16 @@ The server stores household content it cannot read. This has to come before the 
 
 **List of members:** a list of signed changes from the founding of the household on: who was added, invited, joined, given a role or removed, with public keys. Each names the one before it by fingerprint. It is signed but not sealed, since it holds only what the server may know, so the server and every device check it with the same code. Links and locked member keys carry the fingerprint of the first change, so that nobody can be shown another household.
 
+**When the household key changes:** whenever someone, or a link, must no longer open what comes next: a removal, a renewal of keys, a cancelled or used invitation, a manager who becomes a plain member. The new key seals every older key that its author has, so that nobody can cut the household off from what it wrote. The end of an invitation is signed, so that devices stop locking keys to it.
+
+**What a device keeps, and what the pages must do:**
+- Keep the checked list. Take a new one only if it goes on from there; otherwise stop and warn.
+- Sign one change for each place in the list. Store it before sending, send the same bytes again after an error, and write another only after seeing a different one in that place. Use a new household key for each attempt.
+- Remember the highest version and key number seen for each record, refuse a lower one, and notice a record that is missing.
+- Write nothing before the household, the member's own keys in the list, and the announced household key were checked.
+- Replace what cannot be read only after saying what is lost.
+- Take the user name as typed, the work for a new password from the device itself, and the passkey's input from the app, never from the server.
+
 **Who wrote what:** inside a sealed record, each part (settings, profile, absence) is signed by who wrote it. The server sees only whether a record is the household's or a member's, and refuses what that already forbids.
 
 **Quantum computers:** content copied today could be opened years later, so what they could break is doubled from the start: X25519 with ML-KEM-768 (X-Wing) for receiving keys, Ed25519 with ML-DSA-65 for signatures. Both have to be broken. The new libraries have not been audited, and today's methods still hold if one of them is weak.

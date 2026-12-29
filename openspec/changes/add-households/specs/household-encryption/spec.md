@@ -55,7 +55,7 @@ The server SHALL refuse every change that its sender is not allowed to make, as 
 - **THEN** it says so and changes nothing, unless the person decides to replace it
 
 ### Requirement: Links carry the key
-Invitation and reset links SHALL carry the means to unlock the household's content in the part of the address that browsers do not send to the server.
+Invitation and reset links SHALL carry the means to unlock the household's content in the part of the address that browsers do not send to the server. Once a link is used, cancelled or expired, it SHALL open nothing that is written afterwards, not even together with an old copy of the server's data.
 
 #### Scenario: Invitation opened
 - **WHEN** an invited person opens the link and joins

@@ -16,7 +16,7 @@
 - `core` has no input or output, no clock, and no randomness of its own: functions that need randomness take `&mut impl CryptoRng`.
 - A secret is wiped from memory when dropped, cannot be printed (`Debug` shows only its type), and is never compared with `==`.
 - Every use of a key has its own purpose, a text such as `ritournelle/v1/record`. It goes into the derived key, the sealed data and what is signed, so that nothing made for one use works for another.
-- Whatever a quantum computer could break is doubled: keys are locked with X25519 and ML-KEM-768 together, and signatures are made with Ed25519 and ML-DSA-65 together. An attacker has to break both, and both signatures must fit. What is only sealed, derived or stretched uses 256-bit keys, which such a computer does not break.
+- Whatever a quantum computer could break is doubled: keys are locked with X25519 and ML-KEM-768 together, and signatures are made with Ed25519 and ML-DSA-65 together. An attacker has to break both, and both signatures must fit. What is only sealed, derived or stretched uses 256-bit keys, which such a computer does not break. The recovery code has 128 bits, so that people can write it down; that is out of reach too.
 - A signature is checked on the exact bytes received, before they are read. Bytes left over after reading are an error.
 - Every stored form begins with a format number, 1. A test holds stored bytes of each form, so that a change of format cannot go unnoticed.
 - What fails to open says only that it does not open, never why, and nothing panics on data from outside.
@@ -51,6 +51,17 @@
 | A record whose parts cannot all be read is not written over, unless the person asks for it | A missing key or an old list would otherwise lose a name without a word | Replacing it |
 | Every removal brings a new household key, also of someone who never had one | One rule | An exception to get wrong |
 | `/api/members` and `/api/invitations` of group 1 disappear | Nothing uses them yet, and one address for all signed changes is one place to check | Keeping two ways to change a role |
+
+**After the attacker review** (details in the commits):
+
+| Decision | Why | Instead of |
+|---|---|---|
+| Each new household key seals every older one that its author has | One false link in a chain made everything older unreadable, on an honest server | Sealing only the one before |
+| Cancelling an invitation, joining, and losing the manager's role also bring a new household key | Someone with an old link and an old copy of the server's data could otherwise read what is written later | A new key only after a removal |
+| A manager who loses the role loses the invitations that they created. **This changes a decision of group 1** | They could come back with one as a new member, and stay after being removed | Leaving them valid |
+| The end of an invitation is in the signed list | Devices would otherwise lock new keys to expired links | Only the server knowing it |
+| Each signed part and each locked member key names the last entry of the list that its author knew | Two devices that a server keeps on two lists notice it, and a new device cannot be shown an older list than the one that approved it | Naming only a number |
+| The server takes at most 20 changes of the list a day from a member, 100 from a manager | The list is never shortened | No limit |
 
 ## Files
 

@@ -52,7 +52,7 @@ A member SHALL be able to mark themselves away and back again. A manager SHALL b
 - **THEN** every member sees that they are away, until they or a manager mark them as back
 
 ### Requirement: Leaving a household
-A manager SHALL be able to remove a member. What they did SHALL remain, under the member's name or anonymously, as the manager chooses. Open invitations that the removed member created SHALL stop working.
+A manager SHALL be able to remove a member. What they did SHALL remain, under the member's name or anonymously, as the manager chooses. Open invitations that the removed member created SHALL stop working, and so SHALL those of a manager who loses the role.
 
 #### Scenario: Remove and anonymise
 - **WHEN** a manager removes a member and chooses to anonymise
