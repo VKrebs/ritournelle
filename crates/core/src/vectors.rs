@@ -7,7 +7,7 @@ use rand_core::UnwrapErr;
 
 use crate::crypto::{
     Argon2idInput, Receiving, Secret, Signing, argon2id, hkdf_sha256, hpke_open, lock_to, open,
-    seal, unlock, verify_message, xchacha_seal,
+    seal, unlock, verify, verify_classic, verify_quantum, xchacha_seal,
 };
 
 /// Each published value by name, and whether this build reproduces it.
@@ -19,28 +19,61 @@ pub fn check() -> Vec<(&'static str, bool)> {
         ("Ed25519, test 1", ed25519(&ED25519_TEST_1)),
         ("Ed25519, test 2", ed25519(&ED25519_TEST_2)),
         ("Ed25519, test 3", ed25519(&ED25519_TEST_3)),
-        ("HPKE, base mode", hpke(&BASE)),
-        ("HPKE, auth mode", hpke(&AUTH)),
+        ("ML-DSA-65", mldsa65()),
+        ("HPKE, X-Wing", xwing()),
     ]
 }
 
-/// One round of sealing and locking with the randomness of the system, which in
-/// a browser is its own.
+/// One round of sealing, signing and locking with the randomness of the system,
+/// which in a browser is its own.
 pub fn round_with_real_randomness() -> bool {
     let rng = &mut UnwrapErr(SysRng);
     let (key, receiver) = (Secret::random(rng), Receiving::new(&Secret::random(rng)));
-    let sender = Receiving::new(&Secret::random(rng));
+    let signer = Signing::new(&Secret::random(rng));
     let (purpose, about, content) = ("ritournelle/v1/check", b"about", b"content");
 
     let sealed = seal(&key, purpose, about, content, rng);
     let opened = open(&key, purpose, about, &sealed);
-    let to = receiver.public();
-    let unlocked = lock_to(&to, Some(&sender), purpose, about, content, rng)
-        .map(|locked| unlock(&receiver, Some(&sender.public()), purpose, about, &locked));
+    let signature = signer.sign(purpose, content);
+    let verified = verify(&signer.public(), purpose, content, &signature);
+    let unlocked = lock_to(&receiver.public(), purpose, about, content, rng)
+        .map(|locked| unlock(&receiver, purpose, about, &locked));
 
     sealed != seal(&key, purpose, about, content, rng)
         && opened.is_ok_and(|opened| opened.as_slice() == content)
+        && verified.is_ok()
         && matches!(unlocked, Ok(Ok(unlocked)) if unlocked.as_slice() == content)
+}
+
+/// Keys for the browser test to time, and what is done with them.
+pub struct Timed {
+    signer: Signing,
+    receiver: Receiving,
+}
+
+impl Default for Timed {
+    fn default() -> Self {
+        let rng = &mut UnwrapErr(SysRng);
+        Self {
+            signer: Signing::new(&Secret::random(rng)),
+            receiver: Receiving::new(&Secret::random(rng)),
+        }
+    }
+}
+
+impl Timed {
+    pub fn sign_and_verify(&self) -> bool {
+        let signature = self.signer.sign("ritournelle/v1/check", b"content");
+        let public = self.signer.public();
+        verify(&public, "ritournelle/v1/check", b"content", &signature).is_ok()
+    }
+
+    pub fn lock_and_unlock(&self) -> bool {
+        let rng = &mut UnwrapErr(SysRng);
+        let (purpose, to) = ("ritournelle/v1/check", self.receiver.public());
+        let locked = lock_to(&to, purpose, b"about", b"content", rng);
+        locked.is_ok_and(|locked| unlock(&self.receiver, purpose, b"about", &locked).is_ok())
+    }
 }
 
 /// The bytes of a value written in hexadecimal, spaces ignored.
@@ -144,74 +177,56 @@ const ED25519_TEST_3: Ed25519 = Ed25519 {
 
 fn ed25519(vector: &Ed25519) -> bool {
     let seed = array(vector.seed);
-    let public = array(vector.public);
+    let public = array::<32>(vector.public);
     let signature = array(vector.signature);
     let (Some(seed), Some(public), Some(signature)) = (seed, public, signature) else {
         return false;
     };
     let message = hex(vector.message);
-    let signing = Signing::from_seed(&seed);
-    signing.public() == public
-        && signing.sign_message(&message) == signature
-        && verify_message(&public, &message, &signature).is_ok()
+    let signing = Signing::from_seeds(&seed, &seed);
+    signing.public().as_bytes().starts_with(&public)
+        && signing.sign_classic(&message) == signature
+        && verify_classic(&public, &message, &signature).is_ok()
 }
 
-/// The first message of an HPKE exchange.
-struct Hpke {
-    private: &'static str,
-    public: &'static str,
-    sender: Option<&'static str>,
-    encapped: &'static str,
-    content: &'static str,
+/// ML-DSA-65, deterministic, with an empty context. Copied from
+/// `C2SP/wycheproof`, `testvectors_v1/mldsa_65_sign_seed_test.json`, tcId 1.
+fn mldsa65() -> bool {
+    // The seed is 32 times the byte 0x2a, and the message "Hello world".
+    let seed = [0x2a; 32];
+    let public = hex(include_str!("vectors/mldsa65-public.hex"));
+    let signature = hex(include_str!("vectors/mldsa65-signature.hex"));
+    let message = hex("48656c6c6f20776f726c64");
+    let signing = Signing::from_seeds(&seed, &seed);
+    signing.public().as_bytes().ends_with(&public)
+        && signing.sign_quantum(&message) == signature
+        && verify_quantum(&public, &message, &signature).is_ok()
 }
 
-// RFC 9180, A.2 (X25519, HKDF-SHA256, ChaCha20-Poly1305). Copied from the
-// authors' `test-vectors.json`. Both modes have the same text, `aad` and `info`.
-const INFO: &str = "4f6465206f6e2061204772656369616e2055726e";
-const AAD: &str = "436f756e742d30";
-const PLAIN: &str = "4265617574792069732074727574682c20747275746820626561757479";
-
-/// A.2.1, base mode.
-const BASE: Hpke = Hpke {
-    private: "8057991eef8f1f1af18f4a9491d16a1ce333f695d4db8e38da75975c4478e0fb",
-    public: "4310ee97d88cc1f088a5576c77ab0cf5c3ac797f3d95139c6c84b5429c59662a",
-    sender: None,
-    encapped: "1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a",
-    content: "1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db\
-              21993c62ce81883d2dd1b51a28",
-};
-
-/// A.2.3, auth mode.
-const AUTH: Hpke = Hpke {
-    private: "3ca22a6d1cda1bb9480949ec5329d3bf0b080ca4c45879c95eddb55c70b80b82",
-    public: "1a478716d63cb2e16786ee93004486dc151e988b34b475043d3e0175bdb01c44",
-    sender: Some("f0f4f9e96c54aeed3f323de8534fffd7e0577e4ce269896716bcb95643c8712b"),
-    encapped: "f7674cc8cd7baa5872d1f33dbaffe3314239f6197ddf5ded1746760bfc847e0e",
-    content: "ab1a13c9d4f01a87ec3440dbd756e2677bd2ecf9df0ce7ed73869b98e00c09be\
-              111cb9fdf077347aeb88e61bdf",
-};
-
-fn hpke(vector: &Hpke) -> bool {
-    let Some(with) = array(vector.private).and_then(|private| Receiving::from_private(&private))
-    else {
+/// The first message of HPKE in base mode with X-Wing (KEM 0x647a), HKDF-SHA256
+/// and ChaCha20-Poly1305. Copied from `hpkewg/hpke-pq`, the test vectors of
+/// draft-ietf-hpke-pq.
+fn xwing() -> bool {
+    let private = array("b6bfa0299b955e85224df2e468f29eeab377ff3b96d4462b39447a22d32b91be");
+    let public = hex(include_str!("vectors/xwing-public.hex"));
+    let encapsulated = hex(include_str!("vectors/xwing-encapsulated.hex"));
+    let info =
+        hex("34663634363532303666366532303631323034373732363536333639363136653230353537323665");
+    let aad = hex("436f756e742d30");
+    let plain = hex(
+        "3432363536313735373437393230363937333230373437323735373436383263\
+         3230373437323735373436383230363236353631373537343739",
+    );
+    let content = hex(
+        "a4ab74475a498ed725f685421f67c09a4783fe76f67bd251e1e73db8eb1452dfad4df3c645\
+         3f7edecc7bb055dde561e2efd54d73a3d4f1f2f02eac90ba1e9b84ded66d43aee6393524db",
+    );
+    let Some(private) = private else {
         return false;
     };
-    let sender = match vector.sender {
-        None => None,
-        Some(sender) => match array(sender) {
-            Some(sender) => Some(sender),
-            None => return false,
-        },
-    };
-    let opened = hpke_open(
-        &with,
-        sender.as_ref(),
-        &hex(vector.encapped),
-        &hex(INFO),
-        &hex(AAD),
-        &hex(vector.content),
-    );
-    hex(vector.public) == with.public() && opened.is_ok_and(|opened| *opened == hex(PLAIN))
+    let with = Receiving::from_private(&private);
+    let opened = hpke_open(&with, &encapsulated, &info, &aad, &content);
+    with.public().as_bytes() == public && opened.is_ok_and(|opened| *opened == plain)
 }
 
 #[cfg(test)]
@@ -227,14 +242,20 @@ mod tests {
             "Ed25519, test 1",
             "Ed25519, test 2",
             "Ed25519, test 3",
-            "HPKE, base mode",
-            "HPKE, auth mode",
+            "ML-DSA-65",
+            "HPKE, X-Wing",
         ];
         assert_eq!(check(), names.map(|name| (name, true)));
     }
 
     #[test]
-    fn sealing_and_locking_work_with_real_randomness() {
+    fn what_the_browser_times_works() {
+        let timed = Timed::default();
+        assert!(timed.sign_and_verify() && timed.lock_and_unlock());
+    }
+
+    #[test]
+    fn sealing_signing_and_locking_work_with_real_randomness() {
         assert!(round_with_real_randomness());
     }
 }

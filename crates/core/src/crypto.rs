@@ -2,6 +2,10 @@
 //! module that names a cryptographic library: no cryptography is written here,
 //! the libraries are only put together.
 //!
+//! What a quantum computer could break is doubled. Keys are locked with X25519
+//! and ML-KEM-768 together (X-Wing), and signatures are Ed25519 and ML-DSA-65
+//! together. Both of each have to be broken.
+//!
 //! Every use of a key has its own purpose, a text such as
 //! `ritournelle/v1/record`, so that nothing made for one use works for another.
 
@@ -10,12 +14,13 @@ use std::fmt;
 use argon2::{Algorithm, Argon2, AssociatedData, Block, ParamsBuilder, Version};
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
-use hpke::kem::X25519HkdfSha256;
+use hpke::kem::XWing;
 use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
+use ml_dsa::MlDsa65;
 use rand_core::CryptoRng;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -32,19 +37,29 @@ const NONCE: usize = 24;
 // perhaps to the server, is never a key that seals or signs.
 const DERIVE: &str = "derive";
 const SEAL: &str = "seal";
-const SIGNING_KEY: &str = "signing-key";
+const ED25519_KEY: &str = "ed25519-key";
+const MLDSA_KEY: &str = "ml-dsa-65-key";
 const RECEIVING_KEY: &str = "receiving-key";
 const FROM_SHORT: &str = "from-16-bytes";
 
-type Private = <X25519HkdfSha256 as Kem>::PrivateKey;
-type PublicKey = <X25519HkdfSha256 as Kem>::PublicKey;
-type Encapped = <X25519HkdfSha256 as Kem>::EncappedKey;
+type Private = <XWing as Kem>::PrivateKey;
+type PublicKey = <XWing as Kem>::PublicKey;
+type Encapped = <XWing as Kem>::EncappedKey;
+type MlDsaKey = ml_dsa::SigningKey<MlDsa65>;
+
+// The sizes of the public keys, of a signature and of what X-Wing sends along.
+const RECEIVING_PUBLIC: usize = 1216;
+const ED25519_PUBLIC: usize = 32;
+const MLDSA_PUBLIC: usize = 1952;
+const ED25519_SIGNATURE: usize = 64;
+const MLDSA_SIGNATURE: usize = 3309;
+const ENCAPSULATED: usize = 1120;
 
 /// What fails to open, or a signature that does not fit. It never says why.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unreadable;
 
-/// A public key that nothing can be locked to: anyone could open the lock.
+/// A public key that nothing can be locked to, as it is not one.
 #[derive(Debug, PartialEq, Eq)]
 pub struct UnusableKey;
 
@@ -55,16 +70,64 @@ pub struct UnusableWork;
 /// Thirty-two secret bytes: wiped when dropped, never printed or compared.
 pub struct Secret(Zeroizing<[u8; 32]>);
 
+/// Bytes of one size that anyone may see. Boxed, as they are long.
+macro_rules! public_bytes {
+    ($(#[$doc:meta])* $name:ident, $length:expr) => {
+        $(#[$doc])*
+        #[derive(Clone, PartialEq, Eq)]
+        pub struct $name(Box<[u8; $length]>);
+
+        impl $name {
+            pub fn as_bytes(&self) -> &[u8] {
+                self.0.as_slice()
+            }
+
+            pub fn from_slice(bytes: &[u8]) -> Result<Self, Unreadable> {
+                Box::<[u8; $length]>::try_from(Box::<[u8]>::from(bytes))
+                    .map(Self)
+                    .map_err(|_| Unreadable)
+            }
+        }
+
+        // The bytes would fill a screen, and tell a reader nothing.
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(stringify!($name))
+            }
+        }
+    };
+}
+
+public_bytes!(
+    /// What others lock things to: ML-KEM-768, then X25519.
+    ReceivingPublic,
+    RECEIVING_PUBLIC
+);
+public_bytes!(
+    /// What signatures are checked with: Ed25519, then ML-DSA-65.
+    SigningPublic,
+    ED25519_PUBLIC + MLDSA_PUBLIC
+);
+public_bytes!(
+    /// Ed25519, then ML-DSA-65.
+    Signature,
+    ED25519_SIGNATURE + MLDSA_SIGNATURE
+);
+
 /// The key pair that others lock things to.
 pub struct Receiving {
-    // Both libraries' private keys, this one and the one in `Signing`, wipe
+    // The private keys of the libraries, this one and those in `Signing`, wipe
     // themselves when dropped.
     private: Private,
     public: PublicKey,
 }
 
-/// The key pair that signs.
-pub struct Signing(SigningKey);
+/// The two key pairs that sign together.
+pub struct Signing {
+    classic: SigningKey,
+    // Boxed, as it is many thousands of bytes.
+    quantum: Box<MlDsaKey>,
+}
 
 impl fmt::Debug for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -114,8 +177,8 @@ impl Secret {
         Ok(Self(secret))
     }
 
-    /// The secret that 16 secret bytes stand for, as in a link or a recovery
-    /// code, for this purpose.
+    /// The secret that 16 secret bytes stand for, as in a recovery code, for
+    /// this purpose.
     pub fn from_short(short: &[u8; 16], purpose: &str) -> Self {
         expand(short, FROM_SHORT, purpose)
     }
@@ -179,25 +242,18 @@ pub fn open(
         .map_err(|_| Unreadable)
 }
 
-/// Locks content to a public key. With `from`, the receiver can also tell that
-/// it was locked by the holder of that key pair.
+/// Locks content to a public key.
 pub fn lock_to(
-    to: &[u8; 32],
-    from: Option<&Receiving>,
+    to: &ReceivingPublic,
     purpose: &str,
     about: &[u8],
     content: &[u8],
     rng: &mut impl CryptoRng,
 ) -> Result<Vec<u8>, UnusableKey> {
-    let to = PublicKey::from_bytes(to).map_err(|_| UnusableKey)?;
-    let mode = match from {
-        None => OpModeS::Base,
-        Some(from) => OpModeS::Auth((from.private.clone(), from.public.clone())),
-    };
-    // Fails for a key with which the shared secret is all zeros.
+    let to = PublicKey::from_bytes(to.as_bytes()).map_err(|_| UnusableKey)?;
     let (encapped, ciphertext) =
-        hpke::single_shot_seal_with_rng::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
-            &mode,
+        hpke::single_shot_seal_with_rng::<ChaCha20Poly1305, HkdfSha256, XWing>(
+            &OpModeS::Base,
             &to,
             &bound(purpose, b""),
             content,
@@ -208,15 +264,13 @@ pub fn lock_to(
     Ok([&[FORMAT][..], &encapped.to_bytes(), &ciphertext].concat())
 }
 
-/// Opens what `lock_to` made. `from` is the public key of the expected sender,
-/// or `None` for content locked without one.
+/// Opens what `lock_to` made.
 ///
-/// With `None`, anyone who knows the public key of `with`, the server included,
-/// can have made the lock. The caller must then check the content in another
-/// way, such as against a signed fingerprint.
+/// It never says who locked it: anyone who knows the public key of `with`, the
+/// server included, can have made the lock. The caller must check the content
+/// in another way, such as against a signed fingerprint.
 pub fn unlock(
     with: &Receiving,
-    from: Option<&[u8; 32]>,
     purpose: &str,
     about: &[u8],
     locked: &[u8],
@@ -224,48 +278,74 @@ pub fn unlock(
     let [FORMAT, rest @ ..] = locked else {
         return Err(Unreadable);
     };
-    let (encapped, ciphertext) = rest.split_first_chunk::<32>().ok_or(Unreadable)?;
+    let (encapped, ciphertext) = rest.split_first_chunk::<ENCAPSULATED>().ok_or(Unreadable)?;
     let (info, aad) = (bound(purpose, b""), bound(purpose, about));
-    hpke_open(with, from, encapped, &info, &aad, ciphertext)
+    hpke_open(with, encapped, &info, &aad, ciphertext)
 }
 
 impl Receiving {
     pub fn new(secret: &Secret) -> Self {
-        let seed = secret.expand(RECEIVING_KEY, "");
-        let (private, public) = X25519HkdfSha256::derive_keypair(seed.0.as_slice());
+        Self::from_private(&secret.expand(RECEIVING_KEY, "").0)
+    }
+
+    pub(crate) fn from_private(private: &[u8; 32]) -> Self {
+        let private = Private::from_bytes(private).expect("32 bytes are an X-Wing private key");
+        let public = XWing::sk_to_pk(&private);
         Self { private, public }
     }
 
-    pub fn public(&self) -> [u8; 32] {
-        self.public.to_bytes().into()
+    pub fn public(&self) -> ReceivingPublic {
+        ReceivingPublic(Box::new(self.public.to_bytes().into()))
     }
 }
 
 impl Signing {
     pub fn new(secret: &Secret) -> Self {
-        Self::from_seed(&secret.expand(SIGNING_KEY, "").0)
+        let ed25519 = secret.expand(ED25519_KEY, "");
+        let mldsa = secret.expand(MLDSA_KEY, "");
+        Self::from_seeds(&ed25519.0, &mldsa.0)
     }
 
-    pub fn public(&self) -> [u8; 32] {
-        self.0.verifying_key().to_bytes()
+    pub fn public(&self) -> SigningPublic {
+        let mut public = Box::new([0; ED25519_PUBLIC + MLDSA_PUBLIC]);
+        let (classic, quantum) = public.split_at_mut(ED25519_PUBLIC);
+        classic.copy_from_slice(self.classic.verifying_key().as_bytes());
+        let verifying: &ml_dsa::VerifyingKey<MlDsa65> = (*self.quantum).as_ref();
+        quantum.copy_from_slice(&verifying.encode());
+        SigningPublic(public)
     }
 
-    pub fn sign(&self, purpose: &str, content: &[u8]) -> [u8; 64] {
-        self.sign_message(&bound(purpose, content))
+    /// The same content and purpose always give the same signature.
+    pub fn sign(&self, purpose: &str, content: &[u8]) -> Signature {
+        let message = bound(purpose, content);
+        let mut signature = Box::new([0; ED25519_SIGNATURE + MLDSA_SIGNATURE]);
+        let (classic, quantum) = signature.split_at_mut(ED25519_SIGNATURE);
+        classic.copy_from_slice(&self.sign_classic(&message));
+        quantum.copy_from_slice(&self.sign_quantum(&message));
+        Signature(signature)
     }
 }
 
 /// Whether the holder of `public` signed exactly this content for this purpose.
+/// Both signatures must fit.
 pub fn verify(
-    public: &[u8; 32],
+    public: &SigningPublic,
     purpose: &str,
     content: &[u8],
-    signature: &[u8; 64],
+    signature: &Signature,
 ) -> Result<(), Unreadable> {
-    verify_message(public, &bound(purpose, content), signature)
+    let message = bound(purpose, content);
+    let (public, public_quantum) = public.0.split_at(ED25519_PUBLIC);
+    let (signature, signature_quantum) = signature.0.split_at(ED25519_SIGNATURE);
+    verify_classic(public, &message, signature)?;
+    verify_quantum(public_quantum, &message, signature_quantum)
 }
 
 /// Turns a password into a secret with Argon2id, slowly on purpose.
+/// The most memory that a password may take, 1 GiB. Far over what is asked of
+/// any device, and under what would stop one.
+const MOST_MEMORY_KIB: u32 = 1 << 20;
+
 /// The work may come from a server: what cannot be done is refused. How little
 /// and how much is acceptable is for the caller to decide.
 pub fn stretch(
@@ -327,6 +407,9 @@ pub(crate) struct Argon2idInput<'a> {
 }
 
 pub(crate) fn argon2id(input: &Argon2idInput<'_>, out: &mut [u8]) -> Option<()> {
+    if input.memory_kib > MOST_MEMORY_KIB {
+        return None;
+    }
     let data = AssociatedData::new(input.data).ok()?;
     let params = ParamsBuilder::new()
         .m_cost(input.memory_kib)
@@ -359,19 +442,14 @@ pub(crate) fn hkdf_sha256(
 
 pub(crate) fn hpke_open(
     with: &Receiving,
-    from: Option<&[u8; 32]>,
     encapped: &[u8],
     info: &[u8],
     aad: &[u8],
     content: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, Unreadable> {
-    let mode = match from {
-        None => OpModeR::Base,
-        Some(from) => OpModeR::Auth(PublicKey::from_bytes(from).map_err(|_| Unreadable)?),
-    };
     let encapped = Encapped::from_bytes(encapped).map_err(|_| Unreadable)?;
-    hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
-        &mode,
+    hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, XWing>(
+        &OpModeR::Base,
         &with.private,
         &encapped,
         info,
@@ -382,36 +460,52 @@ pub(crate) fn hpke_open(
     .map_err(|_| Unreadable)
 }
 
-#[cfg(any(test, feature = "vectors"))]
-impl Receiving {
-    pub(crate) fn from_private(private: &[u8; 32]) -> Option<Self> {
-        let private = Private::from_bytes(private).ok()?;
-        let public = X25519HkdfSha256::sk_to_pk(&private);
-        Some(Self { private, public })
-    }
-}
-
 impl Signing {
-    pub(crate) fn from_seed(seed: &[u8; 32]) -> Self {
-        Self(SigningKey::from_bytes(seed))
+    pub(crate) fn from_seeds(ed25519: &[u8; 32], mldsa: &[u8; 32]) -> Self {
+        Self {
+            classic: SigningKey::from_bytes(ed25519),
+            quantum: Box::new(MlDsaKey::from_seed(mldsa.into())),
+        }
     }
 
-    pub(crate) fn sign_message(&self, message: &[u8]) -> [u8; 64] {
-        self.0.sign(message).to_bytes()
+    pub(crate) fn sign_classic(&self, message: &[u8]) -> [u8; ED25519_SIGNATURE] {
+        self.classic.sign(message).to_bytes()
+    }
+
+    pub(crate) fn sign_quantum(&self, message: &[u8]) -> Vec<u8> {
+        // The deterministic form of FIPS 204, with an empty context: what the
+        // signature is for is in the message already.
+        self.quantum.sign(message).encode().to_vec()
     }
 }
 
-pub(crate) fn verify_message(
-    public: &[u8; 32],
+pub(crate) fn verify_classic(
+    public: &[u8],
     message: &[u8],
-    signature: &[u8; 64],
+    signature: &[u8],
 ) -> Result<(), Unreadable> {
-    let public = VerifyingKey::from_bytes(public).map_err(|_| Unreadable)?;
+    let public = VerifyingKey::try_from(public).map_err(|_| Unreadable)?;
+    let signature = ed25519_dalek::Signature::from_slice(signature).map_err(|_| Unreadable)?;
     // The strict rule also refuses the weak keys and signatures that the plain
     // one lets through.
     public
-        .verify_strict(message, &Signature::from_bytes(signature))
+        .verify_strict(message, &signature)
         .map_err(|_| Unreadable)
+}
+
+pub(crate) fn verify_quantum(
+    public: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> Result<(), Unreadable> {
+    let public = public.try_into().map_err(|_| Unreadable)?;
+    let public = ml_dsa::VerifyingKey::<MlDsa65>::decode(public);
+    let signature = ml_dsa::Signature::<MlDsa65>::try_from(signature).map_err(|_| Unreadable)?;
+    if public.verify_with_context(message, &[], &signature) {
+        Ok(())
+    } else {
+        Err(Unreadable)
+    }
 }
 
 /// Randomness that is the same at every run, so that tests can hold exact bytes.
@@ -455,414 +549,4 @@ pub(crate) mod test_random {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::test_random::NotRandom;
-    use super::*;
-
-    const PURPOSE: &str = "ritournelle/v1/test";
-    const OTHER_PURPOSE: &str = "ritournelle/v1/other";
-    const ABOUT: &[u8] = b"household 1";
-    const CONTENT: &[u8] = b"water the plants";
-
-    /// The smallest work that Argon2 takes, so that tests are fast.
-    const SMALL: (u32, u32) = (8, 1);
-
-    fn secret(byte: u8) -> Secret {
-        Secret::from_bytes([byte; 32])
-    }
-
-    fn receiving(byte: u8) -> Receiving {
-        Receiving::new(&secret(byte))
-    }
-
-    fn signing(byte: u8) -> Signing {
-        Signing::new(&secret(byte))
-    }
-
-    fn sealed(content: &[u8]) -> Vec<u8> {
-        seal(
-            &secret(1),
-            PURPOSE,
-            ABOUT,
-            content,
-            &mut NotRandom::default(),
-        )
-    }
-
-    fn locked(from: Option<&Receiving>, content: &[u8]) -> Vec<u8> {
-        let to = receiving(2).public();
-        lock_to(
-            &to,
-            from,
-            PURPOSE,
-            ABOUT,
-            content,
-            &mut NotRandom::default(),
-        )
-        .unwrap()
-    }
-
-    /// Each byte in turn, with its lowest and then its highest bit changed.
-    fn changed(bytes: &[u8]) -> impl Iterator<Item = Vec<u8>> {
-        (0..bytes.len()).flat_map(move |place| {
-            [0x01, 0x80].map(|bit| {
-                let mut other = bytes.to_vec();
-                other[place] ^= bit;
-                other
-            })
-        })
-    }
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
-
-    fn unhex(text: &str) -> Vec<u8> {
-        (0..text.len())
-            .step_by(2)
-            .map(|place| u8::from_str_radix(&text[place..place + 2], 16).unwrap())
-            .collect()
-    }
-
-    #[test]
-    fn what_is_sealed_opens_only_with_the_same_key_purpose_and_about() {
-        let sealed = sealed(CONTENT);
-        let open_with = |key, purpose, about| open(&secret(key), purpose, about, &sealed);
-
-        assert_eq!(open_with(1, PURPOSE, ABOUT).unwrap().as_slice(), CONTENT);
-        assert_eq!(open_with(2, PURPOSE, ABOUT), Err(Unreadable));
-        assert_eq!(open_with(1, OTHER_PURPOSE, ABOUT), Err(Unreadable));
-        assert_eq!(open_with(1, PURPOSE, b"household 2"), Err(Unreadable));
-    }
-
-    #[test]
-    fn what_is_locked_opens_only_for_its_receiver_purpose_and_about() {
-        let sender = receiving(3);
-        for from in [None, Some(&sender)] {
-            let locked = locked(from, CONTENT);
-            let public = from.map(Receiving::public);
-            let unlock_with = |with, purpose, about| {
-                unlock(&receiving(with), public.as_ref(), purpose, about, &locked)
-            };
-
-            assert_eq!(unlock_with(2, PURPOSE, ABOUT).unwrap().as_slice(), CONTENT);
-            assert_eq!(unlock_with(4, PURPOSE, ABOUT), Err(Unreadable));
-            assert_eq!(unlock_with(2, OTHER_PURPOSE, ABOUT), Err(Unreadable));
-            assert_eq!(unlock_with(2, PURPOSE, b"household 2"), Err(Unreadable));
-        }
-    }
-
-    #[test]
-    fn a_change_of_any_byte_is_noticed() {
-        let key = secret(1);
-        for other in changed(&sealed(CONTENT)) {
-            assert_eq!(open(&key, PURPOSE, ABOUT, &other), Err(Unreadable));
-        }
-
-        let with = receiving(2);
-        let sender = receiving(3);
-        for from in [None, Some(&sender)] {
-            let public = from.map(Receiving::public);
-            for other in changed(&locked(from, CONTENT)) {
-                let opened = unlock(&with, public.as_ref(), PURPOSE, ABOUT, &other);
-                assert_eq!(opened, Err(Unreadable));
-            }
-        }
-
-        let public = signing(1).public();
-        let signature = signing(1).sign(PURPOSE, CONTENT);
-        assert_eq!(verify(&public, PURPOSE, CONTENT, &signature), Ok(()));
-        for other in changed(CONTENT) {
-            assert_eq!(
-                verify(&public, PURPOSE, &other, &signature),
-                Err(Unreadable)
-            );
-        }
-        for other in changed(&signature) {
-            let other = other.try_into().unwrap();
-            assert_eq!(verify(&public, PURPOSE, CONTENT, &other), Err(Unreadable));
-        }
-        for other in changed(&public) {
-            let other = other.try_into().unwrap();
-            assert_eq!(
-                verify(&other, PURPOSE, CONTENT, &signature),
-                Err(Unreadable)
-            );
-        }
-    }
-
-    #[test]
-    fn sealing_twice_gives_different_bytes() {
-        let mut rng = NotRandom::default();
-        let key = secret(1);
-        let first = seal(&key, PURPOSE, ABOUT, CONTENT, &mut rng);
-        let second = seal(&key, PURPOSE, ABOUT, CONTENT, &mut rng);
-        assert_ne!(first, second);
-
-        let to = receiving(2).public();
-        let first = lock_to(&to, None, PURPOSE, ABOUT, CONTENT, &mut rng).unwrap();
-        let second = lock_to(&to, None, PURPOSE, ABOUT, CONTENT, &mut rng).unwrap();
-        assert_ne!(first, second);
-
-        assert_ne!(*Secret::random(&mut rng).0, *Secret::random(&mut rng).0);
-    }
-
-    #[test]
-    fn a_lock_from_someone_else_does_not_open() {
-        let with = receiving(2);
-        let expected = receiving(3).public();
-
-        for locked in [locked(Some(&receiving(4)), CONTENT), locked(None, CONTENT)] {
-            let opened = unlock(&with, Some(&expected), PURPOSE, ABOUT, &locked);
-            assert_eq!(opened, Err(Unreadable));
-        }
-        // And one with a sender does not pass for one without.
-        let signed = locked(Some(&receiving(3)), CONTENT);
-        assert_eq!(
-            unlock(&with, None, PURPOSE, ABOUT, &signed),
-            Err(Unreadable)
-        );
-    }
-
-    /// Public keys of small order: every private key shares all zeros with them.
-    fn weak_keys() -> [[u8; 32]; 2] {
-        let mut one = [0; 32];
-        one[0] = 1;
-        [[0; 32], one]
-    }
-
-    #[test]
-    fn nothing_is_locked_to_a_key_that_shares_only_zeros() {
-        let sender = receiving(3);
-        for to in weak_keys() {
-            for from in [None, Some(&sender)] {
-                let mut rng = NotRandom::default();
-                let locked = lock_to(&to, from, PURPOSE, ABOUT, CONTENT, &mut rng);
-                assert_eq!(locked, Err(UnusableKey));
-            }
-        }
-    }
-
-    #[test]
-    fn a_sender_key_that_shares_only_zeros_opens_nothing() {
-        let locked = locked(Some(&receiving(3)), CONTENT);
-        for from in weak_keys() {
-            let opened = unlock(&receiving(2), Some(&from), PURPOSE, ABOUT, &locked);
-            assert_eq!(opened, Err(Unreadable));
-        }
-    }
-
-    #[test]
-    fn anything_too_short_is_unreadable() {
-        let key = secret(1);
-        let with = receiving(2);
-        // Format, random number and tag; format, public key and tag.
-        let sealed = sealed(b"");
-        let locked = locked(None, b"");
-        assert_eq!((sealed.len(), locked.len()), (1 + 24 + 16, 1 + 32 + 16));
-        assert!(open(&key, PURPOSE, ABOUT, &sealed).unwrap().is_empty());
-        assert!(
-            unlock(&with, None, PURPOSE, ABOUT, &locked)
-                .unwrap()
-                .is_empty()
-        );
-
-        for length in 0..sealed.len() {
-            for short in [&sealed[..length], &vec![FORMAT; length]] {
-                assert_eq!(open(&key, PURPOSE, ABOUT, short), Err(Unreadable));
-            }
-        }
-        for length in 0..locked.len() {
-            for short in [&locked[..length], &vec![FORMAT; length]] {
-                let opened = unlock(&with, None, PURPOSE, ABOUT, short);
-                assert_eq!(opened, Err(Unreadable));
-            }
-        }
-    }
-
-    #[test]
-    fn a_signature_for_one_purpose_does_not_serve_another() {
-        let public = signing(1).public();
-        let signature = signing(1).sign(PURPOSE, CONTENT);
-
-        let other = verify(&public, OTHER_PURPOSE, CONTENT, &signature);
-        assert_eq!(other, Err(Unreadable));
-        let other = verify(&signing(2).public(), PURPOSE, CONTENT, &signature);
-        assert_eq!(other, Err(Unreadable));
-    }
-
-    #[test]
-    fn a_signature_that_fits_every_content_is_refused() {
-        // A public key of small order, with a signature that the lenient rule
-        // accepts whatever was signed.
-        let public = weak_keys()[1];
-        let mut signature = [0; 64];
-        signature[0] = 1;
-
-        let verified = verify(&public, PURPOSE, CONTENT, &signature);
-        assert_eq!(verified, Err(Unreadable));
-    }
-
-    #[test]
-    fn purpose_and_content_cannot_be_shifted_into_each_other() {
-        let public = signing(1).public();
-        let signature = signing(1).sign("ab", b"c");
-        assert_eq!(verify(&public, "a", b"bc", &signature), Err(Unreadable));
-        assert_ne!(fingerprint("ab", b"c"), fingerprint("a", b"bc"));
-        assert_ne!(*bound("ab", b"c"), *bound("a", b"bc"));
-    }
-
-    #[test]
-    fn each_purpose_gets_its_own_key() {
-        let secret = secret(1);
-        let derived = secret.derive(PURPOSE);
-        assert_eq!(*derived.0, *secret.derive(PURPOSE).0);
-        assert_ne!(*derived.0, *secret.0);
-        assert_ne!(*derived.0, *secret.derive(OTHER_PURPOSE).0);
-    }
-
-    /// The texts that could be mistaken for one another if a use had no label.
-    const SAME_TEXTS: [&str; 4] = [
-        PURPOSE,
-        "",
-        "ritournelle/v1/signing-key",
-        "ritournelle/v1/receiving-key",
-    ];
-
-    #[test]
-    fn what_is_derived_is_never_the_key_that_seals_or_a_key_pair() {
-        let secret = secret(1);
-        for text in SAME_TEXTS {
-            // A derived secret may be handed out: it must open and sign nothing.
-            let derived = secret.derive(text);
-            let sealed = seal(&secret, text, ABOUT, CONTENT, &mut NotRandom::default());
-            let nonce = sealed[1..25].try_into().unwrap();
-            let with_derived = xchacha_seal(&derived.0, nonce, &bound(text, ABOUT), CONTENT);
-            assert_ne!(sealed[25..], with_derived, "sealing, {text:?}");
-
-            let signing = Signing::from_seed(&derived.0).public();
-            assert_ne!(Signing::new(&secret).public(), signing, "signing, {text:?}");
-            let receiving = Receiving::new(&derived).public();
-            assert_ne!(Receiving::new(&secret).public(), receiving, "{text:?}");
-        }
-    }
-
-    #[test]
-    fn labels_and_purposes_cannot_run_into_each_other() {
-        let secret = secret(1);
-        assert_ne!(*secret.expand("ab", "c").0, *secret.expand("a", "bc").0);
-        let uses = [DERIVE, SEAL, SIGNING_KEY, RECEIVING_KEY, FROM_SHORT];
-        for (place, label) in uses.iter().enumerate() {
-            for other in &uses[place + 1..] {
-                let (one, two) = (secret.expand(label, PURPOSE), secret.expand(other, PURPOSE));
-                assert_ne!(*one.0, *two.0, "{label} and {other}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_secret_is_read_from_exactly_32_bytes() {
-        let bytes: Vec<u8> = (0..33).collect();
-        let read = Secret::from_slice(&bytes[..32]).unwrap();
-        assert_eq!(read.expose().as_slice(), &bytes[..32]);
-        for wrong in [&bytes[..0], &bytes[..16], &bytes[..31], &bytes[..33]] {
-            assert!(matches!(Secret::from_slice(wrong), Err(Unreadable)));
-        }
-    }
-
-    #[test]
-    fn sixteen_secret_bytes_make_a_secret_for_one_purpose() {
-        let made = |byte, purpose| *Secret::from_short(&[byte; 16], purpose).0;
-        let first = made(1, PURPOSE);
-
-        assert_eq!(first, made(1, PURPOSE));
-        assert_ne!(first, made(2, PURPOSE));
-        assert_ne!(first, made(1, OTHER_PURPOSE));
-        // Nor is it what 32 bytes that begin the same way would derive.
-        let mut long = [0; 32];
-        long[..16].fill(1);
-        assert_ne!(first, *Secret::from_bytes(long).derive(PURPOSE).0);
-    }
-
-    #[test]
-    fn a_password_is_stretched_the_same_way_only_for_the_same_salt_and_work() {
-        let stretched = |password: &[u8], salt: u8, memory, passes| {
-            *stretch(password, &[salt; 16], memory, passes).unwrap().0
-        };
-        let (memory, passes) = SMALL;
-        let first = stretched(b"password", 1, memory, passes);
-
-        assert_eq!(first, stretched(b"password", 1, memory, passes));
-        assert_ne!(first, stretched(b"passwore", 1, memory, passes));
-        assert_ne!(first, stretched(b"password", 2, memory, passes));
-        assert_ne!(first, stretched(b"password", 1, memory + 8, passes));
-        assert_ne!(first, stretched(b"password", 1, memory, passes + 1));
-    }
-
-    #[test]
-    fn work_that_cannot_be_done_is_refused() {
-        // No memory and no pass, too little memory, no pass, and four terabytes.
-        for (memory, passes) in [(0, 0), (7, 1), (8, 0), (u32::MAX, 1)] {
-            let stretched = stretch(b"password", &[1; 16], memory, passes);
-            assert!(
-                matches!(stretched, Err(UnusableWork)),
-                "{memory} and {passes}"
-            );
-        }
-    }
-
-    #[test]
-    fn secrets_cannot_be_printed() {
-        assert_eq!(format!("{:?}", secret(7)), "Secret");
-        assert_eq!(format!("{:#?}", receiving(7)), "Receiving");
-        assert_eq!(format!("{:#?}", signing(7)), "Signing");
-    }
-
-    #[test]
-    fn stored_forms_still_open() {
-        // Bytes of format 1, made with fixed randomness. A change that no longer
-        // reads them would lose what households stored.
-        let sealed = unhex(STORED_SEALED);
-        let locked_base = unhex(STORED_LOCKED);
-        let locked_auth = unhex(STORED_LOCKED_FROM);
-        let with = receiving(2);
-        let from = receiving(3).public();
-        for bytes in [&sealed, &locked_base, &locked_auth] {
-            assert_eq!(bytes[0], 1);
-        }
-
-        let opened = open(&secret(1), PURPOSE, ABOUT, &sealed).unwrap();
-        assert_eq!(opened.as_slice(), CONTENT);
-        let opened = unlock(&with, None, PURPOSE, ABOUT, &locked_base).unwrap();
-        assert_eq!(opened.as_slice(), CONTENT);
-        let opened = unlock(&with, Some(&from), PURPOSE, ABOUT, &locked_auth).unwrap();
-        assert_eq!(opened.as_slice(), CONTENT);
-
-        // What is made again from the same secret must be what was stored.
-        assert_eq!(hex(&signing(1).public()), STORED_SIGNING_PUBLIC);
-        assert_eq!(hex(&with.public()), STORED_RECEIVING_PUBLIC);
-        assert_eq!(hex(&signing(1).sign(PURPOSE, CONTENT)), STORED_SIGNATURE);
-        assert_eq!(hex(&*secret(1).derive(PURPOSE).0), STORED_DERIVED);
-        assert_eq!(hex(&fingerprint(PURPOSE, CONTENT)), STORED_FINGERPRINT);
-        let stretched = stretch(b"password", &[1; 16], SMALL.0, SMALL.1).unwrap();
-        assert_eq!(hex(&*stretched.0), STORED_STRETCHED);
-        let short = Secret::from_short(&[1; 16], PURPOSE);
-        assert_eq!(hex(&*short.0), STORED_FROM_SHORT);
-    }
-
-    const STORED_FROM_SHORT: &str =
-        "17ae8898aebc4d08092849dbcafb536a9bd1b30d64f50009e5cc599139d5db5d";
-    const STORED_SEALED: &str = "01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4d29c65cebaa6fe5f0bbad41836e56cbeea60084caf7da802527db68caa8512b5d";
-    const STORED_LOCKED: &str = "01f0e4773fc0597b1c11e5839f2e0162474efc3cd126b45b241a676d6fada1867dc3d94522a2337847765d73af310b64ada40769a728ee2e4bb1db484c75c18491";
-    const STORED_LOCKED_FROM: &str = "01f0e4773fc0597b1c11e5839f2e0162474efc3cd126b45b241a676d6fada1867d704b0403bf46c08ebc2bb07bc52b0143301a10894edfb1b628c4bb9a0ec8dd59";
-    const STORED_SIGNING_PUBLIC: &str =
-        "c7da21fe2341f68cbedf559c9a8cfbc3b4ea59df5ea0dd9a8b61c5f482e9ce79";
-    const STORED_RECEIVING_PUBLIC: &str =
-        "cdfc38240135589ede1d068801a4ec279a0961074cfe9fa0bb9922acba29a76d";
-    const STORED_SIGNATURE: &str = "c124fb480bc03d0a461593196e908d016d3abd6c9759b00290e1ca54ec85376c5f2741b6e4ef70a25cbcc4f45e145156c9aacfd4c0356a02de267e266024740e";
-    const STORED_DERIVED: &str = "20f00c4913606d4b565dd494876dd282ee0c43939d061ca05d078d13ea9cd679";
-    const STORED_FINGERPRINT: &str =
-        "68c254d3025099bce4d6a7af48012d1d0c37e2b5483be5e6ab063b44f03c564b";
-    const STORED_STRETCHED: &str =
-        "55dbcec536a7ea872cbe528dfbbdb777efd2d13a7c8ea45133d0f58684ca1fe7";
-}
+mod tests;

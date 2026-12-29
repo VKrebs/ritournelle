@@ -25,10 +25,12 @@ flate2 = "1"
 # Randomness, for the browser and its tests only.
 getrandom = { version = "0.4", default-features = false, features = ["sys_rng", "wasm_js"] }
 hkdf = "0.13"
-hpke = { version = "0.15", default-features = false, features = ["alloc", "x25519", "chacha"] }
+hpke = { version = "0.15", default-features = false, features = ["alloc", "mlkem", "x25519", "chacha"] }
 http-body = "1"
 hyper = "1"
 hyper-util = "0.1"
+# Signatures that resist quantum computers. `alloc` keeps its large keys off the stack.
+ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "zeroize"] }
 rand_core = { version = "0.10", default-features = false }
 rust-embed = "8"
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -88,4 +90,18 @@ opt-level = 3
 [profile.wasm.package.argon2]
 opt-level = 3
 [profile.wasm.package.blake2]
+opt-level = 3
+
+# The methods against quantum computers are many times slower unoptimized. Their
+# generic code is compiled into the crate that uses it, so core is optimised too:
+# without that, its tests take minutes. Overflow and debug checks stay on.
+[profile.dev.package.ritournelle-core]
+opt-level = 3
+[profile.dev.package.ml-dsa]
+opt-level = 3
+[profile.dev.package.ml-kem]
+opt-level = 3
+[profile.dev.package.x-wing]
+opt-level = 3
+[profile.dev.package.sha3]
 opt-level = 3

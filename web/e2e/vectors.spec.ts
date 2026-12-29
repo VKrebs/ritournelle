@@ -24,15 +24,28 @@ test("the browser reproduces the published test values", async ({ page }) => {
   });
   await page.goto("/about");
 
-  const { results, stretched, milliseconds } = await page.evaluate(async () => {
+  const { results, done, times } = await page.evaluate(async () => {
     // A variable, as the file exists only after the build.
     const address = "/vectors/ritournelle_core.js";
     const rules = await import(/* @vite-ignore */ address);
     await rules.default();
     const results: string[] = rules.check_vectors();
-    const start = performance.now();
-    const stretched: boolean = rules.stretch_as_for_a_password();
-    return { results, stretched, milliseconds: Math.round(performance.now() - start) };
+    const keys = new rules.Timed();
+    const done: boolean[] = [];
+    /** The mean time of one run, in milliseconds. */
+    const time = (runs: number, run: () => boolean) => {
+      const start = performance.now();
+      for (let count = 0; count < runs; count += 1) {
+        done.push(run());
+      }
+      return Math.round(((performance.now() - start) / runs) * 10) / 10;
+    };
+    const times = {
+      "stretching a password with 65536 KiB and 3 passes": time(1, rules.stretch_as_for_a_password),
+      "one signature and its check": time(20, () => keys.sign_and_verify()),
+      "one lock and its opening": time(20, () => keys.lock_and_unlock()),
+    };
+    return { results, done, times };
   });
 
   expect(results).toEqual([
@@ -42,14 +55,16 @@ test("the browser reproduces the published test values", async ({ page }) => {
     "Ed25519, test 1: ok",
     "Ed25519, test 2: ok",
     "Ed25519, test 3: ok",
-    "HPKE, base mode: ok",
-    "HPKE, auth mode: ok",
-    "sealing and locking with real randomness: ok",
+    "ML-DSA-65: ok",
+    "HPKE, X-Wing: ok",
+    "sealing, signing and locking with real randomness: ok",
   ]);
-  expect(stretched).toBe(true);
+  expect(done).not.toContain(false);
   expect(blocked).toEqual([]);
   // Said, not judged: it depends on the machine.
-  const taken = `stretching a password with 65536 KiB and 3 passes took ${milliseconds} ms`;
-  test.info().annotations.push({ type: "time", description: taken });
-  console.log(taken);
+  for (const [what, milliseconds] of Object.entries(times)) {
+    const taken = `${what} took ${milliseconds} ms`;
+    test.info().annotations.push({ type: "time", description: taken });
+    console.log(taken);
+  }
 });

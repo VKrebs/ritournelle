@@ -13,7 +13,7 @@ pub fn version() -> String {
 #[wasm_bindgen]
 pub fn check_vectors() -> Vec<String> {
     let round = (
-        "sealing and locking with real randomness",
+        "sealing, signing and locking with real randomness",
         crate::vectors::round_with_real_randomness(),
     );
     crate::vectors::check()
@@ -27,7 +27,30 @@ pub fn check_vectors() -> Vec<String> {
 #[cfg(feature = "vectors")]
 #[wasm_bindgen]
 pub fn stretch_as_for_a_password() -> bool {
-    // Kept from the optimizer, which would else skip a result that nobody reads.
     let stretched = crate::crypto::stretch(b"a password", &[0; 16], 65_536, 3);
+    // Kept from the optimizer, which would else skip a result that nobody reads.
     std::hint::black_box(stretched).is_ok()
+}
+
+/// Keys made beforehand, so that the browser test times their use alone.
+#[cfg(feature = "vectors")]
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct Timed(crate::vectors::Timed);
+
+#[cfg(feature = "vectors")]
+#[wasm_bindgen]
+impl Timed {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Timed {
+        Timed::default()
+    }
+
+    pub fn sign_and_verify(&self) -> bool {
+        self.0.sign_and_verify()
+    }
+
+    pub fn lock_and_unlock(&self) -> bool {
+        self.0.lock_and_unlock()
+    }
 }
