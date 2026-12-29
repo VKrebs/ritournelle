@@ -12,7 +12,7 @@ The server is often reachable from the internet, run by one person, and has no e
 
 **Non-Goals:**
 - Several households on one server; see `add-server-administration`. Storage names a household on every record so this can be added.
-- Accounts that belong to several households. Storage keeps membership separate from accounts so this can be added.
+- Accounts that belong to several households. Storage keeps membership separate from accounts so this can be added, by lifting the rule that an account has one member.
 - Two-step sign-in with passwords; passkeys cover the need
 
 ## Decisions

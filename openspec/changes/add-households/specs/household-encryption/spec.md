@@ -14,7 +14,7 @@ Everything a household writes SHALL be encrypted on a member's device before it 
 - **THEN** they cannot read any member's name or anything else the household wrote
 
 ### Requirement: What stays visible to the server
-The server MAY know user names, which account belongs to which household, roles, public keys, sign-in methods, the names of signed-in devices, open invitations, and the time and approximate size of changes. It SHALL NOT need anything else to work, except for features that say otherwise when turned on.
+The server MAY know user names, which account belongs to which household, how many members a household has and which of them have a login, roles, public keys, sign-in methods, the names of signed-in devices, open invitations, and the time and approximate size of changes. It SHALL NOT need anything else to work, except for features that say otherwise when turned on.
 
 #### Scenario: New feature needs more
 - **WHEN** a feature requires the server to read more
