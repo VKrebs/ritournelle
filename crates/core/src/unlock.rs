@@ -167,9 +167,11 @@ impl Proof {
 ///
 /// The user name goes into the salt, so that a server which gives everyone the
 /// same salt cannot see who has the same password, nor make one table for all
-/// of them. It too is taken as the caller writes it, in the one form that
-/// sign-in settles. A new user name therefore needs the password again, and a
-/// new lock.
+/// of them. It must be what the person typed, brought to one form on the
+/// device, the one that sign-in settles, and never a spelling that the server
+/// gives back: a server could otherwise give two members one name. It is taken
+/// here as the caller writes it. A new user name therefore needs the password
+/// again, and a new lock.
 ///
 /// The server's address is left out, as a household may reach its server at
 /// two. So a dishonest server that asks with the salt of another can pass the
@@ -350,9 +352,10 @@ fn times_two(value: u8) -> u8 {
 
 /// Locks a bundle with the key of one means, for this household and member.
 ///
-/// A new lock does not undo an old one: whoever keeps a copy of a lock can open
-/// it for as long as they like, whatever the password or recovery code is now.
-/// Only new keys (`RenewKeys`, a change of the list of members) end that.
+/// A new lock does not undo an old one: a kept copy of a lock opens for ever
+/// with its old password or code, and the secret inside still opens what was
+/// written until then. New keys (`RenewKeys`, a change of the list of members)
+/// protect only what is written afterwards.
 pub fn lock(bundle: &Bundle, means: Means, key: &UnlockKey, rng: &mut impl CryptoRng) -> Vec<u8> {
     let content = bundle.to_bytes();
     let about = about(bundle.household, bundle.member, means);
