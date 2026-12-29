@@ -10,12 +10,24 @@
 //! list of members as it was when the part was written, and leaves out what its
 //! author was not allowed to write, whatever the server accepted.
 //!
+//! What the server learns all the same: a manager may write only the absence of
+//! someone else who has a login. When it sees a manager replace the record of such
+//! a member, it can infer that this is what changed.
+//!
 //! What this cannot prevent: a signature shows who wrote a part, but not when.
-//! The server can give back an older record. Whoever may write a record can put
-//! back an older part, or a new one that they date back to a time when they were
-//! allowed to write it. With the server's help, someone who lost access can do
-//! the same with the keys they still have, and nobody can tell that record from
-//! one of that time. `add-offline-sync` notes the versions in the shared list.
+//!
+//! - The server can give back an older record.
+//! - Whoever may write a record can drop a part that someone else wrote, or put
+//!   back an older one. With the server's help, so can anyone who has the household
+//!   key, as long as the newest part stays.
+//! - With the server's help, someone can date a new part back to a time when they
+//!   were allowed to write it, and nobody can tell it from one of that time. That
+//!   goes for someone who lost access, with the keys they still have, and for a
+//!   manager who was made a plain member, which brings no new household key.
+//!
+//! `add-offline-sync` notes the versions in the shared list. For names there is a
+//! stricter rule already: whoever has a login, or had one when they were removed,
+//! has only the name that they wrote themself.
 
 use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
@@ -31,7 +43,7 @@ const SIGN_PURPOSE: &str = "ritournelle/v1/record-part";
 
 /// The number that the content of a record begins with, and that of each part.
 /// What grows takes the next one, so that an older device knows that it is too
-/// old and does not write over it.
+/// old, and does not write over it without a word.
 const FORMAT: u8 = 1;
 
 /// The length of the sealed bytes is a multiple of this. A signed part takes
@@ -70,9 +82,9 @@ pub(crate) struct Settings {
     pub time_zone: String,
 }
 
-/// The order and the numbers are part of what is stored and signed: never change
-/// them, and give a new kind a new format number of the record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// The numbers are stored and signed: never change them. A new kind takes the
+/// next one, and an older device leaves out that part alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Settings = 1,
     Profile = 2,
@@ -91,7 +103,8 @@ pub(crate) enum Said {
 /// are part of the form: never change them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Part {
-    pub kind: Kind,
+    /// The number of a `Kind`, or of one that is not known here yet.
+    pub kind: u8,
     /// The version of the record that it was written for. It stays as it is in
     /// the later ones.
     version: u32,
@@ -108,16 +121,23 @@ pub(crate) struct Part {
 pub(crate) struct Reading {
     /// What was allowed, one of each kind at most.
     pub parts: Vec<(Part, Said)>,
-    /// Whether anything had to be left out, or all of it.
-    pub incomplete: bool,
-    /// Whether some of that was made by a newer version of these rules.
-    pub too_new: bool,
+    /// Why something is not taken over: the number of the kind of a part, or
+    /// `None` for the record itself.
+    pub faults: Vec<(Option<u8>, Unread)>,
 }
 
-/// Why bytes say nothing here.
-#[derive(Debug, PartialEq, Eq)]
-enum Unread {
+/// Why a record, or something in it, is not taken over. Where there are several
+/// reasons, the first of these is told: what the device lacks comes before what
+/// others did wrong, as it can be put right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Unread {
+    /// This device does not have the household key that seals it.
+    MissingKey,
+    /// It was written with a later list of members than the one here.
+    OlderList,
+    /// It was made by a newer version of these rules.
     TooNew,
+    /// It is damaged, false, or was not allowed.
     Broken,
 }
 
@@ -161,7 +181,10 @@ impl SealedRecord {
         if !self.has_a_right_size() {
             return Err(Unread::Broken);
         }
-        let key = keys.get(self.key).ok_or(Unread::Broken)?;
+        let key = keys.get(self.key).ok_or(match self.key {
+            0 => Unread::Broken,
+            _ => Unread::MissingKey,
+        })?;
         let about = about(household, self.slot, self.version, self.key);
         let filled = key
             .open(SEAL_PURPOSE, &about, &self.sealed)
@@ -173,47 +196,89 @@ impl SealedRecord {
     /// record that does not open says nothing.
     pub(crate) fn read(&self, roster: &Roster, keys: &KeyRing) -> Reading {
         let mut reading = Reading::default();
-        match self.open(roster.household(), keys) {
-            Err(why) => reading.leave_out(&why),
-            Ok(parts) => {
-                for part in parts {
-                    match self.judge(&part, roster) {
-                        Ok(said) if !reading.has(part.kind) => reading.parts.push((part, said)),
-                        Ok(_) => reading.leave_out(&Unread::Broken),
-                        Err(why) => reading.leave_out(&why),
-                    }
-                }
+        let parts = match self.open(roster.household(), keys) {
+            Ok(parts) => parts,
+            Err(why) => {
+                let newer = why == Unread::MissingKey && self.key > roster.key().number;
+                let why = if newer { Unread::OlderList } else { why };
+                reading.faults.push((None, why));
+                return reading;
             }
+        };
+        // Whoever has the household key can seal a record again, with older parts or
+        // none, as any version. An honest change adds a part for just that version,
+        // so without one nobody answers for the record.
+        let mut answered_for = false;
+        for part in parts {
+            let judged = self.judge(&part, roster);
+            answered_for |= part.version == self.version && judged != Err(Unread::Broken);
+            match judged {
+                Ok(said) if self.still_counts(&part, roster) && !reading.has(part.kind) => {
+                    reading.parts.push((part, said));
+                }
+                Ok(_) => reading.faults.push((Some(part.kind), Unread::Broken)),
+                Err(why) => reading.faults.push((Some(part.kind), why)),
+            }
+        }
+        if !answered_for {
+            reading.faults.push((None, Unread::Broken));
         }
         reading
     }
 
     /// What a part says, if its author was allowed to write it when they did.
     fn judge(&self, part: &Part, roster: &Roster) -> Result<Said, Unread> {
+        if part.roster > roster.number() {
+            return Err(Unread::OlderList);
+        }
         let then = roster.at(part.roster).ok_or(Unread::Broken)?;
         // Whoever wrote as of that list had its household key.
         let sound = (1..=self.version).contains(&part.version) && then.key().number <= self.key;
         if !sound {
             return Err(Unread::Broken);
         }
-        let action = action(self.slot, part.kind).ok_or(Unread::Broken)?;
-        may(part.by, &action, &then.people()).map_err(|_| Unread::Broken)?;
+        let kind = Kind::of(part.kind);
+        if let Some(kind) = kind {
+            let action = action(self.slot, kind).ok_or(Unread::Broken)?;
+            may(part.by, &action, &then.people()).map_err(|_| Unread::Broken)?;
+        }
         let author = then.public_of(part.by).ok_or(Unread::Broken)?;
         let message = part.message(roster.household(), self.slot);
         crypto::verify(&author.sign, SIGN_PURPOSE, &message, &part.signature)
             .map_err(|_| Unread::Broken)?;
-        Said::from_bytes(part.kind, &part.content)
+        // Who may write an unknown kind is not known here either.
+        Said::from_bytes(kind.ok_or(Unread::TooNew)?, &part.content)
+    }
+
+    /// Whether a part that was allowed is still worth something. A name that
+    /// someone else gave is not, once the member has a login: it could be new and
+    /// dated back to before. Whoever joins writes their own.
+    fn still_counts(&self, part: &Part, roster: &Roster) -> bool {
+        match self.slot {
+            Slot::Member(of) if part.kind == Kind::Profile as u8 && part.by != of => {
+                roster.last_of(of).is_some_and(|member| !member.login)
+            }
+            _ => true,
+        }
     }
 }
 
 impl Reading {
-    fn has(&self, kind: Kind) -> bool {
+    /// Why a change of this kind would lose something if it were written over the
+    /// record. A part of the same kind that is worth nothing is no loss.
+    pub(crate) fn loss(&self, kind: Kind) -> Option<Unread> {
+        let replaced = (Some(kind as u8), Unread::Broken);
+        let lost = self.faults.iter().filter(|fault| **fault != replaced);
+        lost.map(|(_, why)| *why).min()
+    }
+
+    fn has(&self, kind: u8) -> bool {
         self.parts.iter().any(|(part, _)| part.kind == kind)
     }
 
-    fn leave_out(&mut self, why: &Unread) {
-        self.incomplete = true;
-        self.too_new |= *why == Unread::TooNew;
+    /// The reason to tell, if anything is wrong.
+    pub(crate) fn fault(&self) -> Option<Unread> {
+        self.faults.iter().map(|(_, why)| *why).min()
     }
 }
 
@@ -228,7 +293,7 @@ impl Part {
         secret: &MemberSecret,
         roster: &Roster,
     ) -> Self {
-        let (kind, roster_number, content) = (said.kind(), roster.number(), said.to_bytes());
+        let (kind, roster_number, content) = (said.kind() as u8, roster.number(), said.to_bytes());
         let household = roster.household();
         let message = message(household, slot, kind, version, by, roster_number, &content);
         Self {
@@ -252,6 +317,13 @@ impl Part {
             self.roster,
             &self.content,
         )
+    }
+}
+
+impl Kind {
+    fn of(number: u8) -> Option<Self> {
+        let known = [Self::Settings, Self::Profile, Self::Away];
+        known.into_iter().find(|kind| *kind as u8 == number)
     }
 }
 
@@ -315,21 +387,58 @@ fn can_name_a_time_zone(name: &str) -> bool {
 }
 
 /// A name stands in other people's screens, so it must show as something, on one
-/// line, and leave the text around it alone.
+/// line, and leave the text around it alone. That two names look alike is for the
+/// screens to show.
 fn can_name_a_member(name: &str) -> bool {
+    let end = name.trim_end_matches(picks_a_shape);
+    // The name as it is seen.
+    let seen: Vec<char> = name.chars().filter(|c| !joins_or_shapes(*c)).collect();
     (1..=50).contains(&name.chars().count())
-        && name.trim() == name
-        && !name.starts_with(joins_or_shapes)
         && !name.contains(misleads)
+        && !name.starts_with(|first| joins_or_shapes(first) || is_a_mark(first))
+        && !name.starts_with(char::is_whitespace)
+        && !end.ends_with(|last: char| joins(last) || last.is_whitespace())
+        && !seen
+            .windows(2)
+            .any(|two| two.iter().all(|c| c.is_whitespace()))
+        && !seen
+            .windows(MOST_MARKS + 1)
+            .any(|run| run.iter().all(|c| is_a_mark(*c)))
 }
 
-/// What nobody sees, but emoji and some scripts need: the joiner, and what picks
-/// the shape of the character before it. They mean nothing at the start.
-fn joins_or_shapes(character: char) -> bool {
+/// The most marks that a letter carries. More of them make towers that cover the
+/// lines around the name.
+const MOST_MARKS: usize = 4;
+
+/// Marks that stand on the letter before them, in the ranges that many scripts
+/// share.
+fn is_a_mark(character: char) -> bool {
     matches!(
         character,
-        '\u{200d}'
-            | '\u{fe00}'..='\u{fe0f}'
+        '\u{300}'..='\u{36f}'
+            | '\u{1ab0}'..='\u{1aff}'
+            | '\u{1dc0}'..='\u{1dff}'
+            | '\u{20d0}'..='\u{20ff}'
+            | '\u{fe20}'..='\u{fe2f}'
+    )
+}
+
+/// What nobody sees, but emoji and some scripts need between or after other
+/// characters.
+fn joins_or_shapes(character: char) -> bool {
+    joins(character) || picks_a_shape(character)
+}
+
+/// Keeps two characters apart, as Persian does inside some names, or joins them.
+fn joins(character: char) -> bool {
+    matches!(character, '\u{200c}' | '\u{200d}')
+}
+
+/// Picks the shape of the character before it.
+fn picks_a_shape(character: char) -> bool {
+    matches!(
+        character,
+        '\u{fe00}'..='\u{fe0f}'
             | '\u{e0100}'..='\u{e01ef}'
             // For Mongolian.
             | '\u{180b}'..='\u{180d}'
@@ -337,13 +446,16 @@ fn joins_or_shapes(character: char) -> bool {
     )
 }
 
-/// Characters that end the line, turn the direction of the text around them, or
-/// that nobody sees. Besides control characters, these are the ones that Unicode
-/// calls "default ignorable", without those of `joins_or_shapes`, and a few more:
-/// the ends of lines and paragraphs, the marks of annotations and the empty
-/// Braille cell. U+200C, which Persian writes inside some names, is one of them.
+/// Characters that end the line, turn the direction of the text around them, that
+/// nobody sees, or that stand for nothing. Besides control characters, these are
+/// the ones that Unicode calls "default ignorable", without those of
+/// `joins_or_shapes`, and a few more: the ends of lines and paragraphs, the marks
+/// of annotations, what stands for an object, the empty Braille cell and note
+/// head, what arranges hieroglyphs, and the characters that Unicode leaves to
+/// private use or to nobody.
 fn misleads(character: char) -> bool {
     character.is_control()
+        || u32::from(character) & 0xfffe == 0xfffe
         || !joins_or_shapes(character)
             && matches!(
                 character,
@@ -358,12 +470,17 @@ fn misleads(character: char) -> bool {
                     | '\u{2060}'..='\u{206f}'
                     | '\u{2800}'
                     | '\u{3164}'
+                    | '\u{e000}'..='\u{f8ff}'
+                    | '\u{fdd0}'..='\u{fdef}'
                     | '\u{feff}'
                     | '\u{ffa0}'
-                    | '\u{fff0}'..='\u{fffb}'
+                    | '\u{fff0}'..='\u{fffc}'
+                    | '\u{13430}'..='\u{1345f}'
                     | '\u{1bca0}'..='\u{1bca3}'
+                    | '\u{1d159}'
                     | '\u{1d173}'..='\u{1d17a}'
                     | '\u{e0000}'..='\u{e0fff}'
+                    | '\u{f0000}'..='\u{10ffff}'
             )
 }
 
@@ -380,7 +497,7 @@ fn about(household: Id, slot: Slot, version: u32, key: u32) -> Vec<u8> {
 fn message(
     household: Id,
     slot: Slot,
-    kind: Kind,
+    kind: u8,
     version: u32,
     by: Id,
     roster: u32,
@@ -389,7 +506,7 @@ fn message(
     [
         &household.as_bytes()[..],
         &slot.to_bytes(),
-        &[kind as u8],
+        &[kind],
         &version.to_be_bytes(),
         by.as_bytes(),
         &roster.to_be_bytes(),

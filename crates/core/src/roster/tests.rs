@@ -358,6 +358,24 @@ fn everyone_is_listed_in_the_order_in_which_they_came() {
 }
 
 #[test]
+fn someone_is_known_as_they_were_last() {
+    let mut home = Home::of_two_managers();
+    let sam = person(SAM, Role::Manager, true);
+    let kim = person(KIM, Role::Member, false);
+    assert_eq!(home.roster.last_of(id(SAM)), Some(sam));
+
+    for gone in [SAM, KIM] {
+        home.does(ALEX, remove(gone));
+    }
+    home.does(ALEX, add(LEE));
+
+    // Just before their removal, whatever came later.
+    assert_eq!(home.roster.last_of(id(SAM)), Some(sam));
+    assert_eq!(home.roster.last_of(id(KIM)), Some(kim));
+    assert_eq!(home.roster.last_of(id(NOBODY)), None);
+}
+
+#[test]
 fn a_former_member_had_keys_at_the_time() {
     let mut home = Home::of_three();
     home.does(ALEX, remove(SAM));

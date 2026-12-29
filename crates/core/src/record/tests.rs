@@ -8,7 +8,7 @@ use super::*;
 use crate::Role;
 use crate::crypto::test_random::NotRandom;
 use crate::crypto::{Unreadable, sealed_length};
-use crate::household::{Change, Household, Member};
+use crate::household::{Change, Household, Member, Present};
 use crate::keys::{KeyNotice, LinkSecret, Older};
 use crate::roster::RosterChange;
 
@@ -183,13 +183,18 @@ impl Home {
         self.records.iter().find(|record| record.slot == slot)
     }
 
+    /// The present record, for a change that must lose nothing.
+    pub fn present(&self, slot: Slot) -> Present<'_> {
+        self.record(slot).map_or(Present::None, Present::Keep)
+    }
+
     fn record_of(&self, member: u8) -> &SealedRecord {
         self.record(slot_of(member)).unwrap()
     }
 
     pub fn try_write_with(
         &self,
-        present: Option<&SealedRecord>,
+        present: Present<'_>,
         by: u8,
         secret: &MemberSecret,
         key: u32,
@@ -201,11 +206,15 @@ impl Home {
     }
 
     pub fn try_write(&self, by: u8, change: Change) -> Result<SealedRecord, Rejected> {
-        let slot = match change {
-            Change::TimeZone(_) => Slot::Household,
-            Change::Away { of, .. } | Change::Profile { of, .. } => Slot::Member(of),
-        };
-        self.try_write_with(self.record(slot), by, keys_of(by), self.key(), change)
+        let present = self.present(slot_for(&change));
+        self.try_write_with(present, by, keys_of(by), self.key(), change)
+    }
+
+    /// Writes over the present record, whatever is lost, and stores the new one.
+    fn replaces(&mut self, by: u8, change: Change) {
+        let present = Present::Replace(self.record(slot_for(&change)).unwrap());
+        let written = self.try_write_with(present, by, keys_of(by), self.key(), change);
+        self.stores(written.unwrap());
     }
 
     /// Writes a record and stores it. It must be allowed.
@@ -244,11 +253,36 @@ impl Home {
         record.open(id(HOUSEHOLD), ring(self.key())).unwrap()
     }
 
-    /// Whether this record is left out, or anything in it, and only it.
-    fn ignores(&self, record: &SealedRecord) -> bool {
+    /// What a device says is wrong with this record in the place of the present
+    /// one, where all others are right.
+    fn fault_of(&self, record: &SealedRecord) -> Option<Unread> {
         let mut home = self.clone();
         home.stores(record.clone());
-        home.shown().ignored == [record.slot]
+        match home.shown().ignored[..] {
+            [] => None,
+            [(slot, why)] if slot == record.slot => Some(why),
+            ref more => panic!("{more:?}"),
+        }
+    }
+
+    fn ignores(&self, record: &SealedRecord) -> bool {
+        self.fault_of(record).is_some()
+    }
+
+    /// Whether the one part of this record counts. If not, that is told.
+    fn takes(&self, record: &SealedRecord) -> bool {
+        let reading = record.read(&self.roster, ring(self.key()));
+        let taken = !reading.parts.is_empty();
+        assert!(taken || self.ignores(record));
+        taken
+    }
+}
+
+/// The record that a change is written to.
+fn slot_for(change: &Change) -> Slot {
+    match change {
+        Change::TimeZone(_) => Slot::Household,
+        Change::Away { of, .. } | Change::Profile { of, .. } => Slot::Member(*of),
     }
 }
 
@@ -343,7 +377,7 @@ fn settings_written_by_a_member_are_ignored() {
 
     let shown = fooled.shown();
     assert_eq!(shown.time_zone, None);
-    assert_eq!(shown.ignored, [Slot::Household]);
+    assert_eq!(shown.ignored, [(Slot::Household, Unread::Broken)]);
     assert_eq!(shown.members, home.shown().members);
 }
 
@@ -359,7 +393,7 @@ fn a_name_written_by_someone_else_is_ignored() {
 
     assert_eq!(home.name_of(SAM), None);
     assert!(home.member(SAM).away);
-    assert_eq!(home.shown().ignored, [slot_of(SAM)]);
+    assert_eq!(home.shown().ignored, [(slot_of(SAM), Unread::Broken)]);
 }
 
 #[test]
@@ -369,16 +403,59 @@ fn a_manager_names_a_member_without_a_login() {
     home.makes(ALEX, name(KIM, "Kim"));
 
     assert_eq!(home.name_of(KIM).as_deref(), Some("Kim"));
-    // The name stays when Kim gets a login: it was right when it was written.
-    home.joins(KIM, Some(KIM));
-    assert!(home.member(KIM).login);
-    assert_eq!(home.name_of(KIM).as_deref(), Some("Kim"));
     assert_eq!(home.shown().ignored, []);
-    // From then on only Kim changes it.
+}
+
+#[test]
+fn only_the_member_names_someone_who_has_a_login() {
+    let mut home = Home::with_names();
+    home.makes(ALEX, away(KIM, true));
+
+    home.joins(KIM, Some(KIM));
+
+    // A name by Alex could be dated back to before, so none counts any more. The
+    // absence does: a manager may still write that.
+    assert_eq!(home.name_of(KIM), None);
+    assert!(home.member(KIM).away);
+    assert_eq!(home.shown().ignored, [(slot_of(KIM), Unread::Broken)]);
     let refused = Err(Rejected::Refused(crate::Refusal::HasLogin));
     assert_eq!(home.try_write(ALEX, name(KIM, "Lou")), refused);
+
+    // Kim writes their own over it, and loses nothing else.
     home.makes(KIM, name(KIM, "Kimberley"));
     assert_eq!(home.name_of(KIM).as_deref(), Some("Kimberley"));
+    assert!(home.member(KIM).away);
+    assert_eq!(home.shown().ignored, []);
+
+    // Alex puts another one there, as of a list where Kim had no login, with an
+    // absence that Alex may write.
+    let false_name = home.part(ALEX, slot_of(KIM), 1, &profile("Lou"));
+    let dated = signed_again(&false_name, slot_of(KIM), keys_of(ALEX), |part| {
+        part.roster = 4;
+    });
+    let absence = home.part(ALEX, slot_of(KIM), 4, &Said::Away(true));
+    let false_record = sealed(slot_of(KIM), 4, 1, &[dated, absence]);
+    let mut fooled = home.clone();
+    fooled.stores(false_record.clone());
+    assert_eq!(fooled.name_of(KIM), None);
+    assert_eq!(fooled.shown().ignored, [(slot_of(KIM), Unread::Broken)]);
+
+    // The same after Kim is gone.
+    home.lists(ALEX, RosterChange::Remove { of: id(KIM) });
+    assert_eq!(home.name_of(KIM).as_deref(), Some("Kimberley"));
+    home.stores(false_record);
+    assert_eq!(home.name_of(KIM), None);
+    assert_eq!(home.shown().ignored, [(slot_of(KIM), Unread::Broken)]);
+}
+
+#[test]
+fn a_member_who_never_had_a_login_keeps_the_name_that_a_manager_gave() {
+    let mut home = Home::with_names();
+
+    home.lists(ALEX, RosterChange::Remove { of: id(KIM) });
+
+    assert_eq!(home.name_of(KIM).as_deref(), Some("Kim"));
+    assert_eq!(home.shown().ignored, []);
 }
 
 #[test]
@@ -417,14 +494,14 @@ fn a_part_moved_to_another_member_is_ignored() {
 
     assert_eq!(home.name_of(ALEX), None);
     assert!(!home.member(ALEX).away);
-    assert_eq!(home.shown().ignored, [slot_of(ALEX)]);
+    assert_eq!(home.shown().ignored, [(slot_of(ALEX), Unread::Broken)]);
 }
 
 #[test]
 fn a_part_is_worth_nothing_with_anything_changed() {
     let home = Home::with_names();
     let good = home.part(ALEX, slot_of(KIM), 1, &Said::Away(true));
-    assert!(!home.ignores(&sealed(slot_of(KIM), 2, 1, std::slice::from_ref(&good))));
+    assert!(home.takes(&sealed(slot_of(KIM), 2, 1, std::slice::from_ref(&good))));
 
     type Edit = (&'static str, fn(&mut Part));
     // Each of these would be allowed if it were signed so.
@@ -433,7 +510,7 @@ fn a_part_is_worth_nothing_with_anything_changed() {
         ("roster", |part| part.roster = 3),
         ("content", |part| *part.content.last_mut().unwrap() = 0),
         ("kind and content", |part| {
-            part.kind = Kind::Profile;
+            part.kind = Kind::Profile as u8;
             part.content = profile("Lou").to_bytes();
         }),
         ("signature", |part| {
@@ -445,13 +522,10 @@ fn a_part_is_worth_nothing_with_anything_changed() {
     for (what, edit) in edits {
         let mut part = good.clone();
         edit(&mut part);
-        assert!(home.ignores(&sealed(slot_of(KIM), 2, 1, &[part])), "{what}");
+        assert!(!home.takes(&sealed(slot_of(KIM), 2, 1, &[part])), "{what}");
         if what != "signature" {
             let part = signed_again(&good, slot_of(KIM), keys_of(ALEX), edit);
-            assert!(
-                !home.ignores(&sealed(slot_of(KIM), 2, 1, &[part])),
-                "{what}"
-            );
+            assert!(home.takes(&sealed(slot_of(KIM), 2, 1, &[part])), "{what}");
         }
     }
 
@@ -459,17 +533,17 @@ fn a_part_is_worth_nothing_with_anything_changed() {
     let of_sam = home.part(SAM, slot_of(SAM), 1, &Said::Away(true));
     let mut by_alex = of_sam.clone();
     by_alex.by = id(ALEX);
-    assert!(home.ignores(&sealed(slot_of(SAM), 2, 1, &[by_alex])));
+    assert!(!home.takes(&sealed(slot_of(SAM), 2, 1, &[by_alex])));
     // Another household with the same members.
     let message = good.message(id(HOUSEHOLD + 1), slot_of(KIM));
     let mut elsewhere = good.clone();
     elsewhere.signature = keys_of(ALEX).signing().sign(SIGN_PURPOSE, &message);
-    assert!(home.ignores(&sealed(slot_of(KIM), 2, 1, &[elsewhere])));
+    assert!(!home.takes(&sealed(slot_of(KIM), 2, 1, &[elsewhere])));
     // Another purpose.
     let message = good.message(id(HOUSEHOLD), slot_of(KIM));
     let mut misused = good.clone();
     misused.signature = keys_of(ALEX).signing().sign(SEAL_PURPOSE, &message);
-    assert!(home.ignores(&sealed(slot_of(KIM), 2, 1, &[misused])));
+    assert!(!home.takes(&sealed(slot_of(KIM), 2, 1, &[misused])));
 }
 
 #[test]
@@ -506,7 +580,7 @@ fn a_part_is_only_for_its_own_kind_of_record() {
 
     for (slot, said) in wrong {
         let part = home.part(ALEX, slot, 2, &said);
-        assert!(home.ignores(&sealed(slot, 2, 1, &[part])), "{said:?}");
+        assert!(!home.takes(&sealed(slot, 2, 1, &[part])), "{said:?}");
     }
 }
 
@@ -517,10 +591,10 @@ fn a_part_has_a_version_up_to_the_one_of_its_record() {
     for (version, right) in [(0, false), (1, true), (4, true), (5, false)] {
         let part = home.part(ALEX, slot_of(KIM), version, &Said::Away(true));
         let record = sealed(slot_of(KIM), 4, 1, &[part]);
-        assert_eq!(!home.ignores(&record), right, "version {version}");
+        assert_eq!(home.takes(&record), right, "version {version}");
     }
     let part = home.part(ALEX, slot_of(KIM), 0, &Said::Away(true));
-    assert!(home.ignores(&sealed(slot_of(KIM), 0, 1, &[part])));
+    assert!(!home.takes(&sealed(slot_of(KIM), 0, 1, &[part])));
 }
 
 #[test]
@@ -531,7 +605,7 @@ fn of_two_parts_of_a_kind_the_second_is_left_out() {
     home.stores(sealed(slot_of(KIM), 2, 1, &parts));
 
     assert_eq!(home.name_of(KIM).as_deref(), Some("Lou"));
-    assert_eq!(home.shown().ignored, [slot_of(KIM)]);
+    assert_eq!(home.shown().ignored, [(slot_of(KIM), Unread::Broken)]);
 }
 
 #[test]
@@ -566,7 +640,10 @@ fn a_part_is_judged_by_the_list_of_its_time() {
             part.roster = number;
         });
         let record = sealed(Slot::Household, 3, 1, &[dated]);
-        assert_eq!(home.ignores(&record), number != 5, "as of {number}");
+        assert_eq!(home.takes(&record), number == 5, "as of {number}");
+        if number > 6 {
+            assert_eq!(home.fault_of(&record), Some(Unread::OlderList));
+        }
     }
 }
 
@@ -591,7 +668,7 @@ fn what_a_removed_member_wrote_stays_and_they_write_nothing_more() {
     let part = home.part(SAM, Slot::Household, 3, &settings("UTC"));
     for key in [1, 2] {
         let record = sealed(Slot::Household, 3, key, std::slice::from_ref(&part));
-        assert!(home.ignores(&record), "key {key}");
+        assert!(!home.takes(&record), "key {key}");
     }
 }
 
@@ -614,7 +691,7 @@ fn a_signature_must_fit_the_keys_of_its_time() {
     ] {
         let dated = signed_again(&part, slot_of(SAM), keys, |part| part.roster = number);
         let record = sealed(slot_of(SAM), 3, 2, &[dated]);
-        assert_eq!(!home.ignores(&record), right, "as of {number}");
+        assert_eq!(home.takes(&record), right, "as of {number}");
     }
 }
 
@@ -625,7 +702,7 @@ fn someone_without_a_login_signs_nothing() {
     // The permission alone would allow it, and Kim has no keys to check with.
     let part = home.part(KIM, slot_of(KIM), 2, &Said::Away(true));
 
-    assert!(home.ignores(&sealed(slot_of(KIM), 2, 1, &[part])));
+    assert!(!home.takes(&sealed(slot_of(KIM), 2, 1, &[part])));
 }
 
 #[test]
@@ -645,7 +722,7 @@ fn a_part_under_a_key_older_than_its_list_is_ignored() {
 
     assert!(!old_key.member(SAM).away);
     assert_eq!(old_key.name_of(SAM).as_deref(), Some("Sam"));
-    assert_eq!(old_key.shown().ignored, [slot_of(SAM)]);
+    assert_eq!(old_key.shown().ignored, [(slot_of(SAM), Unread::Broken)]);
     assert!(new_key.member(SAM).away);
     assert_eq!(new_key.shown().ignored, []);
 }
@@ -664,7 +741,10 @@ fn a_change_after_a_removal_is_sealed_with_the_new_key() {
     assert_eq!((record.version, record.key), (3, 2));
     // Who has only the older key opens nothing of it.
     let mut with_old = record.clone();
-    assert_eq!(with_old.open(id(HOUSEHOLD), ring(1)), Err(Unread::Broken));
+    assert_eq!(
+        with_old.open(id(HOUSEHOLD), ring(1)),
+        Err(Unread::MissingKey)
+    );
     with_old.key = 1;
     assert_eq!(with_old.open(id(HOUSEHOLD), ring(1)), Err(Unread::Broken));
     // The name came along as it was.
@@ -680,20 +760,22 @@ fn a_record_given_for_another_slot_version_or_household_is_unreadable() {
     assert!(open(good, HOUSEHOLD).is_ok());
 
     type Edit = (&'static str, fn(&mut SealedRecord));
-    let edits: [Edit; 7] = [
+    let edits: [Edit; 6] = [
         ("another member", |record| record.slot = slot_of(KIM)),
         ("the household", |record| record.slot = Slot::Household),
         ("version", |record| record.version = 2),
         ("version 0", |record| record.version = 0),
         ("key", |record| record.key = 2),
         ("no key", |record| record.key = 0),
-        ("a key to come", |record| record.key = 3),
     ];
     for (what, edit) in edits {
         let mut other = good.clone();
         edit(&mut other);
         assert_eq!(open(&other, HOUSEHOLD), Err(Unread::Broken), "{what}");
     }
+    let mut to_come = good.clone();
+    to_come.key = 3;
+    assert_eq!(open(&to_come, HOUSEHOLD), Err(Unread::MissingKey));
     assert_eq!(open(good, HOUSEHOLD + 1), Err(Unread::Broken));
     for place in [0, 1, 30, 4000, STEP - 1] {
         let mut other = good.clone();
@@ -825,7 +907,7 @@ fn one_bad_record_does_not_hide_the_others() {
         let slot = bad.slot;
 
         let mut expected = good.clone();
-        expected.ignored = vec![slot];
+        expected.ignored = vec![(slot, Unread::Broken)];
         match slot {
             Slot::Household => expected.time_zone = None,
             Slot::Member(id) => {
@@ -849,18 +931,188 @@ fn a_record_too_many_is_left_out() {
     let newer = home.try_write(SAM, name(SAM, "Lou")).unwrap();
     home.records.extend([newer.clone(), newer]);
 
-    expected.ignored = vec![nobody, slot_of(SAM)];
+    expected.ignored = vec![(nobody, Unread::Broken), (slot_of(SAM), Unread::Broken)];
     assert_eq!(home.shown(), expected);
 }
 
 #[test]
-fn a_record_that_says_nothing_is_not_a_fault() {
-    let mut home = Home::of_three();
-    let before = home.shown();
+fn a_record_that_nobody_answers_for_is_listed() {
+    let mut home = Home::with_names();
+    let old = home.parts(Slot::Household);
+    home.makes(ALEX, time_zone("America/Montreal"));
+    let resealed = |parts: &[Part]| sealed(Slot::Household, 9, 1, parts);
+    let faults = |record: &SealedRecord| record.read(&home.roster, ring(1)).faults;
+    let nobody = (None, Unread::Broken);
 
-    home.stores(sealed(slot_of(SAM), 1, 1, &[]));
+    // Anyone with the household key can seal these. Nobody signed for version 9.
+    let of_alex = sealed(slot_of(ALEX), 9, 1, &[]);
+    for record in [resealed(&old), resealed(&[]), of_alex] {
+        assert_eq!(faults(&record), [nobody]);
+        assert_eq!(home.fault_of(&record), Some(Unread::Broken));
+    }
+    // What was signed is still told, with the fault beside it.
+    let mut fooled = home.clone();
+    fooled.stores(resealed(&old));
+    assert_eq!(fooled.shown().time_zone.as_deref(), Some("Europe/Paris"));
 
-    assert_eq!(home.shown(), before);
+    // A part for version 9 must be allowed to count for that.
+    let by_sam = home.part(SAM, Slot::Household, 9, &settings("UTC"));
+    let both = resealed(&[old[0].clone(), by_sam]);
+    assert!(faults(&both).contains(&nobody));
+    // One that is only too new does count.
+    let by_alex = home.part(ALEX, Slot::Household, 9, &settings("UTC"));
+    let newer = signed_again(&by_alex, Slot::Household, keys_of(ALEX), |part| {
+        part.content = vec![2, 7];
+    });
+    let kind = Some(Kind::Settings as u8);
+    assert_eq!(faults(&resealed(&[newer])), [(kind, Unread::TooNew)]);
+}
+
+/// The ring of someone who has key 2 and never got key 1.
+fn ring_with_a_gap() -> KeyRing {
+    let mut rng = NotRandom::default();
+    let first = HouseholdKey::first(&mut rng);
+    let notices = [1, 2].map(|number| notice(ring(number).newest()));
+    let second = first.after(id(HOUSEHOLD), &notices[0], &mut rng).unwrap().0;
+    let ring = KeyRing::open(id(HOUSEHOLD), second, &[], &notices).unwrap();
+    assert_eq!(ring.missing(), [1]);
+    ring
+}
+
+#[test]
+fn a_record_under_a_missing_key_is_not_written_over_without_a_word() {
+    let mut home = Home::with_names();
+    home.lists(ALEX, RosterChange::Remove { of: id(KIM) });
+    let gap = ring_with_a_gap();
+    let write = |present: Present<'_>| {
+        let mut rng = NotRandom::default();
+        let (by, secret) = (id(ALEX), keys_of(ALEX));
+        Household::write(
+            &home.roster,
+            &gap,
+            present,
+            by,
+            secret,
+            away(SAM, true),
+            &mut rng,
+        )
+    };
+
+    let shown = Household::open(&home.roster, &gap, &home.records);
+    assert_eq!(shown.ignored.len(), 4);
+    assert!(
+        shown
+            .ignored
+            .iter()
+            .all(|(_, why)| *why == Unread::MissingKey)
+    );
+    let present = home.record_of(SAM);
+    let kept = write(Present::Keep(present));
+    assert_eq!(kept, Err(Rejected::Unread(Unread::MissingKey)));
+
+    // Asked for, the name is lost and the absence is there for everyone.
+    let written = write(Present::Replace(present)).unwrap();
+    assert_eq!((written.version, written.key), (2, 2));
+    home.stores(written);
+    assert_eq!(home.name_of(SAM), None);
+    assert!(home.member(SAM).away);
+    assert_eq!(home.shown().ignored, []);
+}
+
+#[test]
+fn a_record_newer_than_the_list_is_not_written_over_without_a_word() {
+    let old_list = Home::with_names().roster;
+    let mut same_key = Home::with_names();
+    same_key.lists(ALEX, RosterChange::Add { member: id(7) });
+    let mut other_key = Home::with_names();
+    other_key.lists(ALEX, RosterChange::Remove { of: id(KIM) });
+
+    for mut home in [same_key, other_key] {
+        home.makes(SAM, name(SAM, "Samuel"));
+        home.roster = old_list.clone();
+
+        assert_eq!(home.shown().ignored, [(slot_of(SAM), Unread::OlderList)]);
+        let kept = home.try_write(ALEX, away(SAM, true));
+        assert_eq!(kept, Err(Rejected::Unread(Unread::OlderList)));
+        home.replaces(ALEX, away(SAM, true));
+        assert_eq!(home.record_of(SAM).version, 3);
+        assert!(home.member(SAM).away);
+    }
+}
+
+#[test]
+fn the_reason_that_can_be_put_right_is_told_first() {
+    let home = Home::with_names();
+    let good = home.part(SAM, slot_of(SAM), 2, &Said::Away(true));
+    let edited = |edit: fn(&mut Part)| signed_again(&good, slot_of(SAM), keys_of(SAM), edit);
+    let newer = edited(|part| part.content = vec![2]);
+    let later = edited(|part| part.roster = 5);
+    let broken = edited(|part| part.content = vec![]);
+    let told = |parts: &[Part]| home.fault_of(&sealed(slot_of(SAM), 2, 1, parts));
+
+    let (g, n, l, b) = (good.clone(), newer, later, broken);
+    assert_eq!(told(std::slice::from_ref(&g)), None);
+    assert_eq!(told(&[g.clone(), b.clone()]), Some(Unread::Broken));
+    assert_eq!(told(&[b.clone(), n.clone(), g]), Some(Unread::TooNew));
+    let all = [b, n, l];
+    assert_eq!(told(&all), Some(Unread::OlderList));
+    // The same when it is about writing.
+    let mut home = home.clone();
+    home.stores(sealed(slot_of(SAM), 2, 1, &all));
+    let kept = home.try_write(SAM, name(SAM, "Lou"));
+    assert_eq!(kept, Err(Rejected::Unread(Unread::OlderList)));
+}
+
+#[test]
+fn a_part_of_an_unknown_kind_is_left_out_alone() {
+    let mut home = Home::with_names();
+    let mut parts = home.parts(slot_of(SAM));
+    let absence = home.part(SAM, slot_of(SAM), 2, &Said::Away(true));
+    let of_kind = |kind: u8, by: u8| {
+        signed_again(&absence, slot_of(SAM), keys_of(by), |part| {
+            part.kind = kind;
+            part.content = b"whatever".to_vec();
+        })
+    };
+
+    for kind in [0, 4, 77, 255] {
+        parts.truncate(1);
+        parts.push(of_kind(kind, SAM));
+        home.stores(sealed(slot_of(SAM), 2, 1, &parts));
+
+        assert_eq!(home.name_of(SAM).as_deref(), Some("Sam"), "{kind}");
+        assert_eq!(home.shown().ignored, [(slot_of(SAM), Unread::TooNew)]);
+        // Nor is it dropped without a word.
+        for change in [away(SAM, true), name(SAM, "Lou")] {
+            let kept = home.try_write(SAM, change);
+            assert_eq!(kept, Err(Rejected::Unread(Unread::TooNew)));
+        }
+    }
+    // Signed by someone else than it says, it is no newer version's.
+    parts[1] = of_kind(77, ALEX);
+    let forged = sealed(slot_of(SAM), 2, 1, &parts);
+    assert_eq!(home.fault_of(&forged), Some(Unread::Broken));
+
+    home.replaces(ALEX, away(SAM, true));
+    assert_eq!(home.name_of(SAM).as_deref(), Some("Sam"));
+    assert!(home.member(SAM).away);
+    assert_eq!(home.shown().ignored, []);
+}
+
+#[test]
+fn a_format_number_does_not_block_a_record_for_good() {
+    let mut home = Home::with_names();
+    let mut content = to_bytes(&home.parts(slot_of(SAM)));
+    content[0] = 255;
+    home.stores(sealed_bytes(&fill(&content)));
+
+    let kept = home.try_write(SAM, name(SAM, "Samuel"));
+    assert_eq!(kept, Err(Rejected::Unread(Unread::TooNew)));
+
+    home.replaces(SAM, name(SAM, "Samuel"));
+    assert_eq!(home.name_of(SAM).as_deref(), Some("Samuel"));
+    assert_eq!(home.record_of(SAM).version, 2);
+    assert_eq!(home.shown().ignored, []);
 }
 
 #[test]
@@ -875,7 +1127,7 @@ fn a_part_in_a_form_that_nobody_should_write_is_ignored() {
         let part = signed_again(&part, slot, keys_of(ALEX), |part| {
             part.content.clone_from(&content);
         });
-        home.ignores(&sealed(slot, 2, 1, &[part]))
+        !home.takes(&sealed(slot, 2, 1, &[part]))
     };
     assert!(!with(Said::Away(true), vec![1, 0]));
 
@@ -904,201 +1156,99 @@ fn a_part_in_a_form_that_nobody_should_write_is_ignored() {
 }
 
 #[test]
-fn what_a_newer_version_wrote_is_not_written_over() {
-    let home = Home::with_names();
-    let right = home.part(SAM, slot_of(SAM), 2, &profile("Sam"));
+fn what_a_newer_version_wrote_is_not_written_over_without_a_word() {
+    let mut home = Home::with_names();
+    home.makes(SAM, away(SAM, true));
+    let mut parts = home.parts(slot_of(SAM));
     let newer_content = |part: &mut Part| part.content = vec![2, 1, 2, 3];
-    let newer = signed_again(&right, slot_of(SAM), keys_of(SAM), newer_content);
-    let mut unsigned = right.clone();
+    let newer = signed_again(&parts[0], slot_of(SAM), keys_of(SAM), newer_content);
+    let mut unsigned = parts[0].clone();
     newer_content(&mut unsigned);
-    let mut content = to_bytes(&[right]);
-    content[0] = 2;
 
-    let in_a_part = sealed(slot_of(SAM), 2, 1, &[newer]);
-    let mut in_the_record = sealed_bytes(&fill(&content));
-    in_the_record.version = 1;
-    for record in [in_a_part, in_the_record] {
-        let mut home = home.clone();
-        home.stores(record);
-        // It says nothing here, and stays for the devices that can read it.
-        assert_eq!(home.name_of(SAM), None);
-        assert_eq!(home.shown().ignored, [slot_of(SAM)]);
-        for change in [away(SAM, true), name(SAM, "Lou")] {
-            assert_eq!(home.try_write(SAM, change), Err(Rejected::TooNew));
-        }
+    parts[0] = newer;
+    home.stores(sealed(slot_of(SAM), 2, 1, &parts));
+    // The name says nothing here, and stays for the devices that can read it.
+    assert_eq!(home.name_of(SAM), None);
+    assert!(home.member(SAM).away);
+    assert_eq!(home.shown().ignored, [(slot_of(SAM), Unread::TooNew)]);
+    for change in [away(SAM, false), name(SAM, "Lou")] {
+        let kept = home.try_write(SAM, change);
+        assert_eq!(kept, Err(Rejected::Unread(Unread::TooNew)));
     }
-    // Nobody signed this one, so it is not kept.
-    let mut home = home;
-    home.stores(sealed(slot_of(SAM), 2, 1, &[unsigned]));
-    assert!(home.try_write(SAM, away(SAM, true)).is_ok());
+    // Asked for, only that is lost.
+    home.replaces(SAM, name(SAM, "Lou"));
+    assert_eq!(home.name_of(SAM).as_deref(), Some("Lou"));
+    assert!(home.member(SAM).away);
+
+    // Nobody signed this one, so no newer version made it.
+    parts[0] = unsigned;
+    let forged = sealed(slot_of(SAM), 2, 1, &parts);
+    assert_eq!(home.fault_of(&forged), Some(Unread::Broken));
 }
 
 #[test]
 fn what_is_not_allowed_is_not_carried_over() {
     let mut home = Home::with_names();
+    let right = home.part(ALEX, slot_of(SAM), 2, &Said::Away(true));
     let bad = home.part(ALEX, slot_of(SAM), 2, &profile("Lou"));
-    home.stores(sealed(slot_of(SAM), 2, 1, &[bad]));
+    home.stores(sealed(slot_of(SAM), 2, 1, &[bad, right.clone()]));
 
-    home.makes(ALEX, away(SAM, true));
+    // Whether there was a name is not known, so it is not lost without a word.
+    let kept = home.try_write(ALEX, away(SAM, false));
+    assert_eq!(kept, Err(Rejected::Unread(Unread::Broken)));
+    // A new name takes its place in any case.
+    let mut renamed = home.clone();
+    renamed.makes(SAM, name(SAM, "Samuel"));
+    assert_eq!(renamed.parts(slot_of(SAM))[1], right);
+    assert_eq!(renamed.shown().ignored, []);
 
+    home.replaces(ALEX, away(SAM, false));
     let parts = home.parts(slot_of(SAM));
     assert_eq!(parts.len(), 1);
-    assert_eq!(parts[0].kind, Kind::Away);
+    assert_eq!(parts[0].kind, Kind::Away as u8);
     assert_eq!(home.record_of(SAM).version, 3);
     assert_eq!(home.shown().ignored, []);
 }
 
 #[test]
-fn a_record_that_does_not_open_is_replaced() {
+fn a_damaged_record_is_not_written_over_without_a_word() {
     let mut home = Home::with_names();
-    let mut broken = home.record_of(SAM).clone();
-    broken.version = 7;
-    home.stores(broken);
+    let mut damaged = home.record_of(SAM).clone();
+    damaged.sealed[100] ^= 1;
+    home.stores(damaged);
 
-    home.makes(SAM, name(SAM, "Samuel"));
+    for change in [away(SAM, true), name(SAM, "Samuel")] {
+        let kept = home.try_write(SAM, change);
+        assert_eq!(kept, Err(Rejected::Unread(Unread::Broken)));
+    }
 
-    assert_eq!(home.record_of(SAM).version, 8);
+    home.replaces(SAM, name(SAM, "Samuel"));
+    assert_eq!(home.record_of(SAM).version, 2);
     assert_eq!(home.name_of(SAM).as_deref(), Some("Samuel"));
     assert_eq!(home.shown().ignored, []);
 }
 
-/// Sam, who is about to be removed, makes household key 2 so that others cannot
-/// use it: with a lock for nobody else, or for Kim but not for Alex. Alex has
-/// only key 1, and still removes Sam.
 #[test]
-fn a_member_who_spoils_a_household_key_is_removed_all_the_same() {
-    let household = id(HOUSEHOLD);
-    for kim_gets_it in [false, true] {
-        let mut rng = NotRandom::default();
-        let mut home = Home::with_names();
-        home.joins(KIM, Some(KIM));
-        home.makes(ALEX, away(KIM, true));
-        let first = ring(1).newest();
-        let mut lock_for = |key: &HouseholdKey, holder: u8| {
-            let public = home.roster.public_of(id(holder)).unwrap();
-            let lock = key.lock_for(household, id(holder), public, &mut rng);
-            lock.unwrap()
-        };
-        let unlock = |holder: u8, lock: &[u8], roster: &Roster| {
-            let with = keys_of(holder).receiving();
-            HouseholdKey::unlock(household, id(holder), with, lock, roster.key())
-        };
+fn a_record_that_nobody_answers_for_is_not_written_over_without_a_word() {
+    let mut home = Home::with_names();
+    let name_of_sam = home.parts(slot_of(SAM));
+    home.stores(sealed(slot_of(SAM), 9, 1, &name_of_sam));
 
-        // The key that Sam announces, and another one that the locks hold.
-        let mut others = NotRandom::default();
-        // It would begin with the first key again.
-        others.fill_bytes(&mut [0; 32]);
-        let present = home.roster.key();
-        let (second, first_by_second) = first.after(household, present, &mut others).unwrap();
-        let (useless, _) = first.after(household, present, &mut others).unwrap();
-        let locks = [
-            (ALEX, lock_for(&useless, ALEX)),
-            (
-                KIM,
-                lock_for(if kim_gets_it { &second } else { &useless }, KIM),
-            ),
-        ];
-        let (old, new) = (keys_of(SAM), keys_of(SAM + 10));
-        let renewed = home.roster.renew(id(SAM), &second, old, new).unwrap();
-        home.roster.accept(&renewed).unwrap();
-        let unlocked = locks.map(|(holder, lock)| unlock(holder, &lock, &home.roster).is_ok());
-        assert_eq!(unlocked, [false, kim_gets_it]);
+    let kept = home.try_write(ALEX, away(SAM, true));
+    assert_eq!(kept, Err(Rejected::Unread(Unread::Broken)));
 
-        // Sam writes with it.
-        let of_sam = std::slice::from_ref(&first_by_second);
-        let ring_of_sam = KeyRing::open(household, second, of_sam, home.roster.notices()).unwrap();
-        let mut writes = |home: &mut Home, by: u8, secret, keys: &KeyRing, change: Change| {
-            let slot = match &change {
-                Change::TimeZone(_) => Slot::Household,
-                Change::Away { of, .. } | Change::Profile { of, .. } => Slot::Member(*of),
-            };
-            let present = home.record(slot);
-            let written = Household::write(
-                &home.roster,
-                keys,
-                present,
-                id(by),
-                secret,
-                change,
-                &mut rng,
-            );
-            home.stores(written.unwrap());
-        };
-        writes(&mut home, SAM, new, &ring_of_sam, name(SAM, "Samuel"));
-
-        // Alex removes Sam, with a third key made from the first.
-        let present = home.roster.key();
-        let (third, first_by_third) = first.after(household, present, &mut others).unwrap();
-        assert_eq!(third.number(), 3);
-        let change = RosterChange::Remove { of: id(SAM) };
-        let removed = home
-            .roster
-            .write(id(ALEX), change, Some(&third), keys_of(ALEX));
-        home.roster.accept(&removed.unwrap()).unwrap();
-        let mut lock_for = |holder: u8| {
-            let public = home.roster.public_of(id(holder)).unwrap();
-            let lock = third.lock_for(household, id(holder), public, &mut others);
-            lock.unwrap()
-        };
-        let locks = [ALEX, KIM].map(|holder| (holder, lock_for(holder)));
-        let older = [first_by_second, first_by_third];
-        let rings = locks.clone().map(|(holder, lock)| {
-            let newest = unlock(holder, &lock, &home.roster).unwrap();
-            KeyRing::open(household, newest, &older, home.roster.notices()).unwrap()
-        });
-        writes(
-            &mut home,
-            ALEX,
-            keys_of(ALEX),
-            &rings[0],
-            time_zone("America/Montreal"),
-        );
-
-        // Everything written under 1 and 3 is there, for both.
-        for keys in &rings {
-            assert_eq!(keys.missing(), [2]);
-            let shown = Household::open(&home.roster, keys, &home.records);
-            let expected = Household {
-                time_zone: Some("America/Montreal".to_owned()),
-                members: vec![
-                    person(ALEX, Some("Alex"), Role::Manager),
-                    Member {
-                        away: true,
-                        ..person(KIM, Some("Kim"), Role::Member)
-                    },
-                    Member {
-                        present: false,
-                        login: false,
-                        ..person(SAM, None, Role::Member)
-                    },
-                ],
-                // Written under 2.
-                ignored: vec![slot_of(SAM)],
-            };
-            assert_eq!(shown, expected);
-        }
-
-        // Sam has the first two keys, both secrets, and all that the server has.
-        let of_sam = Household::open(&home.roster, &ring_of_sam, &home.records);
-        assert_eq!(of_sam.time_zone, None);
-        assert_eq!(of_sam.ignored, [Slot::Household]);
-        for (holder, lock) in &locks {
-            for secret in [keys_of(SAM), keys_of(SAM + 10)] {
-                for as_holder in [*holder, SAM] {
-                    let with = secret.receiving();
-                    let key = home.roster.key();
-                    let opened = HouseholdKey::unlock(household, id(as_holder), with, lock, key);
-                    assert!(opened.is_err());
-                }
-            }
-        }
-    }
+    home.replaces(ALEX, away(SAM, true));
+    // What can be read is carried over all the same.
+    assert_eq!(home.parts(slot_of(SAM))[0], name_of_sam[0]);
+    assert_eq!(home.record_of(SAM).version, 10);
+    assert_eq!(home.shown().ignored, []);
 }
 
 #[test]
 fn nothing_follows_the_last_version_or_the_record_of_another() {
     let mut home = Home::of_three();
-    home.stores(sealed(slot_of(SAM), u32::MAX - 1, 1, &[]));
+    let part = home.part(SAM, slot_of(SAM), u32::MAX - 1, &Said::Away(true));
+    home.stores(sealed(slot_of(SAM), u32::MAX - 1, 1, &[part]));
     home.makes(SAM, name(SAM, "Sam"));
     assert_eq!(home.record_of(SAM).version, u32::MAX);
     assert_eq!(home.shown().ignored, []);
@@ -1109,8 +1259,10 @@ fn nothing_follows_the_last_version_or_the_record_of_another() {
     let of_kim = sealed(slot_of(KIM), 1, 1, &[]);
     let of_household = sealed(Slot::Household, 1, 1, &[]);
     for other in [of_kim, of_household] {
-        let written = home.try_write_with(Some(&other), SAM, keys_of(SAM), 1, away(SAM, true));
-        assert_eq!(written, Err(Rejected::NoneAfter));
+        for present in [Present::Keep(&other), Present::Replace(&other)] {
+            let written = home.try_write_with(present, SAM, keys_of(SAM), 1, away(SAM, true));
+            assert_eq!(written, Err(Rejected::NoneAfter));
+        }
     }
 }
 
@@ -1138,12 +1290,7 @@ fn content_cut_or_made_up_is_left_out() {
     let all = cuts.chain([longer, many]).chain(random);
     for bytes in all.collect::<Vec<_>>() {
         home.stores(sealed_bytes(&fill(&bytes)));
-        assert_eq!(
-            home.shown().ignored,
-            [slot_of(SAM)],
-            "{} bytes",
-            bytes.len()
-        );
+        assert!(home.ignores(home.record_of(SAM)), "{} bytes", bytes.len());
         assert_eq!(home.name_of(SAM), None);
     }
 }

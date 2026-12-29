@@ -18,7 +18,7 @@ mod vectors;
 #[cfg(feature = "wasm")]
 mod wasm;
 
-pub use household::{Change, Household, Member, Rejected};
+pub use household::{Change, Household, Member, Present, Rejected};
 pub use id::{Id, NotAnId};
 pub use permission::{Action, Person, Refusal, Role, may};
 pub use record::Profile;

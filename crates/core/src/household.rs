@@ -5,7 +5,7 @@
 use rand_core::CryptoRng;
 
 use crate::keys::{KeyRing, MemberSecret};
-use crate::record::{Part, Profile, Said, SealedRecord, Settings, Slot};
+use crate::record::{Part, Profile, Reading, Said, SealedRecord, Settings, Slot, Unread};
 use crate::roster::Roster;
 use crate::{Action, Id, Refusal, Role, may};
 
@@ -29,9 +29,9 @@ pub struct Household {
     pub time_zone: Option<String>,
     /// Everyone who was ever here, in the order of the list.
     pub members: Vec<Member>,
-    /// The records of which something was left out, or everything: it does not
-    /// open, or its author was not allowed to write it.
-    pub ignored: Vec<Slot>,
+    /// The records of which something was left out, or everything, or that nobody
+    /// answers for, and why.
+    pub ignored: Vec<(Slot, Unread)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,12 +52,24 @@ pub enum Rejected {
     BadName,
     /// The secret or the household key is not the present one of the list.
     WrongKeys,
-    /// A newer version of these rules wrote the present record: to write over it
-    /// would lose what this one cannot read.
-    TooNew,
+    /// Something in the present record cannot be taken over, and the caller did not
+    /// say that it may be lost.
+    Unread(Unread),
     /// No record can follow the present one: it is another one's, or has the last
     /// version there is.
     NoneAfter,
+}
+
+/// What stands where a record is written.
+#[derive(Clone, Copy, Debug)]
+pub enum Present<'a> {
+    None,
+    /// Everything in it is kept, or nothing is written. A part that is worth
+    /// nothing is no loss if the change takes its place.
+    Keep(&'a SealedRecord),
+    /// Whatever cannot be taken over is lost, for good. Only for someone who was
+    /// told so and wants it.
+    Replace(&'a SealedRecord),
 }
 
 impl Household {
@@ -72,26 +84,32 @@ impl Household {
         let mut seen = Vec::new();
         for record in records {
             let slot = record.slot;
-            let expected = household.has(slot) && !seen.contains(&slot);
+            let fault = if seen.contains(&slot) {
+                Some(Unread::Broken)
+            } else {
+                household.take(record, roster, keys)
+            };
             seen.push(slot);
-            let complete = expected && household.take(record, roster, keys);
-            if !complete && !household.ignored.contains(&slot) {
-                household.ignored.push(slot);
+            // One reason for each record.
+            let listed = household
+                .ignored
+                .iter()
+                .any(|(ignored, _)| *ignored == slot);
+            if let Some(why) = fault
+                && !listed
+            {
+                household.ignored.push((slot, why));
             }
         }
         household
     }
 
-    /// The record that makes this change, for the caller to send. `present` is
-    /// the one that it replaces, if there is one: what the change does not touch
-    /// stays as it is, signed by who wrote it.
-    ///
-    /// The list and the present record must come from the same answer of the
-    /// server: what an older list does not know is left out, and lost.
+    /// The record that makes this change, for the caller to send. What it does not
+    /// touch in the present record stays as it is, signed by who wrote it.
     pub fn write(
         roster: &Roster,
         keys: &KeyRing,
-        present: Option<&SealedRecord>,
+        present: Present<'_>,
         by: Id,
         secret: &MemberSecret,
         change: Change,
@@ -111,13 +129,19 @@ impl Household {
         said.check()?;
         let version = next_version(slot, present).ok_or(Rejected::NoneAfter)?;
 
-        let before = present.map(|record| record.read(roster, keys));
-        let before = before.unwrap_or_default();
-        if before.too_new {
-            return Err(Rejected::TooNew);
-        }
+        let before = match present {
+            Present::None => Reading::default(),
+            Present::Replace(record) => record.read(roster, keys),
+            Present::Keep(record) => {
+                let before = record.read(roster, keys);
+                if let Some(why) = before.loss(said.kind()) {
+                    return Err(Rejected::Unread(why));
+                }
+                before
+            }
+        };
         let mut parts: Vec<Part> = before.parts.into_iter().map(|(part, _)| part).collect();
-        parts.retain(|part| part.kind != said.kind());
+        parts.retain(|part| part.kind != said.kind() as u8);
         parts.push(Part::sign(&said, slot, version, by, secret, roster));
         parts.sort_unstable_by_key(|part| part.kind);
         let household = roster.household();
@@ -126,17 +150,11 @@ impl Household {
         ))
     }
 
-    /// Whether there can be such a record here.
-    fn has(&self, slot: Slot) -> bool {
-        match slot {
-            Slot::Household => true,
-            Slot::Member(id) => self.members.iter().any(|member| member.id == id),
-        }
-    }
-
-    /// Takes over what the record says, and tells whether that was all of it.
-    fn take(&mut self, record: &SealedRecord, roster: &Roster, keys: &KeyRing) -> bool {
+    /// Takes over what the record says, and tells what is wrong with it. About
+    /// someone who is not in the list nothing is right.
+    fn take(&mut self, record: &SealedRecord, roster: &Roster, keys: &KeyRing) -> Option<Unread> {
         let reading = record.read(roster, keys);
+        let fault = reading.fault();
         for (_, said) in reading.parts {
             match (record.slot, said) {
                 (Slot::Household, Said::Settings(settings)) => {
@@ -146,7 +164,7 @@ impl Household {
                 (Slot::Household, _) => {}
             }
         }
-        !reading.incomplete
+        fault
     }
 
     fn update(&mut self, of: Id, said: Said) {
@@ -202,11 +220,13 @@ fn action(change: &Change) -> Action {
 }
 
 /// The version of the record that follows `present`.
-fn next_version(slot: Slot, present: Option<&SealedRecord>) -> Option<u32> {
+fn next_version(slot: Slot, present: Present<'_>) -> Option<u32> {
     match present {
-        None => Some(1),
-        Some(present) if present.slot == slot => present.version.checked_add(1),
-        Some(_) => None,
+        Present::None => Some(1),
+        Present::Keep(record) | Present::Replace(record) if record.slot == slot => {
+            record.version.checked_add(1)
+        }
+        Present::Keep(_) | Present::Replace(_) => None,
     }
 }
 
@@ -417,8 +437,12 @@ mod tests {
             "山田 太郎",
             "عمر",
             "नेहा",
-            // The joiner at the end is how some still write Malayalam.
-            "അവന്\u{200d}",
+            // Persian joins and separates letters with these.
+            "علی\u{200c}رضا",
+            "ക്\u{200d}ഷ",
+            // Four marks on one letter, and a key cap.
+            "e\u{323}\u{302}\u{301}\u{308}e\u{301}",
+            "1\u{fe0f}\u{20e3}",
             family,
             // A heart in colour, and a character in a chosen shape.
             "Lou ❤\u{fe0f}",
@@ -452,6 +476,26 @@ mod tests {
             "\u{fe0f}Sam",
             "\u{e0100}",
             "\u{180b}Sam",
+            "\u{200c}Sam",
+            // Nor is there anything after these to join.
+            "Sam\u{200c}",
+            "Sam\u{200d}",
+            "Sam\u{200d}\u{fe0f}",
+            // A space at the end that hides behind them, or a wide one inside.
+            "Sam \u{200d}",
+            "Sam \u{fe0f}",
+            "Sam  Lou",
+            "Sam\u{a0}\u{3000}Lou",
+            "Sam \u{200d} Lou",
+            // Marks with nothing to stand on, or in a tower.
+            "\u{301}",
+            "\u{301}Sam",
+            "\u{1ab0}Sam",
+            "\u{1dc0}Sam",
+            "\u{20dd}",
+            "\u{fe20}Sam",
+            "Sa\u{336}\u{336}\u{336}\u{336}\u{336}m",
+            "Sa\u{36f}\u{1aff}\u{200d}\u{1dff}\u{20ff}\u{fe2f}m",
         ];
         for bad in whole {
             rejected(&home, SAM, name(SAM, bad), Rejected::BadName);
@@ -489,7 +533,6 @@ mod tests {
             '\u{17b5}',
             '\u{180e}',
             '\u{200b}',
-            '\u{200c}',
             '\u{2060}',
             '\u{2064}',
             '\u{206a}',
@@ -505,6 +548,20 @@ mod tests {
             '\u{e0001}',
             '\u{e0041}',
             '\u{e007f}',
+            '\u{1d159}',
+            '\u{13430}',
+            '\u{1345f}',
+            // What stands for something else, or for nothing at all.
+            '\u{fffc}',
+            '\u{e000}',
+            '\u{f8ff}',
+            '\u{f0000}',
+            '\u{10fffd}',
+            '\u{fdd0}',
+            '\u{fdef}',
+            '\u{fffe}',
+            '\u{ffff}',
+            '\u{1ffff}',
         ];
         for bad in inside {
             for text in [
@@ -522,7 +579,7 @@ mod tests {
         let mut home = Home::with_names();
         let change = || away(SAM, true);
         let write = |home: &Home, secret, key| {
-            let present = home.record(slot_of(SAM));
+            let present = home.present(slot_of(SAM));
             home.try_write_with(present, SAM, secret, key, change())
         };
         assert!(write(&home, keys_of(SAM), 1).is_ok());

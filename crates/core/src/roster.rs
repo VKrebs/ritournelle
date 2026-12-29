@@ -380,6 +380,13 @@ impl Roster {
         removed.map(|member| member.id).collect()
     }
 
+    /// A member as they are now, or as they were just before their removal.
+    pub fn last_of(&self, id: Id) -> Option<Person> {
+        let member = self.members.iter().find(|member| member.id == id)?;
+        let last = member.removed.map_or(self.number, |removed| removed - 1);
+        member.at(last)
+    }
+
     /// The keys of a present member with a login.
     pub fn public_of(&self, id: Id) -> Option<&Public> {
         self.now().public_of(id)
