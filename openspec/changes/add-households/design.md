@@ -41,7 +41,7 @@ The server stores household content it cannot read. This has to come before the 
 
 **List of members:** a list of signed changes from the founding of the household on: who was added, invited, joined, given a role or removed, with public keys. Each names the one before it by fingerprint. It is signed but not sealed, since it holds only what the server may know, so the server and every device check it with the same code. Links and locked member keys carry the fingerprint of the first change, so that nobody can be shown another household.
 
-**When the household key changes:** whenever someone, or a link, must no longer open what comes next: a removal, a renewal of keys, a cancelled or used invitation, a manager who becomes a plain member. The new key seals every older key that its author has, so that nobody can cut the household off from what it wrote. The end of an invitation is signed, so that devices stop locking keys to it.
+**When the household key changes:** whenever someone, or a link, must no longer open what comes next: a removal, a renewal of keys, a cancelled or used invitation, a manager who becomes a plain member. With the new key come the older ones that its author has, sealed so that whoever holds the newest key can read everything: nobody can cut the household off from what it wrote. The end of an invitation is signed, so that devices stop locking keys to it.
 
 **What a device keeps, and what the pages must do:**
 - Keep the checked list. Take a new one only if it goes on from there; otherwise stop and warn.

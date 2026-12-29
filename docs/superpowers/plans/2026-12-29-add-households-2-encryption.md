@@ -56,7 +56,7 @@
 
 | Decision | Why | Instead of |
 |---|---|---|
-| Each new household key seals every older one that its author has | One false link in a chain made everything older unreadable, on an honest server | Sealing only the one before |
+| Each new household key comes with as many older ones, sealed with it, as give back everything that its author can read | One false link in a chain made everything older unreadable, on an honest server | Sealing only the one before, or all of them each time, which grows without end |
 | Cancelling an invitation, joining, and losing the manager's role also bring a new household key | Someone with an old link and an old copy of the server's data could otherwise read what is written later | A new key only after a removal |
 | A manager who loses the role loses the invitations that they created. **This changes a decision of group 1** | They could come back with one as a new member, and stay after being removed | Leaving them valid |
 | The end of an invitation is in the signed list | Devices would otherwise lock new keys to expired links | Only the server knowing it |
