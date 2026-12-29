@@ -27,10 +27,14 @@ const FORMAT: u8 = 1;
 /// The bytes of the random number that XChaCha20-Poly1305 uses once.
 const NONCE: usize = 24;
 
-// What the two key pairs are derived for, so that one secret never serves as
-// both kinds of key.
-const SIGNING_KEY: &str = "ritournelle/v1/signing-key";
-const RECEIVING_KEY: &str = "ritournelle/v1/receiving-key";
+// The uses that HKDF makes keys for. Each has its own label, so that the same
+// purpose text gives another key for each: a secret that `derive` hands out,
+// perhaps to the server, is never a key that seals or signs.
+const DERIVE: &str = "derive";
+const SEAL: &str = "seal";
+const SIGNING_KEY: &str = "signing-key";
+const RECEIVING_KEY: &str = "receiving-key";
+const FROM_SHORT: &str = "from-16-bytes";
 
 type Private = <X25519HkdfSha256 as Kem>::PrivateKey;
 type PublicKey = <X25519HkdfSha256 as Kem>::PublicKey;
@@ -87,18 +91,49 @@ impl Secret {
         Self(Zeroizing::new(bytes))
     }
 
+    /// The bytes, to seal or lock a secret for those who may have it, or to send
+    /// one that was derived for the server to see. Never to log, store as they
+    /// are or compare.
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the modules of the keys"))]
+    pub(crate) fn expose(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// Reads a secret out of what was opened, straight into its wiped place.
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the modules of the keys"))]
+    pub(crate) fn from_slice(bytes: &[u8]) -> Result<Self, Unreadable> {
+        if bytes.len() != 32 {
+            return Err(Unreadable);
+        }
+        let mut secret = Zeroizing::new([0; 32]);
+        secret.copy_from_slice(bytes);
+        Ok(Self(secret))
+    }
+
+    /// The secret that 16 secret bytes stand for, as in a link or a recovery
+    /// code, for this purpose.
+    pub fn from_short(short: &[u8; 16], purpose: &str) -> Self {
+        expand(short, FROM_SHORT, purpose)
+    }
+
     /// Another secret for this purpose, from which this one cannot be found.
     pub fn derive(&self, purpose: &str) -> Secret {
-        let mut derived = Zeroizing::new([0; 32]);
-        hkdf_sha256(
-            None,
-            self.0.as_slice(),
-            purpose.as_bytes(),
-            derived.as_mut_slice(),
-        )
-        .expect("32 bytes are far under the most that HKDF gives");
-        Secret(derived)
+        self.expand(DERIVE, purpose)
     }
+
+    fn expand(&self, label: &str, purpose: &str) -> Secret {
+        expand(self.0.as_slice(), label, purpose)
+    }
+}
+
+/// HKDF-SHA-256 for one use of a key: the label and the purpose are framed by
+/// `bound`, so that they cannot run into each other.
+fn expand(input: &[u8], label: &str, purpose: &str) -> Secret {
+    let info = bound(label, purpose.as_bytes());
+    let mut key = Zeroizing::new([0; 32]);
+    hkdf_sha256(None, input, &info, key.as_mut_slice())
+        .expect("32 bytes are far under the most that HKDF gives");
+    Secret(key)
 }
 
 /// Seals content so that only the same key, purpose and `about` open it.
@@ -112,7 +147,7 @@ pub fn seal(
 ) -> Vec<u8> {
     let mut nonce = [0; NONCE];
     rng.fill_bytes(&mut nonce);
-    let key = key.derive(purpose);
+    let key = key.expand(SEAL, purpose);
     let ciphertext = xchacha_seal(&key.0, &nonce, &bound(purpose, about), content);
     [&[FORMAT][..], &nonce, &ciphertext].concat()
 }
@@ -128,7 +163,7 @@ pub fn open(
     };
     let (nonce, ciphertext) = rest.split_first_chunk::<NONCE>().ok_or(Unreadable)?;
     // Borrowed, so that no copy of the key is left behind.
-    let key = key.derive(purpose);
+    let key = key.expand(SEAL, purpose);
     let cipher = XChaCha20Poly1305::new((&*key.0).into());
     let payload = Payload {
         msg: ciphertext,
@@ -171,6 +206,10 @@ pub fn lock_to(
 
 /// Opens what `lock_to` made. `from` is the public key of the expected sender,
 /// or `None` for content locked without one.
+///
+/// With `None`, anyone who knows the public key of `with`, the server included,
+/// can have made the lock. The caller must then check the content in another
+/// way, such as against a signed fingerprint.
 pub fn unlock(
     with: &Receiving,
     from: Option<&[u8; 32]>,
@@ -188,7 +227,7 @@ pub fn unlock(
 
 impl Receiving {
     pub fn new(secret: &Secret) -> Self {
-        let seed = secret.derive(RECEIVING_KEY);
+        let seed = secret.expand(RECEIVING_KEY, "");
         let (private, public) = X25519HkdfSha256::derive_keypair(seed.0.as_slice());
         Self { private, public }
     }
@@ -200,7 +239,7 @@ impl Receiving {
 
 impl Signing {
     pub fn new(secret: &Secret) -> Self {
-        Self::from_seed(&secret.derive(SIGNING_KEY).0)
+        Self::from_seed(&secret.expand(SIGNING_KEY, "").0)
     }
 
     pub fn public(&self) -> [u8; 32] {
@@ -665,17 +704,75 @@ mod tests {
     }
 
     #[test]
-    fn each_purpose_and_use_gets_its_own_key() {
+    fn each_purpose_gets_its_own_key() {
         let secret = secret(1);
         let derived = secret.derive(PURPOSE);
         assert_eq!(*derived.0, *secret.derive(PURPOSE).0);
         assert_ne!(*derived.0, *secret.0);
         assert_ne!(*derived.0, *secret.derive(OTHER_PURPOSE).0);
-        // The same secret for both key pairs must not give the same key.
-        assert_ne!(
-            *secret.derive(SIGNING_KEY).0,
-            *secret.derive(RECEIVING_KEY).0
-        );
+    }
+
+    /// The texts that could be mistaken for one another if a use had no label.
+    const SAME_TEXTS: [&str; 4] = [
+        PURPOSE,
+        "",
+        "ritournelle/v1/signing-key",
+        "ritournelle/v1/receiving-key",
+    ];
+
+    #[test]
+    fn what_is_derived_is_never_the_key_that_seals_or_a_key_pair() {
+        let secret = secret(1);
+        for text in SAME_TEXTS {
+            // A derived secret may be handed out: it must open and sign nothing.
+            let derived = secret.derive(text);
+            let sealed = seal(&secret, text, ABOUT, CONTENT, &mut NotRandom::default());
+            let nonce = sealed[1..25].try_into().unwrap();
+            let with_derived = xchacha_seal(&derived.0, nonce, &bound(text, ABOUT), CONTENT);
+            assert_ne!(sealed[25..], with_derived, "sealing, {text:?}");
+
+            let signing = Signing::from_seed(&derived.0).public();
+            assert_ne!(Signing::new(&secret).public(), signing, "signing, {text:?}");
+            let receiving = Receiving::new(&derived).public();
+            assert_ne!(Receiving::new(&secret).public(), receiving, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn labels_and_purposes_cannot_run_into_each_other() {
+        let secret = secret(1);
+        assert_ne!(*secret.expand("ab", "c").0, *secret.expand("a", "bc").0);
+        let uses = [DERIVE, SEAL, SIGNING_KEY, RECEIVING_KEY, FROM_SHORT];
+        for (place, label) in uses.iter().enumerate() {
+            for other in &uses[place + 1..] {
+                let (one, two) = (secret.expand(label, PURPOSE), secret.expand(other, PURPOSE));
+                assert_ne!(*one.0, *two.0, "{label} and {other}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_secret_is_read_from_exactly_32_bytes() {
+        let bytes: Vec<u8> = (0..33).collect();
+        let read = Secret::from_slice(&bytes[..32]).unwrap();
+        assert_eq!(read.expose().as_slice(), &bytes[..32]);
+        for wrong in [&bytes[..0], &bytes[..16], &bytes[..31], &bytes[..33]] {
+            assert!(matches!(Secret::from_slice(wrong), Err(Unreadable)));
+        }
+    }
+
+    #[test]
+    fn sixteen_secret_bytes_make_a_secret_for_one_purpose() {
+        let made = |byte, purpose| *Secret::from_short(&[byte; 16], purpose).0;
+        let first = made(1, PURPOSE);
+
+        assert_eq!(first, made(1, PURPOSE));
+        assert_ne!(first, made(2, PURPOSE));
+        assert_ne!(first, made(1, OTHER_PURPOSE));
+        // Nor is it what 32 bytes that begin the same way would derive.
+        let mut long = [0; 32];
+        long[..16].fill(1);
+        assert_ne!(first, *Secret::from_bytes(long).derive(PURPOSE).0);
     }
 
     #[test]
@@ -728,17 +825,21 @@ mod tests {
         assert_eq!(hex(&fingerprint(PURPOSE, CONTENT)), STORED_FINGERPRINT);
         let stretched = stretch(b"password", &[1; 16], SMALL.0, SMALL.1);
         assert_eq!(hex(&*stretched.0), STORED_STRETCHED);
+        let short = Secret::from_short(&[1; 16], PURPOSE);
+        assert_eq!(hex(&*short.0), STORED_FROM_SHORT);
     }
 
-    const STORED_SEALED: &str = "01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4d9dddc87e2225ef6ce5a0cdbec57cdab8bdbf1c0d709bac7c822d4e9e01a8146b";
-    const STORED_LOCKED: &str = "01f0e4773fc0597b1c11e5839f2e0162474efc3cd126b45b241a676d6fada1867d45f98b46adf41864f821b742728b41137f478720c8ac64c08ae4a91fad94b5c9";
-    const STORED_LOCKED_FROM: &str = "01f0e4773fc0597b1c11e5839f2e0162474efc3cd126b45b241a676d6fada1867d57048f271119e8e46072a2fa6021ddca82857625e2f4ecfb297c0c4a5e565264";
+    const STORED_FROM_SHORT: &str =
+        "17ae8898aebc4d08092849dbcafb536a9bd1b30d64f50009e5cc599139d5db5d";
+    const STORED_SEALED: &str = "01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4d29c65cebaa6fe5f0bbad41836e56cbeea60084caf7da802527db68caa8512b5d";
+    const STORED_LOCKED: &str = "01f0e4773fc0597b1c11e5839f2e0162474efc3cd126b45b241a676d6fada1867dc3d94522a2337847765d73af310b64ada40769a728ee2e4bb1db484c75c18491";
+    const STORED_LOCKED_FROM: &str = "01f0e4773fc0597b1c11e5839f2e0162474efc3cd126b45b241a676d6fada1867d704b0403bf46c08ebc2bb07bc52b0143301a10894edfb1b628c4bb9a0ec8dd59";
     const STORED_SIGNING_PUBLIC: &str =
-        "6dedbe9deae00682976cbfc29d632ed3cbf3fa2b3fa7d6ac6645f260b42e5ada";
+        "c7da21fe2341f68cbedf559c9a8cfbc3b4ea59df5ea0dd9a8b61c5f482e9ce79";
     const STORED_RECEIVING_PUBLIC: &str =
-        "be02a0cf6cb251620475a98385dd926dcd50fc2be517c379c33101bc2bb4ff52";
-    const STORED_SIGNATURE: &str = "e6fc3a04edf5c7ab2bb7935d88fe9f133af2bb938957beb11c0d7ead3055f0d861580c663630206f8e2e5225951042e4d9a6ba8629f61a574cbc1815982e870b";
-    const STORED_DERIVED: &str = "3a72e8688705e48d2d9672fa8f588f8701401f0c7060d38ef8559088d716c7be";
+        "cdfc38240135589ede1d068801a4ec279a0961074cfe9fa0bb9922acba29a76d";
+    const STORED_SIGNATURE: &str = "c124fb480bc03d0a461593196e908d016d3abd6c9759b00290e1ca54ec85376c5f2741b6e4ef70a25cbcc4f45e145156c9aacfd4c0356a02de267e266024740e";
+    const STORED_DERIVED: &str = "20f00c4913606d4b565dd494876dd282ee0c43939d061ca05d078d13ea9cd679";
     const STORED_FINGERPRINT: &str =
         "68c254d3025099bce4d6a7af48012d1d0c37e2b5483be5e6ab063b44f03c564b";
     const STORED_STRETCHED: &str =
