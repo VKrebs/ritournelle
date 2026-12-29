@@ -2,6 +2,8 @@ mod advice;
 mod api;
 mod backup;
 mod copies;
+#[cfg(test)]
+mod devices;
 mod health;
 mod log;
 mod protection;

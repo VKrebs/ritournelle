@@ -68,6 +68,83 @@ const STEPS: &[&str] = &[
         FOREIGN KEY (household_id, member_id) REFERENCES member (household_id, id),
         FOREIGN KEY (household_id, invited_by) REFERENCES member (household_id, id)
     ) STRICT;",
+    // Until this step nobody could sign in, so no server has a member. If one had,
+    // the first check would fail and leave everything as it was.
+    //
+    // Zeros stand for an identifier that could not be read: nothing has it.
+    "CREATE TABLE nobody (rows INTEGER CHECK (rows = 0)) STRICT;
+    INSERT INTO nobody SELECT count(*) FROM member;
+    INSERT INTO nobody SELECT count(*) FROM invitation;
+    DROP TABLE nobody;
+    DROP TABLE invitation;
+    DROP TABLE member;
+    -- The signed list of members, as it was sent. The two tables after it follow it.
+    CREATE TABLE roster_entry (
+        household_id BLOB NOT NULL REFERENCES household (id)
+            CHECK (household_id <> zeroblob(16)),
+        number INTEGER NOT NULL CHECK (number >= 1),
+        content BLOB NOT NULL,
+        signature BLOB NOT NULL CHECK (length(signature) = 3373),
+        second BLOB CHECK (length(second) = 3373),
+        PRIMARY KEY (household_id, number)
+    ) STRICT;
+    CREATE TABLE member (
+        household_id BLOB NOT NULL REFERENCES household (id)
+            CHECK (household_id <> zeroblob(16)),
+        id BLOB NOT NULL CHECK (length(id) = 16 AND id <> zeroblob(16)),
+        account_id BLOB UNIQUE REFERENCES account (id),
+        manager INTEGER NOT NULL CHECK (manager IN (0, 1)),
+        PRIMARY KEY (household_id, id),
+        -- A manager signs in.
+        CHECK (manager = 0 OR account_id IS NOT NULL)
+    ) STRICT;
+    CREATE TABLE invitation (
+        household_id BLOB NOT NULL REFERENCES household (id),
+        id BLOB NOT NULL CHECK (length(id) = 16 AND id <> zeroblob(16)),
+        member_id BLOB,
+        invited_by BLOB NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (household_id, id),
+        FOREIGN KEY (household_id, member_id) REFERENCES member (household_id, id),
+        FOREIGN KEY (household_id, invited_by) REFERENCES member (household_id, id)
+    ) STRICT;
+    -- Each household key, locked for a member or an invitation, and gone with them.
+    CREATE TABLE key_lock (
+        household_id BLOB NOT NULL REFERENCES household (id),
+        key_number INTEGER NOT NULL CHECK (key_number >= 1),
+        member_id BLOB,
+        invitation_id BLOB,
+        locked BLOB NOT NULL CHECK (length(locked) = 1169),
+        CHECK ((member_id IS NULL) <> (invitation_id IS NULL)),
+        UNIQUE (household_id, member_id, key_number),
+        UNIQUE (household_id, invitation_id, key_number),
+        FOREIGN KEY (household_id, member_id)
+            REFERENCES member (household_id, id) ON DELETE CASCADE,
+        FOREIGN KEY (household_id, invitation_id)
+            REFERENCES invitation (household_id, id) ON DELETE CASCADE
+    ) STRICT;
+    CREATE TABLE older_key (
+        household_id BLOB NOT NULL REFERENCES household (id)
+            CHECK (household_id <> zeroblob(16)),
+        number INTEGER NOT NULL CHECK (number >= 1),
+        sealed_with INTEGER NOT NULL CHECK (sealed_with > number),
+        sealed BLOB NOT NULL CHECK (length(sealed) = 73),
+        PRIMARY KEY (household_id, sealed_with, number)
+    ) STRICT;
+    CREATE TABLE record (
+        household_id BLOB NOT NULL REFERENCES household (id)
+            CHECK (household_id <> zeroblob(16)),
+        -- Whose it is: a member's identifier, or no bytes for the household's own.
+        -- Not linked to `member`: the record of a removed one stays, unless they
+        -- are forgotten.
+        slot BLOB NOT NULL
+            CHECK (length(slot) = 0 OR (length(slot) = 16 AND slot <> zeroblob(16))),
+        version INTEGER NOT NULL CHECK (version >= 1),
+        key_number INTEGER NOT NULL CHECK (key_number >= 1),
+        sealed BLOB NOT NULL
+            CHECK (length(sealed) BETWEEN 8192 AND 32768 AND length(sealed) % 8192 = 0),
+        PRIMARY KEY (household_id, slot)
+    ) STRICT;",
 ];
 
 /// How the names of temporary files begin and end, and what SQLite adds to the
@@ -1208,6 +1285,7 @@ pub mod test_data {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devices::{A, ADA, Device};
     use anyhow::anyhow;
 
     const SECOND_STEP: &str = "CREATE TABLE chore (name TEXT NOT NULL) STRICT;";
@@ -1304,7 +1382,7 @@ mod tests {
         let storage = Storage::open(folder).unwrap();
 
         assert!(storage.is_well());
-        assert_eq!(version(&folder.join(DATABASE)), 2);
+        assert_eq!(version(&folder.join(DATABASE)), STEPS.len() as i64);
         let kept = number(&database(folder), "SELECT created_at FROM server");
         assert_eq!(kept, 7);
         let copies = safety_copies(folder);
@@ -1327,9 +1405,54 @@ mod tests {
         crate::backup::restore(folder, &mut &backup[..], None, false).unwrap();
         drop(Storage::open(folder).unwrap());
 
-        assert_eq!(version(&folder.join(DATABASE)), 2);
+        assert_eq!(version(&folder.join(DATABASE)), STEPS.len() as i64);
         let kept = number(&database(folder), "SELECT created_at FROM server");
         assert_eq!(kept, 7);
+    }
+
+    #[test]
+    fn data_of_the_second_version_is_upgraded() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        drop(open_with(folder, &STEPS[..2]).unwrap());
+        // All that such a server can hold: nobody could sign in.
+        database(folder)
+            .execute("UPDATE server SET created_at = 7", [])
+            .unwrap();
+
+        let storage = Storage::open(folder).unwrap();
+
+        // The new tables take a household.
+        Device::founds(&storage, A, ADA, "ada");
+        assert_eq!(storage.everything_stored(None).len(), 5);
+        assert_eq!(version(&folder.join(DATABASE)), STEPS.len() as i64);
+        let kept = number(&database(folder), "SELECT created_at FROM server");
+        assert_eq!(kept, 7);
+        let copies = safety_copies(folder);
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert!(copies[0].starts_with("before-upgrade-2-"), "{copies:?}");
+    }
+
+    /// No server has a member before the third step, but if one had, it would
+    /// lose nothing.
+    #[test]
+    fn the_third_step_deletes_no_member() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        drop(open_with(folder, &STEPS[..2]).unwrap());
+        database(folder)
+            .execute_batch(
+                "INSERT INTO household VALUES (x'01010101010101010101010101010101', 0);
+                 INSERT INTO member SELECT id, id, NULL, 0 FROM household;",
+            )
+            .unwrap();
+
+        let error = message(open_with(folder, STEPS));
+
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert_eq!(version(&folder.join(DATABASE)), 2);
+        let members = number(&database(folder), "SELECT count(*) FROM member");
+        assert_eq!(members, 1);
     }
 
     #[test]

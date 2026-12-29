@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::crypto::{self, Signature};
 use crate::household::Rejected;
 use crate::keys::{HouseholdKey, KeyRing, MemberSecret};
-use crate::roster::Roster;
+use crate::roster::{Refused, Roster};
 use crate::{Action, Id, may};
 
 const SEAL_PURPOSE: &str = "ritournelle/v1/record";
@@ -53,15 +53,16 @@ pub const STEP: usize = 8 * 1024;
 /// The most sealed bytes that a record has.
 pub const LARGEST: usize = 4 * STEP;
 
-/// Whose record it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Whose record it is. The order is part of the messages in `wire`: never change
+/// it, nor that of the fields of a `SealedRecord`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Slot {
     Household,
     Member(Id),
 }
 
 /// A record as it is sent and stored. All that the server sees of it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SealedRecord {
     pub slot: Slot,
     /// From 1 on, one more each time.
@@ -175,6 +176,21 @@ impl SealedRecord {
     pub fn has_a_right_size(&self) -> bool {
         let length = self.sealed.len();
         (STEP..=LARGEST).contains(&length) && length.is_multiple_of(STEP)
+    }
+
+    /// Whether it can take the place of the record with version `present`, as far
+    /// as the server can tell. It has to be the next version, so that nobody writes
+    /// over what they have not seen, or uses up the versions, and sealed with the
+    /// household key that the list announces.
+    pub fn check_follows(&self, present: Option<u32>, roster: &Roster) -> Result<(), Refused> {
+        if !self.has_a_right_size() {
+            return Err(Refused::Broken);
+        }
+        let next = present.map_or(Some(1), |version| version.checked_add(1));
+        if Some(self.version) != next || self.key != roster.key().number {
+            return Err(Refused::OutOfDate);
+        }
+        Ok(())
     }
 
     fn open(&self, household: Id, keys: &KeyRing) -> Result<Vec<Part>, Unread> {

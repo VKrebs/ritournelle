@@ -268,6 +268,20 @@ The look checks read that list, so the new screen is checked without anything el
 
 A device keeps each file with the headers that it came with, so the page keeps its security policy. A change of the policy reaches devices only with a new version of the page: a release that changes the server alone does not reach them.
 
+## Who checks what
+
+What a household writes is sealed on a member's device. The server keeps it without being able to read it, and the devices do not believe the server. So each side checks, both with the code of `crates/core`. The messages between them are in `wire.rs`.
+
+| | The server checks | The devices check |
+|---|---|---|
+| The signed list of members | Each new change: its signatures, its author's rights, that it follows the last one, and that its sender is its author | All of it, from the founding on, each time, and that it goes on from the list they knew |
+| Household keys | That a new key comes with one lock for each member with a login and each open invitation, of the right length | That a lock gives the key which the list announces |
+| Sealed records | Whose record it is, that the sender may write there, its version, its key number and its length | Who signed each part inside, and that they were allowed to write it |
+
+- **The signed list alone decides who may do what.** The tables `member` and `invitation` follow it and are never asked about a right.
+- **An address for members stands in `ADDRESSES`** in `crates/server/src/api.rs`. Add its lines to `places` in `crates/server/src/api/tests.rs`: the isolation test then gives it every identifier of another household, in the path and in the body.
+- **A device uses nothing that the server gives before `Everything::open` has checked it.** What is wrong is refused or left out, even if the server accepted it.
+
 ## Rules of the project
 
 - **Texts only in translation files.** Every text that people see or hear from a screen reader is there, in every language file, never in the code. [How to add a text](#how-to-add-a-text).

@@ -17,6 +17,7 @@ pub mod unlock;
 mod vectors;
 #[cfg(feature = "wasm")]
 mod wasm;
+pub mod wire;
 
 pub use household::{Change, Household, Member, Present, Rejected};
 pub use id::{Id, NotAnId};

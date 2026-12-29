@@ -92,8 +92,9 @@ pub enum RosterChange {
     },
 }
 
-/// An entry as it is sent and stored: the very bytes that were signed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// An entry as it is sent and stored: the very bytes that were signed. The
+/// order of the fields is part of the messages in `wire`: never change it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedEntry {
     pub entry: Vec<u8>,
     /// By the author. Who founds, or joins, signs with the keys they announce.

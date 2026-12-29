@@ -1,13 +1,26 @@
-//! Households, their members, accounts and invitations.
+//! Households: their signed lists of members, the sealed records, the locked keys,
+//! and the accounts and invitations beside them.
+//!
+//! The signed list alone says who is a member and who may do what. The tables
+//! `member` and `invitation` follow it, to tie accounts and times to it, and
+//! never decide a right.
 
 use std::fmt;
 use std::time::Duration;
 
-use ritournelle_core::{Action, Id, Person, Refusal, Role, may};
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use ritournelle_core::crypto::Signature;
+use ritournelle_core::keys::Older;
+use ritournelle_core::record::{SealedRecord, Slot};
+use ritournelle_core::roster::{self, Entry, Roster, RosterChange, SignedEntry};
+use ritournelle_core::wire::{Everything, Submitted};
+use ritournelle_core::{Action, Id, Refusal, Role, may};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use tracing::warn;
 
 use super::{BUSY_TIMEOUT, Storage};
+
+/// How long an invitation can be used, in seconds.
+const INVITATION_TIME: i64 = 7 * 24 * 3600;
 
 /// Who asks, as their session says.
 #[derive(Clone, Copy, Debug)]
@@ -16,20 +29,19 @@ pub struct Caller {
     pub member: Id,
 }
 
-/// An invitation that is still open.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Invitation {
-    pub id: Id,
-    /// The member without a login that it is for, or none for a new person.
-    pub member: Option<Id>,
-    pub expires_at: i64,
-}
-
 /// Why nothing was read or changed.
 #[derive(Debug)]
 pub enum Denied {
     Refused(Refusal),
     NotFound,
+    /// Something else came first: the device has to look again.
+    OutOfDate,
+    /// Made by a newer version than this one.
+    TooNew,
+    /// No honest device sends this.
+    Broken,
+    /// The stored list of members does not hold together.
+    BadList,
     Failed(anyhow::Error),
 }
 
@@ -49,6 +61,17 @@ impl From<Refusal> for Denied {
     }
 }
 
+impl From<roster::Refused> for Denied {
+    fn from(refused: roster::Refused) -> Self {
+        match refused {
+            roster::Refused::NotAllowed(refusal) => refusal.into(),
+            roster::Refused::OutOfDate => Self::OutOfDate,
+            roster::Refused::TooNew => Self::TooNew,
+            roster::Refused::Broken => Self::Broken,
+        }
+    }
+}
+
 /// The kind of a failure, for the log: never its message, which may hold data.
 pub fn kind_of(failure: &anyhow::Error) -> impl fmt::Debug + use<> {
     failure
@@ -56,91 +79,95 @@ pub fn kind_of(failure: &anyhow::Error) -> impl fmt::Debug + use<> {
         .and_then(rusqlite::Error::sqlite_error_code)
 }
 
-// Each function reads who the members are, asks `may` and writes in one
-// transaction, so that nothing changes between the question and the change.
+// Each function reads the list, checks and writes in one transaction, so that
+// nothing changes between the question and the change. What it calls takes a
+// `Transaction`, not a connection, so that nobody forgets.
 impl Storage {
-    /// The members, by identifier: an order that stays, and that tells nothing
-    /// about when they joined or what they are called.
-    pub fn members(&self, caller: &Caller) -> Result<Vec<Person>, Denied> {
-        let connection = self.connection();
-        let members = members_of(&connection, caller.household)?;
-        // Every member may see who else is one.
-        if !members.iter().any(|person| person.id == caller.member) {
-            return Err(Denied::NotFound);
-        }
-        Ok(members)
-    }
-
-    pub fn change_role(&self, caller: &Caller, of: Id, to: Role) -> Result<(), Denied> {
-        let mut connection = self.connection();
-        let transaction = allowed_to_write(&mut connection, caller, Action::ChangeRole { of, to })?;
-        transaction.execute(
-            "UPDATE member SET manager = ?3 WHERE household_id = ?1 AND id = ?2",
-            (
-                caller.household.as_bytes(),
-                of.as_bytes(),
-                to == Role::Manager,
-            ),
-        )?;
-        transaction.commit()?;
-        Ok(())
-    }
-
-    /// Deletes the member, their account, and the invitations that they created
-    /// or that are for them.
-    pub fn remove_member(&self, caller: &Caller, of: Id) -> Result<(), Denied> {
-        let mut connection = self.connection();
-        let transaction = allowed_to_write(&mut connection, caller, Action::Remove { of })?;
-        let member = (caller.household.as_bytes(), of.as_bytes());
-        transaction.execute(
-            "DELETE FROM invitation
-             WHERE household_id = ?1 AND (invited_by = ?2 OR member_id = ?2)",
-            member,
-        )?;
-        let account: Option<[u8; 16]> = transaction.query_row(
-            "DELETE FROM member WHERE household_id = ?1 AND id = ?2 RETURNING account_id",
-            member,
-            |row| row.get(0),
-        )?;
-        transaction.execute("DELETE FROM account WHERE id = ?1", [account])?;
-        transaction.commit()?;
-        empty_wal(&connection);
-        Ok(())
-    }
-
-    /// Those that are still open at `now`, by identifier.
-    pub fn invitations(&self, caller: &Caller, now: i64) -> Result<Vec<Invitation>, Denied> {
+    /// All that the device of the caller needs, as it was at one moment.
+    pub fn everything(&self, caller: &Caller, now: i64) -> Result<Everything, Denied> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
-        allowed(&transaction, caller, Action::SeeInvitations)?;
-        let invitations = transaction
-            .prepare(
-                "SELECT id, member_id, expires_at FROM invitation
-                 WHERE household_id = ?1 AND expires_at > ?2 ORDER BY id",
-            )?
-            .query_map((caller.household.as_bytes(), now), |row| {
-                Ok(Invitation {
-                    id: Id::from_bytes(row.get(0)?),
-                    member: row.get::<_, Option<_>>(1)?.map(Id::from_bytes),
-                    expires_at: row.get(2)?,
-                })
-            })?
-            .collect::<Result<_, _>>()?;
-        Ok(invitations)
+        let (entries, _) = list_for(&transaction, caller)?;
+        let household = caller.household;
+        Ok(Everything {
+            entries,
+            locks: locks_of(&transaction, caller)?,
+            older: older_keys(&transaction, household)?,
+            records: records(&transaction, household)?,
+            // For whoever can bring a new household key, which is everyone who can
+            // sign in: it has to be locked for each of these.
+            invitations: invitations(&transaction, household, now)?,
+        })
     }
 
-    /// An invitation that has expired at `now` is not there any more.
-    pub fn cancel_invitation(&self, caller: &Caller, id: Id, now: i64) -> Result<(), Denied> {
+    /// Takes a signed change of the list of members, with what has to come with
+    /// it: all of it is stored, or nothing.
+    ///
+    /// The server cannot tell whether a lock gives the new key, whether the older
+    /// key is right, and what the record says. The devices check that.
+    pub fn change(&self, caller: &Caller, submitted: &Submitted, now: i64) -> Result<(), Denied> {
         let mut connection = self.connection();
-        let transaction = allowed_to_write(&mut connection, caller, Action::CancelInvitation)?;
-        let cancelled = transaction.execute(
-            "DELETE FROM invitation
-             WHERE household_id = ?1 AND id = ?2 AND expires_at > ?3",
-            (caller.household.as_bytes(), id.as_bytes(), now),
-        )?;
-        if cancelled == 0 {
-            return Err(Denied::NotFound);
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (entries, mut roster) = list_for(&transaction, caller)?;
+        // Sent again by a device that did not get the answer.
+        if entries.contains(&submitted.entry) {
+            return Ok(());
         }
+        let entry = submitted.entry.read()?;
+        check_sender(&entry, caller)?;
+        roster.accept(&submitted.entry)?;
+        let expired = delete_expired(&transaction, caller.household, now)?;
+        let mut kept = invitations(&transaction, caller.household, now)?;
+        if let RosterChange::Invite { invitation, .. } = entry.change {
+            kept.push((invitation, now + INVITATION_TIME));
+        }
+        submitted.check(&roster, &kept)?;
+
+        insert_entry(
+            &transaction,
+            caller.household,
+            entry.number,
+            &submitted.entry,
+        )?;
+        follow(&transaction, &roster, &kept)?;
+        insert_keys(&transaction, &roster, submitted)?;
+        if let Some(record) = &submitted.record {
+            put_record(&transaction, caller.household, record)?;
+        }
+        if let (true, RosterChange::Remove { of }) = (submitted.forget, &entry.change) {
+            delete_record(&transaction, caller.household, Slot::Member(*of))?;
+        }
+        transaction.commit()?;
+        if expired > 0 || takes_something_away(&entry.change) {
+            empty_wal(&connection);
+        }
+        Ok(())
+    }
+
+    /// Takes a sealed record in the place of the one before it.
+    ///
+    /// The server sees whose record it is and who sends it, but not what it says.
+    /// So it cannot tell that a manager changed the name of someone who has a
+    /// login, that something was left out, or whether the parts inside are signed
+    /// at all. The devices check that, and leave out what was not allowed.
+    pub fn write_record(&self, caller: &Caller, record: &SealedRecord) -> Result<(), Denied> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (_, roster) = list_for(&transaction, caller)?;
+        let present = record_in(&transaction, caller.household, record.slot)?;
+        // Sent again by a device that did not get the answer.
+        if present.as_ref() == Some(record) {
+            return Ok(());
+        }
+        let action = match record.slot {
+            Slot::Household => Action::ChangeTimeZone,
+            // The most that anyone but the member may change there.
+            Slot::Member(of) => Action::SetAway { of },
+        };
+        may(caller.member, &action, &roster.people())?;
+        record.check_follows(present.map(|present| present.version), &roster)?;
+
+        put_record(&transaction, caller.household, record)?;
         transaction.commit()?;
         Ok(())
     }
@@ -149,6 +176,7 @@ impl Storage {
     /// removal could not. A server that cannot do so starts all the same.
     pub(super) fn clear_the_past(&self) {
         let connection = self.connection();
+        // Their locks go with them.
         let deleted =
             connection.execute("DELETE FROM invitation WHERE expires_at <= unixepoch()", []);
         if let Err(failure) = deleted {
@@ -163,43 +191,358 @@ impl Storage {
     }
 }
 
-/// Opens a transaction that no other change can come between, and asks `may` in
-/// it. One step, so that nobody writes after asking outside the transaction.
-fn allowed_to_write<'a>(
-    connection: &'a mut Connection,
+/// The list of members of the caller's household. Its signatures were checked
+/// when each entry came.
+///
+/// Whoever is not in it, or has no login there, learns nothing more.
+fn list_for(
+    transaction: &Transaction<'_>,
     caller: &Caller,
-    action: Action,
-) -> Result<Transaction<'a>, Denied> {
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    allowed(&transaction, caller, action)?;
-    Ok(transaction)
+) -> Result<(Vec<SignedEntry>, Roster), Denied> {
+    let entries = entries(transaction, caller.household)?;
+    if entries.is_empty() {
+        return Err(Denied::NotFound);
+    }
+    let roster = Roster::from_checked(&entries).map_err(|_| Denied::BadList)?;
+    if roster.public_of(caller.member).is_none() {
+        return Err(Denied::NotFound);
+    }
+    Ok((entries, roster))
 }
 
-/// Asks `may`, with the members and the role of the caller as stored.
-fn allowed(connection: &Connection, caller: &Caller, action: Action) -> Result<(), Denied> {
-    let members = members_of(connection, caller.household)?;
-    may(caller.member, &action, &members)?;
+/// Whether the caller may send this entry at all. It must be their own. An honest
+/// app never sends another, so this is not told as a missing right, which people
+/// could be shown. It is also told before anything that the entry names is looked
+/// for. Founding and joining are for people who are no members yet.
+fn check_sender(entry: &Entry, caller: &Caller) -> Result<(), Denied> {
+    let for_strangers = matches!(
+        entry.change,
+        RosterChange::Found { .. } | RosterChange::Join { .. }
+    );
+    if entry.by != caller.member || for_strangers {
+        return Err(Denied::Broken);
+    }
     Ok(())
 }
 
-fn members_of(connection: &Connection, household: Id) -> rusqlite::Result<Vec<Person>> {
-    connection
+/// Whether something is deleted with this change, which should then be in no file
+/// any more.
+fn takes_something_away(change: &RosterChange) -> bool {
+    matches!(
+        change,
+        RosterChange::Remove { .. }
+            | RosterChange::RenewKeys { .. }
+            | RosterChange::CancelInvitation { .. }
+    )
+}
+
+fn entries(transaction: &Transaction<'_>, household: Id) -> Result<Vec<SignedEntry>, Denied> {
+    let rows = transaction
         .prepare(
-            "SELECT id, manager, account_id IS NOT NULL FROM member
-             WHERE household_id = ?1 ORDER BY id",
+            "SELECT content, signature, second FROM roster_entry
+             WHERE household_id = ?1 ORDER BY number",
         )?
         .query_map([household.as_bytes()], |row| {
-            Ok(Person {
-                id: Id::from_bytes(row.get(0)?),
-                role: if row.get(1)? {
-                    Role::Manager
-                } else {
-                    Role::Member
-                },
-                login: row.get(2)?,
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<(Vec<u8>, Vec<u8>, Option<Vec<u8>>)>>>()?;
+    let signature = |bytes: &[u8]| Signature::from_slice(bytes).map_err(|_| Denied::BadList);
+    rows.into_iter()
+        .map(|(entry, first, second)| {
+            Ok(SignedEntry {
+                entry,
+                signature: signature(&first)?,
+                second: second.as_deref().map(signature).transpose()?,
+            })
+        })
+        .collect()
+}
+
+/// The household keys that are locked for the caller.
+fn locks_of(
+    transaction: &Transaction<'_>,
+    caller: &Caller,
+) -> rusqlite::Result<Vec<(u32, Vec<u8>)>> {
+    transaction
+        .prepare(
+            "SELECT key_number, locked FROM key_lock
+             WHERE household_id = ?1 AND member_id = ?2 ORDER BY key_number",
+        )?
+        .query_map(
+            (caller.household.as_bytes(), caller.member.as_bytes()),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .collect()
+}
+
+fn older_keys(transaction: &Transaction<'_>, household: Id) -> rusqlite::Result<Vec<Older>> {
+    transaction
+        .prepare(
+            "SELECT number, sealed_with, sealed FROM older_key
+             WHERE household_id = ?1 ORDER BY sealed_with",
+        )?
+        .query_map([household.as_bytes()], |row| {
+            Ok(Older {
+                number: row.get(0)?,
+                sealed_with: row.get(1)?,
+                sealed: row.get(2)?,
             })
         })?
         .collect()
+}
+
+fn records(transaction: &Transaction<'_>, household: Id) -> rusqlite::Result<Vec<SealedRecord>> {
+    transaction
+        .prepare(
+            "SELECT slot, version, key_number, sealed FROM record
+             WHERE household_id = ?1 ORDER BY slot",
+        )?
+        .query_map([household.as_bytes()], read_record)?
+        .collect()
+}
+
+fn record_in(
+    transaction: &Transaction<'_>,
+    household: Id,
+    slot: Slot,
+) -> rusqlite::Result<Option<SealedRecord>> {
+    transaction
+        .query_row(
+            "SELECT slot, version, key_number, sealed FROM record
+             WHERE household_id = ?1 AND slot = ?2",
+            (household.as_bytes(), slot_bytes(&slot)),
+            read_record,
+        )
+        .optional()
+}
+
+fn read_record(row: &Row<'_>) -> rusqlite::Result<SealedRecord> {
+    let slot: Vec<u8> = row.get(0)?;
+    Ok(SealedRecord {
+        // The table lets nothing in but an identifier, or no bytes at all.
+        slot: <[u8; 16]>::try_from(slot).map_or(Slot::Household, |member| {
+            Slot::Member(Id::from_bytes(member))
+        }),
+        version: row.get(1)?,
+        key: row.get(2)?,
+        sealed: row.get(3)?,
+    })
+}
+
+/// How the table `record` names a slot.
+fn slot_bytes(slot: &Slot) -> &[u8] {
+    match slot {
+        Slot::Household => &[],
+        Slot::Member(member) => member.as_bytes(),
+    }
+}
+
+/// The invitations that can still be used at `now`, and when each expires.
+fn invitations(
+    transaction: &Transaction<'_>,
+    household: Id,
+    now: i64,
+) -> rusqlite::Result<Vec<(Id, i64)>> {
+    transaction
+        .prepare(
+            "SELECT id, expires_at FROM invitation
+             WHERE household_id = ?1 AND expires_at > ?2 ORDER BY id",
+        )?
+        .query_map((household.as_bytes(), now), |row| {
+            Ok((Id::from_bytes(row.get(0)?), row.get(1)?))
+        })?
+        .collect()
+}
+
+/// Their locks go with them. In the list they stay open, as it has no time.
+fn delete_expired(
+    transaction: &Transaction<'_>,
+    household: Id,
+    now: i64,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "DELETE FROM invitation WHERE household_id = ?1 AND expires_at <= ?2",
+        (household.as_bytes(), now),
+    )
+}
+
+fn insert_entry(
+    transaction: &Transaction<'_>,
+    household: Id,
+    number: u32,
+    signed: &SignedEntry,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "INSERT INTO roster_entry (household_id, number, content, signature, second)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        (
+            household.as_bytes(),
+            number,
+            &signed.entry,
+            signed.signature.as_bytes(),
+            signed.second.as_ref().map(Signature::as_bytes),
+        ),
+    )
+}
+
+/// Makes `member` and `invitation` say what the list says, after any change of
+/// it. The locks of whoever goes, and their account, go with them. Of the open
+/// invitations in the list, only those in `kept` are still there, with the times
+/// at which they expire.
+fn follow(
+    transaction: &Transaction<'_>,
+    roster: &Roster,
+    kept: &[(Id, i64)],
+) -> rusqlite::Result<()> {
+    let household = roster.household();
+    let open = roster.invitations();
+    let people = roster.people();
+
+    // Before the members that they point to.
+    for id in ids(transaction, "invitation", household)? {
+        if !open.iter().any(|invitation| invitation.id == id) {
+            transaction.execute(
+                "DELETE FROM invitation WHERE household_id = ?1 AND id = ?2",
+                (household.as_bytes(), id.as_bytes()),
+            )?;
+        }
+    }
+    for id in ids(transaction, "member", household)? {
+        if !people.iter().any(|person| person.id == id) {
+            let account: Option<[u8; 16]> = transaction.query_row(
+                "DELETE FROM member WHERE household_id = ?1 AND id = ?2 RETURNING account_id",
+                (household.as_bytes(), id.as_bytes()),
+                |row| row.get(0),
+            )?;
+            transaction.execute("DELETE FROM account WHERE id = ?1", [account])?;
+        }
+    }
+    for person in people {
+        let manager = person.role == Role::Manager;
+        let row = (household.as_bytes(), person.id.as_bytes(), manager);
+        let there = transaction.execute(
+            "UPDATE member SET manager = ?3 WHERE household_id = ?1 AND id = ?2",
+            row,
+        )?;
+        if there == 0 {
+            transaction.execute(
+                "INSERT INTO member (household_id, id, manager) VALUES (?1, ?2, ?3)",
+                row,
+            )?;
+        }
+    }
+    for invitation in open {
+        let Some((_, expires_at)) = kept.iter().find(|(id, _)| *id == invitation.id) else {
+            continue;
+        };
+        transaction.execute(
+            "INSERT INTO invitation (household_id, id, member_id, invited_by, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
+            (
+                household.as_bytes(),
+                invitation.id.as_bytes(),
+                invitation.to.map(|member| *member.as_bytes()),
+                invitation.by.as_bytes(),
+                expires_at,
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+/// The identifiers in `member` or `invitation`.
+fn ids(transaction: &Transaction<'_>, table: &str, household: Id) -> rusqlite::Result<Vec<Id>> {
+    transaction
+        .prepare(&format!("SELECT id FROM {table} WHERE household_id = ?1"))?
+        .query_map([household.as_bytes()], |row| {
+            Ok(Id::from_bytes(row.get(0)?))
+        })?
+        .collect()
+}
+
+/// Adds what came with a change to the keys that are there. None is replaced: the
+/// newest may turn out to be useless, and then the ones before it are needed.
+fn insert_keys(
+    transaction: &Transaction<'_>,
+    roster: &Roster,
+    submitted: &Submitted,
+) -> rusqlite::Result<()> {
+    let household = roster.household();
+    for (holder, locked) in &submitted.locks {
+        insert_lock(transaction, roster, *holder, locked)?;
+    }
+    if let Some(older) = &submitted.older {
+        transaction.execute(
+            "INSERT INTO older_key (household_id, number, sealed_with, sealed)
+             VALUES (?1, ?2, ?3, ?4)",
+            (
+                household.as_bytes(),
+                older.number,
+                older.sealed_with,
+                &older.sealed,
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+/// The present household key, locked for a member or for an invitation.
+fn insert_lock(
+    transaction: &Transaction<'_>,
+    roster: &Roster,
+    holder: Id,
+    locked: &[u8],
+) -> rusqlite::Result<usize> {
+    let invited = roster.invitations().iter().any(|one| one.id == holder);
+    let holder = Some(*holder.as_bytes());
+    let (member, invitation) = if invited {
+        (None, holder)
+    } else {
+        (holder, None)
+    };
+    transaction.execute(
+        "INSERT INTO key_lock (household_id, key_number, member_id, invitation_id, locked)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        (
+            roster.household().as_bytes(),
+            roster.key().number,
+            member,
+            invitation,
+            locked,
+        ),
+    )
+}
+
+fn put_record(
+    transaction: &Transaction<'_>,
+    household: Id,
+    record: &SealedRecord,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "INSERT INTO record (household_id, slot, version, key_number, sealed)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (household_id, slot) DO UPDATE
+         SET version = excluded.version, key_number = excluded.key_number,
+             sealed = excluded.sealed",
+        (
+            household.as_bytes(),
+            slot_bytes(&record.slot),
+            record.version,
+            record.key,
+            &record.sealed,
+        ),
+    )
+}
+
+fn delete_record(
+    transaction: &Transaction<'_>,
+    household: Id,
+    slot: Slot,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "DELETE FROM record WHERE household_id = ?1 AND slot = ?2",
+        (household.as_bytes(), slot_bytes(&slot)),
+    )
 }
 
 /// Moves what is in `-wal` into the database and empties it, so that what was
@@ -221,704 +564,123 @@ fn empty_wal(connection: &Connection) {
     }
 }
 
-/// A household as a test wants it to be stored.
-#[cfg(test)]
-pub struct TestHousehold {
-    pub id: Id,
-    pub members: Vec<TestMember>,
-    pub invitations: Vec<TestInvitation>,
-}
-
-#[cfg(test)]
-pub struct TestMember {
-    pub id: Id,
-    pub role: Role,
-    /// With one, they have an account to sign in with.
-    pub user_name: Option<&'static str>,
-}
-
-#[cfg(test)]
-impl TestMember {
-    pub fn manager(id: Id, user_name: &'static str) -> Self {
-        Self {
-            id,
-            role: Role::Manager,
-            user_name: Some(user_name),
-        }
-    }
-
-    pub fn member(id: Id, user_name: &'static str) -> Self {
-        Self {
-            id,
-            role: Role::Member,
-            user_name: Some(user_name),
-        }
-    }
-
-    pub fn without_login(id: Id) -> Self {
-        Self {
-            id,
-            role: Role::Member,
-            user_name: None,
-        }
-    }
-}
-
-#[cfg(test)]
-pub struct TestInvitation {
-    pub id: Id,
-    /// The member that it is for, or none for a new person.
-    pub member: Option<Id>,
-    pub invited_by: Id,
-    pub expires_at: i64,
-}
-
+/// What tests need to do to a household, which takes SQL.
 #[cfg(test)]
 impl Storage {
     /// Makes every question about a household fail, for tests of what happens
     /// then.
     pub fn break_households(&self) {
-        let rename = "ALTER TABLE member RENAME TO gone";
+        let rename = "ALTER TABLE roster_entry RENAME TO gone";
         self.hold_database().execute_batch(rename).unwrap();
     }
 
-    /// Writes a household as it is described, without asking who may.
-    pub fn add_test_household(&self, household: TestHousehold) {
+    /// Stores the founding of a household, or the entry with which someone comes
+    /// in: `roster` is the list with it. Nothing is asked, until these two have
+    /// addresses.
+    pub fn add_test_login(
+        &self,
+        roster: &Roster,
+        entry: &SignedEntry,
+        user_name: &str,
+        locked: &[u8],
+    ) {
+        let member = entry.read().unwrap().by;
+        let household = roster.household();
+        let home = household.as_bytes();
         let mut connection = self.hold_database();
         let transaction = connection.transaction().unwrap();
-        let home = household.id.as_bytes();
         transaction
-            .execute("INSERT INTO household VALUES (?1, unixepoch())", [home])
+            .execute(
+                "INSERT INTO household VALUES (?1, unixepoch()) ON CONFLICT DO NOTHING",
+                [home],
+            )
             .unwrap();
-        for member in household.members {
-            let account: Option<Vec<u8>> = member.user_name.map(|user_name| {
-                transaction
-                    .query_row(
-                        "INSERT INTO account VALUES (randomblob(16), ?1, unixepoch())
-                         RETURNING id",
-                        [user_name],
-                        |row| row.get(0),
-                    )
-                    .unwrap()
-            });
-            transaction
-                .execute(
-                    "INSERT INTO member VALUES (?1, ?2, ?3, ?4)",
-                    (
-                        home,
-                        member.id.as_bytes(),
-                        account,
-                        member.role == Role::Manager,
-                    ),
-                )
-                .unwrap();
-        }
-        for invitation in household.invitations {
-            transaction
-                .execute(
-                    "INSERT INTO invitation
-                     VALUES (?1, ?2, ?3, ?4, randomblob(32), unixepoch(), ?5)",
-                    (
-                        home,
-                        invitation.id.as_bytes(),
-                        invitation.member.map(|member| *member.as_bytes()),
-                        invitation.invited_by.as_bytes(),
-                        invitation.expires_at,
-                    ),
-                )
-                .unwrap();
-        }
+        let account: [u8; 16] = transaction
+            .query_row(
+                "INSERT INTO account VALUES (randomblob(16), ?1, unixepoch()) RETURNING id",
+                [user_name],
+                |row| row.get(0),
+            )
+            .unwrap();
+        // The founder manages the household, and nobody else who comes in does.
+        transaction
+            .execute(
+                "INSERT INTO member VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT DO UPDATE SET account_id = excluded.account_id",
+                (home, member.as_bytes(), account, roster.number() == 1),
+            )
+            .unwrap();
+        insert_entry(&transaction, household, roster.number(), entry).unwrap();
+        let kept = invitations(&transaction, household, 0).unwrap();
+        follow(&transaction, roster, &kept).unwrap();
+        insert_lock(&transaction, roster, member, locked).unwrap();
         transaction.commit().unwrap();
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use std::fs;
-    use std::path::Path;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Barrier, Mutex};
-
-    use rusqlite::OpenFlags;
-
-    use super::*;
-
-    const ADA: u8 = 1;
-    const SAM: u8 = 2;
-    const KIM: u8 = 3;
-    /// Far enough ahead for an invitation that stays open.
-    const LATER: i64 = 4_000_000_000;
-
-    fn id(n: u8) -> Id {
-        Id::from_bytes([n; 16])
+    /// Stores an entry as a server that checks nothing.
+    pub fn put_test_entry(&self, household: Id, number: u32, entry: &SignedEntry) {
+        let mut connection = self.hold_database();
+        let transaction = connection.transaction().unwrap();
+        insert_entry(&transaction, household, number, entry).unwrap();
+        transaction.commit().unwrap();
     }
 
-    fn caller(household: u8, member: u8) -> Caller {
-        Caller {
-            household: id(household),
-            member: id(member),
-        }
+    /// Stores a record as a server that checks nothing.
+    pub fn put_test_record(&self, household: Id, record: &SealedRecord) {
+        let mut connection = self.hold_database();
+        let transaction = connection.transaction().unwrap();
+        put_record(&transaction, household, record).unwrap();
+        transaction.commit().unwrap();
     }
 
-    fn invitation(n: u8, member: Option<u8>, invited_by: u8, expires_at: i64) -> TestInvitation {
-        TestInvitation {
-            id: id(n),
-            member: member.map(id),
-            invited_by: id(invited_by),
-            expires_at,
-        }
-    }
-
-    /// A server with household 100: Ada who manages it, Sam, and Kim without a
-    /// login, with one open invitation for a new person.
-    fn home() -> (tempfile::TempDir, Storage) {
-        let folder = tempfile::tempdir().unwrap();
-        let storage = Storage::open(folder.path()).unwrap();
-        storage.add_test_household(TestHousehold {
-            id: id(100),
-            members: vec![
-                TestMember::manager(id(ADA), "ada"),
-                TestMember::member(id(SAM), "sam"),
-                TestMember::without_login(id(KIM)),
-            ],
-            invitations: vec![invitation(11, None, ADA, LATER)],
-        });
-        (folder, storage)
-    }
-
-    fn roles(storage: &Storage, caller: &Caller) -> Vec<(Id, Role, bool)> {
-        let members = storage.members(caller).unwrap();
-        members
-            .iter()
-            .map(|person| (person.id, person.role, person.login))
-            .collect()
-    }
-
-    fn open_invitations(storage: &Storage, caller: &Caller) -> Vec<Id> {
-        let invitations = storage.invitations(caller, 0).unwrap();
-        invitations.iter().map(|invitation| invitation.id).collect()
-    }
-
-    /// The rows that a query gives, each as one text.
-    fn rows(storage: &Storage, query: &str) -> Vec<String> {
-        let connection = storage.hold_database();
-        let mut statement = connection.prepare(query).unwrap();
-        statement
-            .query_map([], |row| row.get(0))
+    /// Every lock of a household: for whom, of which key, and the lock.
+    pub fn test_locks(&self, household: Id) -> Vec<(Id, u32, Vec<u8>)> {
+        self.hold_database()
+            .prepare(
+                "SELECT ifnull(member_id, invitation_id), key_number, locked FROM key_lock
+                 WHERE household_id = ?1 ORDER BY 1, 2",
+            )
+            .unwrap()
+            .query_map([household.as_bytes()], |row| {
+                Ok((Id::from_bytes(row.get(0)?), row.get(1)?, row.get(2)?))
+            })
             .unwrap()
             .map(Result::unwrap)
             .collect()
     }
 
-    /// Everything that is stored about one household.
-    fn everything_of(storage: &Storage, household: u8) -> Vec<String> {
-        let household = id(household).to_string().to_uppercase();
-        let mut found = rows(
-            storage,
-            &format!(
-                "SELECT concat_ws(' ', hex(member.id), manager, hex(account.id), user_name)
-                 FROM member LEFT JOIN account ON account.id = account_id
-                 WHERE hex(household_id) = '{household}' ORDER BY member.id"
-            ),
-        );
-        found.extend(rows(
-            storage,
-            &format!(
-                "SELECT concat_ws(' ', hex(id), hex(member_id), hex(invited_by), expires_at)
-                 FROM invitation WHERE hex(household_id) = '{household}' ORDER BY id"
-            ),
-        ));
+    /// All that is stored about one household, or about all of them: one text for
+    /// each row of each table.
+    pub fn everything_stored(&self, household: Option<Id>) -> Vec<String> {
+        let connection = self.hold_database();
+        let texts = |query: &str| -> Vec<String> {
+            let mut statement = connection.prepare(query).unwrap();
+            let rows = statement.query_map([], |row| row.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        let mut found = Vec::new();
+        for table in texts("SELECT name FROM sqlite_schema WHERE type = 'table'") {
+            let columns = texts(&format!("SELECT name FROM pragma_table_info('{table}')"));
+            let of = match table.as_str() {
+                "server" => continue,
+                "household" => "id",
+                "account" => "(SELECT household_id FROM member WHERE account_id = account.id)",
+                // Fails for a new table that does not name the household.
+                _ => "household_id",
+            };
+            let only = household.map_or("1".into(), |id| format!("{of} = x'{id}'"));
+            let row: Vec<_> = columns
+                .iter()
+                .map(|name| format!("quote({name})"))
+                .collect();
+            let row = row.join(", ");
+            found.extend(texts(&format!(
+                "SELECT concat_ws(' ', '{table}', {row}) FROM {table} WHERE {only} ORDER BY 1"
+            )));
+        }
         found
     }
-
-    #[test]
-    fn members_are_listed_by_identifier_with_their_roles() {
-        let (_folder, storage) = home();
-
-        assert_eq!(
-            roles(&storage, &caller(100, SAM)),
-            [
-                (id(ADA), Role::Manager, true),
-                (id(SAM), Role::Member, true),
-                (id(KIM), Role::Member, false),
-            ]
-        );
-    }
-
-    #[test]
-    fn the_role_of_the_caller_is_the_stored_one() {
-        let (_folder, storage) = home();
-        let (ada, sam) = (caller(100, ADA), caller(100, SAM));
-
-        storage.change_role(&ada, id(SAM), Role::Manager).unwrap();
-        storage.change_role(&sam, id(ADA), Role::Member).unwrap();
-        let refused = storage.change_role(&ada, id(SAM), Role::Member);
-
-        assert!(
-            matches!(refused, Err(Denied::Refused(Refusal::NotAManager))),
-            "{refused:?}"
-        );
-        assert_eq!(
-            roles(&storage, &ada)[..2],
-            [
-                (id(ADA), Role::Member, true),
-                (id(SAM), Role::Manager, true)
-            ]
-        );
-    }
-
-    #[test]
-    fn a_manager_has_an_account() {
-        let (_folder, storage) = home();
-
-        let changed = storage
-            .hold_database()
-            .execute("UPDATE member SET manager = 1 WHERE account_id IS NULL", []);
-
-        let error = changed.unwrap_err().to_string();
-        assert!(error.contains("CHECK constraint failed"), "{error}");
-    }
-
-    #[test]
-    fn a_member_cannot_be_linked_to_another_household() {
-        let (_folder, storage) = home();
-        storage.add_test_household(TestHousehold {
-            id: id(200),
-            members: vec![TestMember::manager(id(4), "bo")],
-            invitations: vec![],
-        });
-        let (mine, theirs, outsider) = (id(100), id(200), id(4));
-        let insert = |household: Id, member: Option<Id>, by: Id| {
-            storage.hold_database().execute(
-                "INSERT INTO invitation VALUES (?1, randomblob(16), ?2, ?3, randomblob(32), 0, 0)",
-                (
-                    household.as_bytes(),
-                    member.map(|member| *member.as_bytes()),
-                    by.as_bytes(),
-                ),
-            )
-        };
-
-        let refused = [
-            insert(mine, Some(outsider), id(ADA)),
-            insert(mine, None, outsider),
-            insert(theirs, Some(id(KIM)), outsider),
-            // An account is of one member only.
-            storage.hold_database().execute(
-                "INSERT INTO member SELECT ?1, randomblob(16), account_id, 0
-                 FROM member WHERE household_id = ?2 AND id = ?3",
-                (theirs.as_bytes(), mine.as_bytes(), id(SAM).as_bytes()),
-            ),
-        ];
-
-        for result in refused {
-            let error = result.unwrap_err().to_string();
-            assert!(error.contains("constraint failed"), "{error}");
-        }
-    }
-
-    #[test]
-    fn removing_a_member_deletes_their_account_and_invitations() {
-        let (_folder, storage) = home();
-        let ada = caller(100, ADA);
-        storage.add_test_household(TestHousehold {
-            id: id(200),
-            members: vec![
-                TestMember::manager(id(ADA), "bo"),
-                TestMember::manager(id(SAM), "cleo"),
-                TestMember::without_login(id(KIM)),
-            ],
-            invitations: vec![
-                invitation(21, None, SAM, LATER),
-                invitation(22, None, ADA, LATER),
-                invitation(23, Some(KIM), ADA, LATER),
-                invitation(24, Some(SAM), ADA, LATER),
-            ],
-        });
-        let bo = caller(200, ADA);
-
-        storage.remove_member(&bo, id(SAM)).unwrap();
-
-        assert_eq!(open_invitations(&storage, &bo), [id(22), id(23)]);
-        let accounts = "SELECT user_name FROM account ORDER BY user_name";
-        assert_eq!(rows(&storage, accounts), ["ada", "bo", "sam"]);
-
-        storage.remove_member(&bo, id(KIM)).unwrap();
-
-        assert_eq!(open_invitations(&storage, &bo), [id(22)]);
-        assert_eq!(roles(&storage, &bo), [(id(ADA), Role::Manager, true)]);
-        assert_eq!(rows(&storage, accounts), ["ada", "bo", "sam"]);
-        assert_eq!(open_invitations(&storage, &ada), [id(11)]);
-    }
-
-    const NAME: &str = "bertille-longname";
-
-    /// The files of the folder that hold the name.
-    ///
-    /// Windows refuses to read a file of which a part is locked, as in two files
-    /// of a running server. Neither can hold a name: the lock file is empty, and
-    /// `-shm` is an index of page numbers.
-    fn files_with_the_name(folder: &Path) -> Vec<String> {
-        let index = format!("{}-shm", super::super::DATABASE);
-        let locked = [super::super::LOCK, &index];
-        fs::read_dir(folder)
-            .unwrap()
-            .map(|entry| entry.unwrap())
-            .filter(|entry| {
-                !(cfg!(windows) && locked.iter().any(|name| entry.file_name() == *name))
-            })
-            .filter(|entry| {
-                let content = fs::read(entry.path()).unwrap();
-                content
-                    .windows(NAME.len())
-                    .any(|part| part == NAME.as_bytes())
-            })
-            .map(|entry| entry.file_name().into_string().unwrap())
-            .collect()
-    }
-
-    /// Ada who manages, and the member whose name is looked for.
-    fn with_bertille() -> (tempfile::TempDir, Storage) {
-        let folder = tempfile::tempdir().unwrap();
-        let storage = Storage::open(folder.path()).unwrap();
-        storage.add_test_household(TestHousehold {
-            id: id(100),
-            members: vec![
-                TestMember::manager(id(ADA), "ada"),
-                TestMember::member(id(SAM), NAME),
-            ],
-            invitations: vec![],
-        });
-        (folder, storage)
-    }
-
-    #[test]
-    fn a_removed_members_user_name_is_in_no_file() {
-        let (folder, storage) = with_bertille();
-        assert!(!files_with_the_name(folder.path()).is_empty());
-        let (log, _guard) = crate::log::captured::start("info");
-
-        storage.remove_member(&caller(100, ADA), id(SAM)).unwrap();
-
-        assert_eq!(files_with_the_name(folder.path()), Vec::<String>::new());
-        assert_eq!(log.text(), "");
-    }
-
-    /// Catches a checkpoint without a timeout of its own, not one with a long one.
-    #[test]
-    fn a_removal_does_not_wait_for_a_backup_that_is_reading() {
-        let (folder, storage) = with_bertille();
-        let database = folder.path().join(super::super::DATABASE);
-        let backup = Connection::open(database).unwrap();
-        backup
-            .execute_batch("BEGIN; SELECT count(*) FROM account;")
-            .unwrap();
-        // SQLite asks this before it waits.
-        let waited = Arc::new(AtomicBool::new(false));
-        let asked = Arc::clone(&waited);
-        storage
-            .hold_database()
-            .busy_handler(Some(move |_| {
-                asked.store(true, Ordering::Relaxed);
-                false
-            }))
-            .unwrap();
-        let (log, _guard) = crate::log::captured::start("info");
-
-        storage.remove_member(&caller(100, ADA), id(SAM)).unwrap();
-
-        assert!(!waited.load(Ordering::Relaxed));
-        // The usual waiting is back for what comes next.
-        let timeout: u128 = storage
-            .hold_database()
-            .query_row("PRAGMA busy_timeout", [], |row| row.get::<_, i64>(0))
-            .unwrap()
-            .try_into()
-            .unwrap();
-        assert_eq!(timeout, super::super::BUSY_TIMEOUT.as_millis());
-        let log = log.text();
-        assert!(log.contains("WARN"), "{log}");
-        assert!(
-            log.contains("may still be in the data folder until the next start"),
-            "{log}"
-        );
-        assert_eq!(log.lines().count(), 1, "{log}");
-        assert!(!log.contains(NAME), "{log}");
-        assert!(!log.contains(folder.path().to_str().unwrap()), "{log}");
-        assert!(!files_with_the_name(folder.path()).is_empty());
-        backup.execute_batch("COMMIT").unwrap();
-        // With another connection open, closing leaves `-wal` as it is, as
-        // when the server is killed.
-        drop(storage);
-        assert!(!files_with_the_name(folder.path()).is_empty());
-
-        let _storage = Storage::open(folder.path()).unwrap();
-
-        assert_eq!(files_with_the_name(folder.path()), Vec::<String>::new());
-    }
-
-    /// The data as a server without the lock in memory would see it, so that
-    /// only the database keeps two changes apart.
-    fn beside(folder: &Path) -> Storage {
-        let database = folder.join(super::super::DATABASE);
-        let connection =
-            super::super::connect(&database, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
-        super::super::configure(&connection).unwrap();
-        Storage {
-            connection: Mutex::new(connection),
-            _lock: tempfile::tempfile().unwrap(),
-        }
-    }
-
-    /// What one manager does to the other.
-    #[derive(Clone, Copy, Debug)]
-    enum Change {
-        Demote,
-        Remove,
-    }
-
-    impl Change {
-        fn make(self, storage: &Storage, caller: &Caller, of: Id) -> Result<(), Denied> {
-            match self {
-                Self::Demote => storage.change_role(caller, of, Role::Member),
-                Self::Remove => storage.remove_member(caller, of),
-            }
-        }
-
-        /// Whether a change was refused because this one came first.
-        fn refused(self, result: &Result<(), Denied>) -> bool {
-            match self {
-                Self::Demote => matches!(result, Err(Denied::Refused(Refusal::NotAManager))),
-                Self::Remove => matches!(result, Err(Denied::NotFound)),
-            }
-        }
-    }
-
-    #[test]
-    fn two_managers_cannot_demote_or_remove_each_other() {
-        for changes in [
-            [Change::Demote, Change::Demote],
-            [Change::Remove, Change::Demote],
-            [Change::Remove, Change::Remove],
-        ] {
-            only_the_first_succeeds(changes);
-        }
-    }
-
-    /// Ada and Sam, both managers, make these changes to each other at once.
-    fn only_the_first_succeeds(changes: [Change; 2]) {
-        let folder = tempfile::tempdir().unwrap();
-        let storage = Storage::open(folder.path()).unwrap();
-        let other = beside(folder.path());
-
-        for round in 0..20 {
-            storage
-                .hold_database()
-                .execute_batch("DELETE FROM member; DELETE FROM account; DELETE FROM household;")
-                .unwrap();
-            storage.add_test_household(TestHousehold {
-                id: id(100),
-                members: vec![
-                    TestMember::manager(id(ADA), "ada"),
-                    TestMember::manager(id(SAM), "sam"),
-                ],
-                invitations: vec![],
-            });
-            // SQLite would sleep while it waits, and so let the other change
-            // finish all of its work first, even in more than one transaction.
-            // Each round, as a removal brings the usual waiting back.
-            for server in [&storage, &other] {
-                server
-                    .hold_database()
-                    .busy_handler(Some(|_| {
-                        std::thread::yield_now();
-                        true
-                    }))
-                    .unwrap();
-            }
-            let barrier = Barrier::new(2);
-            let make = |change: Change, storage: &Storage, by: u8, of: u8| {
-                barrier.wait();
-                change.make(storage, &caller(100, by), id(of))
-            };
-
-            let results = std::thread::scope(|scope| {
-                let first = scope.spawn(|| make(changes[0], &storage, ADA, SAM));
-                let second = scope.spawn(|| make(changes[1], &other, SAM, ADA));
-                [first.join().unwrap(), second.join().unwrap()]
-            });
-
-            let one_refused = match &results {
-                [Ok(()), second] => changes[0].refused(second),
-                [first, Ok(())] => changes[1].refused(first),
-                _ => false,
-            };
-            assert!(one_refused, "{changes:?}, round {round}: {results:?}");
-            let managers = rows(&storage, "SELECT hex(id) FROM member WHERE manager = 1");
-            assert_eq!(managers.len(), 1, "{changes:?}, round {round}");
-        }
-    }
-
-    #[test]
-    fn expired_invitations_are_not_listed() {
-        let (_folder, storage) = home();
-        let ada = caller(100, ADA);
-        storage.add_test_household(TestHousehold {
-            id: id(200),
-            members: vec![TestMember::manager(id(ADA), "bo")],
-            invitations: vec![invitation(21, None, ADA, 1000)],
-        });
-        let bo = caller(200, ADA);
-
-        let listed = |now| storage.invitations(&bo, now).unwrap();
-
-        assert_eq!(
-            listed(999),
-            [Invitation {
-                id: id(21),
-                member: None,
-                expires_at: 1000
-            }]
-        );
-        assert_eq!(listed(1000), []);
-        assert_eq!(listed(1001), []);
-        assert_eq!(open_invitations(&storage, &ada), [id(11)]);
-    }
-
-    #[test]
-    fn a_manager_cancels_an_open_invitation_and_no_other() {
-        let (_folder, storage) = home();
-        let (ada, sam) = (caller(100, ADA), caller(100, SAM));
-
-        for unknown in [11, 99] {
-            let refused = storage.cancel_invitation(&sam, id(unknown), 0);
-            assert!(
-                matches!(refused, Err(Denied::Refused(Refusal::NotAManager))),
-                "{refused:?}"
-            );
-        }
-        let unknown = storage.cancel_invitation(&ada, id(99), 0);
-        let expired = storage.cancel_invitation(&ada, id(11), LATER);
-
-        assert!(matches!(unknown, Err(Denied::NotFound)), "{unknown:?}");
-        assert!(matches!(expired, Err(Denied::NotFound)), "{expired:?}");
-        assert_eq!(open_invitations(&storage, &ada), [id(11)]);
-
-        storage.cancel_invitation(&ada, id(11), LATER - 1).unwrap();
-
-        assert_eq!(open_invitations(&storage, &ada), []);
-    }
-
-    #[test]
-    fn expired_invitations_are_deleted_at_the_start() {
-        let (folder, storage) = home();
-        storage.add_test_household(TestHousehold {
-            id: id(200),
-            members: vec![TestMember::manager(id(ADA), "bo")],
-            invitations: vec![
-                invitation(21, None, ADA, 1),
-                invitation(22, None, ADA, LATER),
-            ],
-        });
-        drop(storage);
-
-        let storage = Storage::open(folder.path()).unwrap();
-
-        let left = rows(&storage, "SELECT hex(id) FROM invitation ORDER BY id");
-        assert_eq!(
-            left,
-            [id(11), id(22)].map(|id| id.to_string().to_uppercase())
-        );
-    }
-
-    #[test]
-    fn a_server_starts_when_expired_invitations_cannot_be_deleted() {
-        let (folder, storage) = home();
-        let bo = caller(200, ADA);
-        storage.add_test_household(TestHousehold {
-            id: id(200),
-            members: vec![TestMember::manager(id(ADA), "bo")],
-            invitations: vec![invitation(21, None, ADA, 1)],
-        });
-        storage
-            .hold_database()
-            .execute_batch(
-                "CREATE TRIGGER refuse BEFORE DELETE ON invitation
-                 BEGIN SELECT RAISE(ABORT, 'secret of bo'); END",
-            )
-            .unwrap();
-        drop(storage);
-        let (log, _guard) = crate::log::captured::start("info");
-
-        let storage = Storage::open(folder.path()).unwrap();
-
-        assert_eq!(storage.invitations(&bo, 2).unwrap(), []);
-        let log = log.text();
-        assert_eq!(log.lines().count(), 1, "{log}");
-        assert!(log.contains("WARN"), "{log}");
-        assert!(
-            log.contains("Could not delete the expired invitations (Some(ConstraintViolation))"),
-            "{log}"
-        );
-        assert!(!log.contains("secret"), "{log}");
-        assert!(!log.contains(folder.path().to_str().unwrap()), "{log}");
-    }
-
-    #[test]
-    fn every_function_ignores_another_household() {
-        let (_folder, storage) = home();
-        // It uses some of the same identifiers, and some of its own. A change
-        // that leaked would show: Sam's namesake is no manager there, and Ada's
-        // is one.
-        storage.add_test_household(TestHousehold {
-            id: id(200),
-            members: vec![
-                TestMember::manager(id(ADA), "bo"),
-                TestMember::member(id(SAM), "cleo"),
-                TestMember::without_login(id(4)),
-            ],
-            invitations: vec![
-                invitation(11, None, SAM, LATER),
-                invitation(21, Some(4), ADA, LATER),
-            ],
-        });
-        let theirs = everything_of(&storage, 200);
-        let ada = caller(100, ADA);
-        let unchanged = |step: &str| assert_eq!(everything_of(&storage, 200), theirs, "{step}");
-        let not_found = |result: Result<(), Denied>| {
-            assert!(matches!(result, Err(Denied::NotFound)), "{result:?}");
-        };
-
-        assert_eq!(roles(&storage, &ada).len(), 3);
-        unchanged("members");
-        assert_eq!(open_invitations(&storage, &ada), [id(11)]);
-        unchanged("invitations");
-        not_found(storage.change_role(&ada, id(4), Role::Member));
-        unchanged("change_role of theirs");
-        storage.change_role(&ada, id(SAM), Role::Manager).unwrap();
-        unchanged("a promotion");
-        storage.change_role(&ada, id(ADA), Role::Member).unwrap();
-        unchanged("a demotion");
-        let sam = caller(100, SAM);
-        storage.change_role(&sam, id(ADA), Role::Manager).unwrap();
-        unchanged("the role given back");
-        not_found(storage.remove_member(&ada, id(4)));
-        unchanged("remove_member of theirs");
-        storage.remove_member(&ada, id(SAM)).unwrap();
-        unchanged("remove_member");
-        not_found(storage.cancel_invitation(&ada, id(21), 0));
-        unchanged("cancel_invitation of theirs");
-        storage.cancel_invitation(&ada, id(11), 0).unwrap();
-        unchanged("cancel_invitation");
-
-        // Someone who says they are of a household that they are not of.
-        let intruder = caller(200, KIM);
-        not_found(storage.members(&intruder).map(drop));
-        not_found(storage.invitations(&intruder, 0).map(drop));
-        not_found(storage.change_role(&intruder, id(ADA), Role::Member));
-        not_found(storage.remove_member(&intruder, id(ADA)));
-        not_found(storage.cancel_invitation(&intruder, id(11), 0));
-        not_found(storage.members(&caller(99, ADA)).map(drop));
-        unchanged("an intruder");
-    }
 }
+
+#[cfg(test)]
+mod tests;

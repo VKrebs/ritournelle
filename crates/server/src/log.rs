@@ -165,8 +165,9 @@ fn known(method: &Method) -> &'static str {
 #[cfg(test)]
 pub mod captured {
     use std::io::{self, Write};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, LazyLock, Mutex};
 
+    use tracing::Dispatch;
     use tracing::subscriber::DefaultGuard;
 
     #[derive(Clone, Default)]
@@ -189,8 +190,17 @@ pub mod captured {
         }
     }
 
+    /// A log that takes nothing. As long as `tracing` knows one log alone, whether
+    /// a line is ever written is decided by the thread that reaches it first: a
+    /// test beside the one that listens could silence that line for it.
+    static SECOND: LazyLock<Dispatch> = LazyLock::new(|| {
+        let nothing = super::filter("off").unwrap();
+        Dispatch::new(super::subscriber(nothing, io::sink))
+    });
+
     /// Logs of this thread only, until the guard is dropped.
     pub fn start(setting: &str) -> (Log, DefaultGuard) {
+        LazyLock::force(&SECOND);
         let log = Log::default();
         let writer = log.clone();
         let targets = super::filter(setting).unwrap();

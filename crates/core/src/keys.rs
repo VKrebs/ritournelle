@@ -147,9 +147,13 @@ pub struct KeyNotice {
     pub fingerprint: [u8; 32],
 }
 
+/// The length of what `HouseholdKey::lock_for` gives.
+pub const LOCK: usize = crypto::locked_length(32);
+
 /// Key number `number`, sealed with the later one `sealed_with`. The server
-/// keeps it.
-#[derive(Clone, Debug)]
+/// keeps it. The order of the fields is part of the messages in `wire`: never
+/// change it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Older {
     pub number: u32,
     pub sealed_with: u32,
@@ -172,6 +176,13 @@ impl fmt::Debug for HouseholdKey {
 impl fmt::Debug for KeyRing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("KeyRing")
+    }
+}
+
+impl Older {
+    /// Whether the sealed bytes are as long as those that `after` gives.
+    pub fn has_a_right_size(&self) -> bool {
+        self.sealed.len() == crypto::sealed_length(32)
     }
 }
 
