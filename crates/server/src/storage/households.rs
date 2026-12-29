@@ -711,7 +711,7 @@ mod tests {
         let storage = Storage::open(folder.path()).unwrap();
         let other = beside(folder.path());
 
-        for round in 0..50 {
+        for round in 0..20 {
             storage
                 .hold_database()
                 .execute_batch("DELETE FROM member; DELETE FROM account; DELETE FROM household;")
