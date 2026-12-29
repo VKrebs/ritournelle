@@ -250,6 +250,31 @@ mod tests {
     }
 
     #[test]
+    fn a_member_cannot_change_roles_or_remove() {
+        let mut home = household();
+
+        // Also on themself, where marking away would be open to them.
+        for of in [ALEX, SAM, KIM] {
+            let changes = [
+                role(of, Role::Member),
+                role(of, Role::Manager),
+                remove(of, false),
+                remove(of, true),
+            ];
+            for change in changes {
+                refused(&mut home, SAM, change, Refusal::NotAManager);
+            }
+        }
+    }
+
+    #[test]
+    fn a_member_without_a_login_cannot_be_made_manager() {
+        let mut home = household();
+
+        refused(&mut home, ALEX, role(KIM, Role::Manager), Refusal::NoLogin);
+    }
+
+    #[test]
     fn a_removed_member_stays_under_their_name() {
         let mut home = household();
         made(&mut home, ALEX, role(SAM, Role::Manager));
@@ -360,19 +385,17 @@ mod tests {
         let mut home = household();
         let longest = "a".repeat(64);
         let too_long = "a".repeat(65);
-        let others = [
-            "",
-            &too_long,
-            "Europe/Paris ",
-            "America/New York",
-            "Europe/Montréal",
-            "Europe.Paris",
-            "Europe\\Paris",
-            "UTC\n",
-        ];
-
-        for other in others {
+        for other in ["", &too_long, "Europe/Montréal"] {
             rejected(&mut home, ALEX, time_zone(other), Rejected::BadTimeZone);
+        }
+        // Every ASCII character, one at a time.
+        for character in (0..=127).map(char::from) {
+            let change = time_zone(&format!("Europe{character}Paris"));
+            if character.is_ascii_alphanumeric() || "/_+-".contains(character) {
+                made(&mut home, ALEX, change);
+            } else {
+                rejected(&mut home, ALEX, change, Rejected::BadTimeZone);
+            }
         }
         let names = [
             "UTC",
