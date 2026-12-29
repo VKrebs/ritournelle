@@ -119,6 +119,39 @@ impl Work {
     }
 }
 
+impl Bundle {
+    /// The bytes to seal or lock for those who may have the member's secret, in
+    /// a place that is wiped. Never to log, store as they are or compare.
+    pub(crate) fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(
+            [
+                &self.household.as_bytes()[..],
+                self.member.as_bytes(),
+                self.secret.to_bytes(),
+                &self.anchor.0,
+            ]
+            .concat(),
+        )
+    }
+
+    /// Reads the bundle out of what was opened. Whose it says it is, the caller
+    /// must check.
+    pub(crate) fn from_slice(bytes: &[u8]) -> Result<Self, Unreadable> {
+        if bytes.len() != CONTENT {
+            return Err(Unreadable);
+        }
+        let (household, rest) = bytes.split_at(16);
+        let (member, rest) = rest.split_at(16);
+        let (secret, anchor) = rest.split_at(32);
+        Ok(Self {
+            household: Id::from_bytes(household.try_into().map_err(|_| Unreadable)?),
+            member: Id::from_bytes(member.try_into().map_err(|_| Unreadable)?),
+            secret: MemberSecret::from_slice(secret)?,
+            anchor: Anchor(anchor.try_into().map_err(|_| Unreadable)?),
+        })
+    }
+}
+
 impl Proof {
     /// To send to the server. Never to log, store as they are or compare.
     pub fn as_bytes(&self) -> &[u8; 32] {
@@ -321,15 +354,7 @@ fn times_two(value: u8) -> u8 {
 /// it for as long as they like, whatever the password or recovery code is now.
 /// Only new keys (`RenewKeys`, a change of the list of members) end that.
 pub fn lock(bundle: &Bundle, means: Means, key: &UnlockKey, rng: &mut impl CryptoRng) -> Vec<u8> {
-    let content = Zeroizing::new(
-        [
-            &bundle.household.as_bytes()[..],
-            bundle.member.as_bytes(),
-            bundle.secret.to_bytes(),
-            &bundle.anchor.0,
-        ]
-        .concat(),
-    );
+    let content = bundle.to_bytes();
     let about = about(bundle.household, bundle.member, means);
     crypto::seal(&key.0, LOCK_PURPOSE, &about, &content, rng)
 }
@@ -345,21 +370,11 @@ pub fn unlock(
 ) -> Result<Bundle, Unreadable> {
     let about = about(household, member, means);
     let content = crypto::open(&key.0, LOCK_PURPOSE, &about, locked)?;
-    if content.len() != CONTENT {
+    let bundle = Bundle::from_slice(&content)?;
+    if bundle.household != household || bundle.member != member {
         return Err(Unreadable);
     }
-    let (inside_household, rest) = content.split_at(16);
-    let (inside_member, rest) = rest.split_at(16);
-    let (secret, anchor) = rest.split_at(32);
-    if inside_household != household.as_bytes() || inside_member != member.as_bytes() {
-        return Err(Unreadable);
-    }
-    Ok(Bundle {
-        household,
-        member,
-        secret: MemberSecret::from_slice(secret)?,
-        anchor: Anchor(anchor.try_into().map_err(|_| Unreadable)?),
-    })
+    Ok(bundle)
 }
 
 /// What a lock belongs to. Each part has one length, so that none runs into the

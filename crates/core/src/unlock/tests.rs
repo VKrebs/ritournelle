@@ -86,6 +86,24 @@ fn one_means_does_not_open_the_lock_of_another() {
 }
 
 #[test]
+fn a_bundle_reads_back_from_exactly_its_bytes() {
+    let bytes = bundle().to_bytes();
+    let parts = [&[HOUSEHOLD; 16][..], &[SAM; 16], &[5; 32], &[6; 32]].concat();
+    let read = Bundle::from_slice(&bytes).unwrap();
+
+    assert_eq!(*bytes, parts);
+    assert_eq!(read.household, id(HOUSEHOLD));
+    assert_eq!(read.member, id(SAM));
+    assert_eq!(read.secret.to_bytes(), &[5; 32]);
+    assert_eq!(read.anchor, Anchor([6; 32]));
+    // Neither bytes left over nor bytes missing.
+    assert!(refused(Bundle::from_slice(&[&parts[..], &[0]].concat())));
+    for length in 0..parts.len() {
+        assert!(refused(Bundle::from_slice(&parts[..length])), "{length}");
+    }
+}
+
+#[test]
 fn a_lock_opens_only_for_its_household_and_member() {
     let (key, locked) = (key(Means::Password), locked(Means::Password));
     let open_for =
