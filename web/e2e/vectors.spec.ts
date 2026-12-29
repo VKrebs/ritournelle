@@ -40,6 +40,8 @@ test("the browser reproduces the published test values", async ({ page }) => {
     "Argon2id: ok",
     "HKDF-SHA-256: ok",
     "Ed25519, test 1: ok",
+    "Ed25519, test 2: ok",
+    "Ed25519, test 3: ok",
     "HPKE, base mode: ok",
     "HPKE, auth mode: ok",
     "sealing and locking with real randomness: ok",

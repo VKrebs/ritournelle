@@ -13,8 +13,9 @@ ritournelle-core = { path = "crates/core" }
 # Without armor, plugins and the other ways to encrypt: a passphrase is enough.
 age = { version = "0.13", default-features = false }
 anyhow = "1"
-# Encryption. Only `crates/core/src/crypto.rs` names these libraries. Each feature that
-# wipes what they work with is on.
+# Encryption. Only `crates/core/src/crypto.rs` names these libraries. Their features that
+# wipe what they work with are on, but wiping inside the libraries is best effort: some,
+# such as blake2 under argon2 and poly1305 under chacha20poly1305, keep theirs off.
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 axum = { version = "0.8", default-features = false }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
@@ -77,6 +78,10 @@ opt-level = 3
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+
+# Tests sign and lock many times over.
+[profile.dev.package.curve25519-dalek]
 opt-level = 3
 
 # In the browser too, small code would make a password take much longer.
