@@ -2,10 +2,10 @@
 
 ## 1. Members and permissions
 
-- [ ] 1.1 Add households, members, accounts and invitations to storage; verify that upgrading an empty server from change 1 succeeds
-- [ ] 1.2 Add the permission function to `core`; verify it with a table of every role and action
-- [ ] 1.3 Limit every request to the caller's household; verify with a test that tries each address with the identifiers of a second household created by the test
-- [ ] 1.4 Add time zone, away status, removal and anonymising; verify each scenario, including the last manager; in the page, keep a day as year, month and day, never as a moment, and verify that it stays the same day in America and in Asia
+- [x] 1.1 Add households, members, accounts and invitations to storage; verify that upgrading an empty server from change 1 succeeds
+- [x] 1.2 Add the permission function to `core`; verify it with a table of every role and action
+- [x] 1.3 Limit every request to the caller's household; verify with a test that tries each address with the identifiers of a second household created by the test
+- [x] 1.4 Add time zone, away status, removal and anonymising; verify each scenario, including the last manager; in the page, keep a day as year, month and day, never as a moment, and verify that it stays the same day in America and in Asia
 
 ## 2. Encryption
 
@@ -13,23 +13,23 @@
 - [ ] 2.2 Add household and member keys, locking them to members, and new household keys; verify that a removed member's keys open old content and no new content
 - [ ] 2.3 Add unlocking by password, passkey and recovery code; verify each, and a passkey that cannot unlock
 - [ ] 2.4 Add approval of a new device with the short code; verify that a swapped public key produces different codes
-- [ ] 2.5 Store household and member data as sealed, signed records, with names in a record of their own; verify with a test that searches the data folder and log for every name used, before and after deleting a member
+- [ ] 2.5 Store household and member data as sealed, signed records, with names in a record of their own; verify with a test that searches the data folder and log for every name used, before and after deleting a member; add members by name here, send the signed list of members with each change of role and each removal, which also brings a new household key, extend the isolation test to identifiers in a body, and refuse the identifier of zeros, which stands for a badly written one
 
 ## 3. Sign-in
 
-- [ ] 3.1 Add password sign-in with delays after failures; verify identical answers for unknown and known accounts, and that the password never appears in a request
-- [ ] 3.2 Add sessions with secure cookies and origin checks; verify that an ended session is refused at once
-- [ ] 3.3 Add first-run setup with the one-time code; verify that it works once, is refused without the code, and that nobody can register uninvited
+- [ ] 3.1 Add password sign-in with delays after failures; settle how user names are compared and that none is empty, and that people with only a passkey or a home login need none, before the first account is stored; verify identical answers for unknown and known accounts, and that the password never appears in a request
+- [ ] 3.2 Add sessions with secure cookies and origin checks; verify that an ended session is refused at once, also when it ends while a request is still being sent, and that a failing database is not taken for a missing session
+- [ ] 3.3 Add first-run setup with the one-time code, which also seals the household's first settings, the time zone of its first manager's device and the first day of its weeks from their format; delete expired invitations whenever one is created; verify that it works once, is refused without the code, and that nobody can register uninvited
 - [ ] 3.4 Add passkeys; verify adding, using and removing one with a simulated device
 - [ ] 3.5 Add OpenID Connect; verify against a test provider, including an uninvited person
-- [ ] 3.6 Add reset links and the server command; verify single use, expiry and the end of other sessions
-- [ ] 3.7 Document sign-in options and the effect of changing the server address; verify the provider guide against one real provider
+- [ ] 3.6 Add reset links and the server command; verify single use, expiry, the end of other sessions, and that the links of a removed manager stop working
+- [ ] 3.7 Document sign-in options, the effect of changing the server address, and that backups and safety copies made earlier still hold the user names of removed members; verify the provider guide against one real provider
 
 ## 4. Accounts
 
 - [ ] 4.1 Add profile changes with free colours, roles and the list of open invitations; verify each scenario, including the seventh member's colour
 - [ ] 4.2 Add managing sign-in methods with confirmation after 10 minutes; verify changing a password, the last method, and a session older than 10 minutes
-- [ ] 4.3 Add signing out and deleting an account; verify that no household data is left on the device, and the cases of the last manager and the only member
+- [ ] 4.3 Add signing out and deleting an account; verify that no household data is left on the device, and the cases of the last manager, also when only members without a login remain, and of the only member
 - [ ] 4.4 Add the household export with its documented format; verify that it contains everything the household wrote, and no passwords, keys or links
 
 ## 5. Screens

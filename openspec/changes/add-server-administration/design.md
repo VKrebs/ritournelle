@@ -21,7 +21,7 @@ Names that people type are encrypted, so the server cannot show them to its owne
 - *Alternative:* ask each household for a readable name. Rejected: it would give the server household content for a convenience of the owner.
 
 ### Counting accounts, not members
-The server knows accounts. Members without a login exist only in encrypted content, so the overview counts accounts.
+The overview counts accounts. The server also knows how many members have no login, but never their names, and the owner needs no list of them.
 
 ### Removal is a date, then a deletion
 Removing sets a deletion date. Until then the server accepts sign-in and reading but refuses new operations, so a manager's device can still make the export. A daily job deletes what is due.

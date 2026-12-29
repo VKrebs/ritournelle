@@ -19,8 +19,8 @@ Seeing what was done is motivating and settles questions such as "when did we la
 
 ### Modified Capabilities
 
-None.
+None. The household gets one more setting, the first day of its weeks, described in `history`.
 
 ## Impact
 
-Reads data that earlier changes already store on each device. Adds no new kinds of data.
+Reads data that earlier changes already store on each device. Adds one household setting, the first day of its weeks.

@@ -1,6 +1,7 @@
 // How a text of a language file is read. The app and the checks of the texts both use this, so that
 // they cannot disagree. Nothing here depends on Vite, so that Node runs it as it is.
 import { type Formatters, IntlMessageFormat } from "intl-messageformat";
+import type { Day } from "./day.ts";
 import { type Formats, wideSpaces } from "./formats.ts";
 
 /** Reads a text in the ICU message format, and stops with an error if it cannot. */
@@ -28,8 +29,10 @@ function formattersFor(formats: Formats): Formatters {
       // A form of `{…, time}` asks for an hour; a date, also one without a form, does not.
       const clock = options?.hour !== undefined && options.day === undefined;
       return {
-        format: (value: number | Date): string =>
-          clock ? formats.time(value) : formats.date(value, options ?? {}),
+        // A moment for a time, and a day for a date. The checks read only the texts, so nothing
+        // refuses the wrong one of the two before it gets here, where it throws.
+        format: (value: number | Date | Day): string =>
+          clock ? formats.time(value as number | Date) : formats.date(value as Day, options ?? {}),
       } as Intl.DateTimeFormat;
     },
     getPluralRules: (locales, options) => {
@@ -44,9 +47,9 @@ function formattersFor(formats: Formats): Formatters {
 export function formatText(
   message: string,
   formats: Formats,
-  values?: Record<string, string | number | Date>,
+  values?: Record<string, string | number | Date | Day>,
 ): string {
   const read = readMessage(message, formats.language, formattersFor(formats));
-  // Only a value that is not a string, a number or a date would give anything but one string.
+  // Only an object put into a text as it is, as `{day}`, would give anything but one string.
   return wideSpaces(String(read.format(values)));
 }

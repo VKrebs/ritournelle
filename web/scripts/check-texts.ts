@@ -30,6 +30,13 @@ const formatting = /^toLocale(Date|Time)?String$/;
 /** The counts whose plural form every language file must have. */
 const counts = Array.from({ length: 1001 }, (_, count) => count);
 
+// The letters of a skeleton, such as `::EEEEdMMMM`. The code gives a date a day, which has no time,
+// and a time a moment, which is not written as a date.
+const timeFields = /[abBhHkKjJmsSAzZOvVXx]/;
+const dateFields = /[GyYuUrQqMLwWdDFgEec]/;
+// Without one of these, the app takes the form of a time for that of a date.
+const hourFields = /[hHkKjJ]/;
+
 type Plural = {
   value: string;
   type: Intl.PluralRuleType;
@@ -49,6 +56,11 @@ type Message = {
   written: Map<string, string>;
   plurals: Plural[];
   words: string[];
+  /** The values written as a date, and as a time. */
+  dates: Set<string>;
+  times: Set<string>;
+  /** What a date or a time asks for and cannot have. */
+  misasked: Set<string>;
 };
 
 /** Every problem with the texts of this web folder, one line each. */
@@ -276,7 +288,15 @@ function readText(
     problems.push(`${place} ${typeof text === "string" ? "is empty" : "is not a text"}`);
     return undefined;
   }
-  const message: Message = { values: new Set(), written: new Map(), plurals: [], words: [] };
+  const message: Message = {
+    values: new Set(),
+    written: new Map(),
+    plurals: [],
+    words: [],
+    dates: new Set(),
+    times: new Set(),
+    misasked: new Set(),
+  };
   try {
     readMessage(text, language);
     // As it is written: what the app reads has `::jmm` replaced by the clock of the language.
@@ -289,6 +309,14 @@ function readText(
   // format, such as `::compact-short`, has its own punctuation.
   if (language === "fr" && message.words.some((words) => / [»:;!?]|« /.test(words))) {
     problems.push(`${place} has an ordinary space beside « » : ; ! or ?; write \\u00a0 or \\u202f`);
+  }
+  for (const problem of message.misasked) {
+    problems.push(`${place}: ${problem}`);
+  }
+  for (const value of message.dates) {
+    if (message.times.has(value)) {
+      problems.push(`${place}: {${value}} cannot be both a date and a time`);
+    }
   }
   for (const plural of message.plurals) {
     for (const form of missingForms(plural, language)) {
@@ -312,6 +340,23 @@ function collect(elements: MessageFormatElement[], message: Message): void {
       continue;
     }
     message.values.add(element.value);
+    if (element.type === TYPE.date || element.type === TYPE.time) {
+      // A named form, such as `short`, holds only what fits.
+      const skeleton = typeof element.style === "object" ? (element.style?.pattern ?? "") : "";
+      if (element.type === TYPE.date) {
+        message.dates.add(element.value);
+        if (timeFields.test(skeleton)) {
+          message.misasked.add(`{${element.value}} is a date, which has no time or time zone`);
+        }
+      } else {
+        message.times.add(element.value);
+        if (dateFields.test(skeleton)) {
+          message.misasked.add(`{${element.value}} is a time, which has no date`);
+        } else if (skeleton !== "" && !hourFields.test(skeleton)) {
+          message.misasked.add(`{${element.value}} is a time, which needs an hour`);
+        }
+      }
+    }
     if (element.type === TYPE.plural) {
       message.plurals.push({
         value: element.value,

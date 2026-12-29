@@ -1,12 +1,12 @@
-import { useDay } from "../day";
+import { type Day, useDay } from "../day";
 import { useFormats, useText } from "../language";
 import { capitalised } from "../names";
 import styles from "./Today.module.css";
 
-/** The day as `datetime` takes it, from the date on this device: the one in UTC can be another. */
-function isoDay(day: Date): string {
+/** The day as `datetime` takes it. */
+function isoDay({ year, month, day }: Day): string {
   const twoDigits = (part: number) => String(part).padStart(2, "0");
-  return `${day.getFullYear()}-${twoDigits(day.getMonth() + 1)}-${twoDigits(day.getDate())}`;
+  return `${year}-${twoDigits(month)}-${twoDigits(day)}`;
 }
 
 /** Which day it is today. */

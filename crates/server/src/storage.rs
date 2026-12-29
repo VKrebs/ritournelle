@@ -7,7 +7,7 @@ use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -16,6 +16,8 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 use tracing::info;
 
 use crate::advice;
+
+pub mod households;
 
 const DATABASE: &str = "ritournelle.sqlite";
 const LOCK: &str = "ritournelle.lock";
@@ -28,11 +30,45 @@ const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
 
 /// How the data got its present form, oldest first. A released step is never
 /// edited: new ones are added after it.
-const STEPS: &[&str] = &["CREATE TABLE server (
+const STEPS: &[&str] = &[
+    "CREATE TABLE server (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         created_at INTEGER NOT NULL
     ) STRICT;
-    INSERT INTO server (id, created_at) VALUES (1, unixepoch());"];
+    INSERT INTO server (id, created_at) VALUES (1, unixepoch());",
+    // `member` and `invitation` name their household in every key, so that no
+    // row can point into another one.
+    "CREATE TABLE household (
+        id BLOB PRIMARY KEY CHECK (length(id) = 16),
+        created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE account (
+        id BLOB PRIMARY KEY CHECK (length(id) = 16),
+        user_name TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE member (
+        household_id BLOB NOT NULL REFERENCES household (id),
+        id BLOB NOT NULL CHECK (length(id) = 16),
+        account_id BLOB UNIQUE REFERENCES account (id),
+        manager INTEGER NOT NULL CHECK (manager IN (0, 1)),
+        PRIMARY KEY (household_id, id),
+        -- A manager signs in.
+        CHECK (manager = 0 OR account_id IS NOT NULL)
+    ) STRICT;
+    CREATE TABLE invitation (
+        household_id BLOB NOT NULL REFERENCES household (id),
+        id BLOB NOT NULL CHECK (length(id) = 16),
+        member_id BLOB,
+        invited_by BLOB NOT NULL,
+        proof BLOB NOT NULL UNIQUE CHECK (length(proof) = 32),
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (household_id, id),
+        FOREIGN KEY (household_id, member_id) REFERENCES member (household_id, id),
+        FOREIGN KEY (household_id, invited_by) REFERENCES member (household_id, id)
+    ) STRICT;",
+];
 
 /// How the names of temporary files begin and end, and what SQLite adds to the
 /// names of the files that it puts beside a database.
@@ -44,6 +80,9 @@ pub const BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
 /// How the names of safety copies begin, and how those of unfinished ones end.
 pub const SAFETY_COPIES: [&str; 2] = ["before-upgrade-", "before-restore-"];
 const UNFINISHED_SAFETY_COPY: &str = ".sqlite.partial";
+
+/// How long a question to the database waits for another program.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Old enough that no command can still be writing it.
 const LEFT_BY_A_CRASH: Duration = Duration::from_secs(24 * 3600);
@@ -218,20 +257,24 @@ pub struct Storage {
 impl Storage {
     /// Creates the folder when missing and brings its data up to date.
     pub fn open(folder: &Path) -> Result<Self> {
-        open_with(folder, STEPS)
+        let storage = open_with(folder, STEPS)?;
+        storage.clear_the_past();
+        Ok(storage)
     }
 
     /// Whether the database answers.
     pub fn is_well(&self) -> bool {
-        // A panic elsewhere cannot leave a connection half-changed: SQLite
-        // rolls back what was not committed.
-        let connection = self
-            .connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        connection
+        self.connection()
             .query_row("SELECT id FROM server", [], |_| Ok(()))
             .is_ok()
+    }
+
+    fn connection(&self) -> MutexGuard<'_, Connection> {
+        // A panic elsewhere cannot leave a connection half-changed: SQLite
+        // rolls back what was not committed.
+        self.connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -997,7 +1040,7 @@ fn first_bytes(file: &Path) -> io::Result<Vec<u8>> {
 /// Opens an existing file; the path is never read as a URI.
 fn connect(file: &Path, access: OpenFlags) -> Result<Connection> {
     let connection = Connection::open_with_flags(file, access)?;
-    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
     Ok(connection)
 }
 
@@ -1247,6 +1290,46 @@ mod tests {
         let copy = folder.join(&copies[0]);
         check_database(&copy).unwrap();
         assert_eq!(version(&copy), 1);
+    }
+
+    #[test]
+    fn an_empty_server_from_the_first_version_is_upgraded() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        drop(open_with(folder, &one_step()).unwrap());
+        database(folder)
+            .execute("UPDATE server SET created_at = 7", [])
+            .unwrap();
+
+        let storage = Storage::open(folder).unwrap();
+
+        assert!(storage.is_well());
+        assert_eq!(version(&folder.join(DATABASE)), 2);
+        let kept = number(&database(folder), "SELECT created_at FROM server");
+        assert_eq!(kept, 7);
+        let copies = safety_copies(folder);
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert!(copies[0].starts_with("before-upgrade-1-"), "{copies:?}");
+    }
+
+    #[test]
+    fn a_backup_from_the_first_version_can_be_restored() {
+        let first = tempfile::tempdir().unwrap();
+        drop(open_with(first.path(), &one_step()).unwrap());
+        database(first.path())
+            .execute("UPDATE server SET created_at = 7", [])
+            .unwrap();
+        let mut backup = Vec::new();
+        crate::backup::create(first.path(), &mut backup, None).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+
+        crate::backup::restore(folder, &mut &backup[..], None, false).unwrap();
+        drop(Storage::open(folder).unwrap());
+
+        assert_eq!(version(&folder.join(DATABASE)), 2);
+        let kept = number(&database(folder), "SELECT created_at FROM server");
+        assert_eq!(kept, 7);
     }
 
     #[test]

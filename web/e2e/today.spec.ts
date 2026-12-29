@@ -112,6 +112,11 @@ test.describe("on a journey", () => {
     await openAt(page, "2026-12-28T12:00:00Z", "/household");
     await travel("Pacific/Kiritimati");
     await expectDay(page, "Tuesday 29 December", "2026-12-29");
+    // The example's time is not a moment of the zone left behind: in the text and in the list.
+    await expect(page.getByRole("main").getByRole("status")).toContainText("14:30");
+    await expect(page.getByRole("main").locator("details")).toContainText(
+      "14:30 (same as country)",
+    );
     // The same day, which started later here: right also when the date is written again.
     await travel("Pacific/Auckland");
     await page.getByRole("radio", { name: "Français" }).check();

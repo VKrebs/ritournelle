@@ -1,7 +1,14 @@
 //! Rules shared by the server and the browser. No input or output here.
 
+mod household;
+mod id;
+mod permission;
 #[cfg(feature = "wasm")]
 mod wasm;
+
+pub use household::{Change, Household, Member, Profile, Rejected};
+pub use id::{Id, NotAnId};
+pub use permission::{Action, Person, Refusal, Role, may};
 
 /// The version of these rules, so that a program can tell which ones it runs.
 pub fn version() -> &'static str {

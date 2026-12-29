@@ -25,11 +25,17 @@ The timeline SHALL include changes to a chore's points, rhythm or assignment and
 - **THEN** every member can see that change in the timeline
 
 ### Requirement: Balance over time
-The app SHALL show the current balance of each member with its details, and each member's points per week for the last 8 weeks. Weeks start on the first day of the member's regional format.
+The app SHALL show the current balance of each member with its details, and each member's points per week for the last 8 weeks. These weeks SHALL start on the same day for the whole household, which a manager can change, so that everyone compares the same numbers.
 
 #### Scenario: Compare weeks
 - **WHEN** a member opens the balance section
 - **THEN** they see 8 weeks with the points of each member, readable as text as well as graphically
+
+#### Scenario: Members with different weeks
+- **GIVEN** a household whose weeks start on Monday, and a member whose own weeks start on Sunday
+- **WHEN** both this member and another one look at the points per week
+- **THEN** they see the same numbers, for weeks that start on Monday
+- **AND** the calendar of this member still starts on Sunday
 
 ### Requirement: Record per chore
 The app SHALL show, for each chore, when it was last done and by whom, with the chores done longest ago first. Selecting a chore SHALL show all its completions.

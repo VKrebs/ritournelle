@@ -41,7 +41,7 @@ The app SHALL refuse to remove a member's last remaining sign-in method.
 - **THEN** the app refuses and asks them to add another method first
 
 ### Requirement: Reset without email
-A manager SHALL be able to create a reset link for a member of their household. The link SHALL work once and expire after 24 hours.
+A manager SHALL be able to create a reset link for a member of their household. The link SHALL work once and expire after 24 hours. When a manager is removed, the unused reset links that they created SHALL stop working.
 
 #### Scenario: Member forgot their password
 - **WHEN** the member opens the reset link from a manager

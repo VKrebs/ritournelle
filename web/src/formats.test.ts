@@ -11,7 +11,8 @@ import {
 } from "./formats.ts";
 
 // A Monday.
-const day = new Date(2026, 11, 28, 14, 30);
+const day = { year: 2026, month: 12, day: 28 };
+const moment = new Date(2026, 11, 28, 14, 30);
 const written = { weekday: "long", day: "numeric", month: "long" } as const;
 
 /** What these formats show, with every space as an ordinary one. */
@@ -20,7 +21,7 @@ function shown(formats: Formats) {
   return {
     words: plain(formats.date(day, written)),
     digits: plain(formats.date(day, {})),
-    time: plain(formats.time(day)),
+    time: plain(formats.time(moment)),
     number: plain(formats.number(1000.5)),
     firstDay: formats.firstDay,
   };
@@ -72,7 +73,10 @@ test("a country with several languages uses the one of the app", () => {
 });
 
 test("a date in words is written as the app's language writes it in that country", () => {
-  assert.equal(formatsFor("de", "AT").date(new Date(2026, 0, 5), { month: "long" }), "Jänner");
+  assert.equal(
+    formatsFor("de", "AT").date({ year: 2026, month: 1, day: 5 }, { month: "long" }),
+    "Jänner",
+  );
   assert.equal(shown(formatsFor("en", "CA")).words, "Monday, December 28");
   assert.equal(shown(formatsFor("es", "US")).words, "lunes, 28 de diciembre");
   // Latvia writes year, day, month, which counts as day, month, year.
@@ -84,7 +88,7 @@ test("a day's name alone is a word, not a date in digits", () => {
 });
 
 test("every country gives dates in digits with two, two and four digits", () => {
-  const early = new Date(2026, 2, 8);
+  const early = { year: 2026, month: 3, day: 8 };
   for (const region of regions) {
     for (const language of ["en", "fr", "es"]) {
       const digits = formatsFor(language, region).date(early, {});
@@ -124,8 +128,8 @@ test("a personal choice changes its part alone", () => {
 test("the 12-hour clock of a country that has it is written as there", () => {
   for (const region of ["NZ", "AU", "US", "GR"]) {
     for (const language of ["en", "fr"]) {
-      const own = formatsFor(language, region).time(day);
-      assert.equal(formatsFor(language, region, { hours: 12 }).time(day), own, region);
+      const own = formatsFor(language, region).time(moment);
+      assert.equal(formatsFor(language, region, { hours: 12 }).time(moment), own, region);
     }
   }
   assert.equal(shown(formatsFor("en", "NZ", { hours: 12 })).time, "2:30 pm");
@@ -195,22 +199,14 @@ test("formats already made follow the time zone of the device", () => {
     const formats = formatsFor("en", "GB");
     const summer = new Date(Date.UTC(2026, 6, 1, 23, 30));
     const winter = new Date(Date.UTC(2026, 0, 1, 12));
-    const seen = () => [
-      formats.date(summer, written),
-      formats.date(summer, {}),
-      formats.time(summer),
-      formats.time(winter),
-    ];
+    const seen = () => [formats.time(summer), formats.time(winter)];
     process.env.TZ = "Europe/London";
-    assert.deepEqual(seen(), ["Thursday 2 July", "02/07/2026", "0:30", "12:00"]);
+    assert.deepEqual(seen(), ["0:30", "12:00"]);
     // In winter, London and Reykjavik have the same time, and in summer they do not.
     process.env.TZ = "Atlantic/Reykjavik";
-    assert.deepEqual(seen(), ["Wednesday 1 July", "01/07/2026", "23:30", "12:00"]);
+    assert.deepEqual(seen(), ["23:30", "12:00"]);
     process.env.TZ = "Asia/Kolkata";
-    assert.deepEqual(seen(), ["Thursday 2 July", "02/07/2026", "5:00", "17:30"]);
-    // A form that asks for the zone's name gets the device's, not the one that formats are kept in.
-    const named = formats.date(summer, { month: "long", timeZoneName: "short" });
-    assert.match(named, /GMT\+5:30/);
+    assert.deepEqual(seen(), ["5:00", "17:30"]);
   } finally {
     if (before === undefined) {
       delete process.env.TZ;
@@ -218,6 +214,33 @@ test("formats already made follow the time zone of the device", () => {
       process.env.TZ = before;
     }
   }
+});
+
+test("the form of a date takes no time and no time zone", () => {
+  const formats = formatsFor("en", "FR");
+  // Never called: the type check fails if one of these forms is accepted.
+  const _refused = () => [
+    // @ts-expect-error
+    formats.date(day, { hour: "numeric" }),
+    // @ts-expect-error
+    formats.date(day, { minute: "2-digit" }),
+    // @ts-expect-error
+    formats.date(day, { second: "2-digit" }),
+    // @ts-expect-error
+    formats.date(day, { fractionalSecondDigits: 1 }),
+    // @ts-expect-error
+    formats.date(day, { dayPeriod: "short" }),
+    // @ts-expect-error
+    formats.date(day, { timeStyle: "short" }),
+    // @ts-expect-error
+    formats.date(day, { hour12: true }),
+    // @ts-expect-error
+    formats.date(day, { hourCycle: "h23" }),
+    // @ts-expect-error
+    formats.date(day, { timeZone: "UTC" }),
+    // @ts-expect-error
+    formats.date(day, { timeZoneName: "short" }),
+  ];
 });
 
 test("dates chosen with the year first keep the country's order in words", () => {
@@ -239,7 +262,7 @@ test("a language that the country does not speak is written as it is", () => {
 });
 
 test("a date in digits shows the parts that were asked for", () => {
-  const early = new Date(2026, 2, 8);
+  const early = { year: 2026, month: 3, day: 8 };
   const formats = formatsFor("en", "FR");
   assert.equal(formats.date(early, { day: "numeric" }), "8");
   assert.equal(formats.date(early, { year: "numeric" }), "2026");
@@ -310,7 +333,7 @@ test("no country writes with a narrow space", () => {
           formats.date(day, written),
           formats.date(day, {}),
           formats.date(day, { month: "long", year: "numeric" }),
-          formats.time(day),
+          formats.time(moment),
           formats.time(new Date(2026, 11, 28, 0, 5)),
         ].join("");
         if (/[\u202f\u2009]/.test(shown)) {
