@@ -4,12 +4,14 @@
 //! that the server says. So each checks what it receives with the code below: the
 //! server with `Submitted::check`, a device with `Everything::open`.
 
+use std::collections::BTreeSet;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::Id;
 use crate::household::Household;
-use crate::keys::{self, HouseholdKey, KeyNotice, KeyRing, MemberSecret, Older, Public};
+use crate::keys::{self, HouseholdKey, KeyRing, MemberSecret, Older, Public};
 use crate::record::{SealedRecord, Slot};
 use crate::roster::{Refused, Roster, RosterChange, SignedEntry};
 use crate::unlock::Anchor;
@@ -40,8 +42,9 @@ pub struct Everything {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Submitted {
     pub entry: SignedEntry,
-    /// An earlier household key, sealed with the new one.
-    pub older: Option<Older>,
+    /// Earlier household keys, sealed with the new one: as many as it takes to lead
+    /// to all that the author has.
+    pub older: Vec<Older>,
     /// The household key, locked for each of these members and invitations.
     pub locks: Vec<(Id, Vec<u8>)>,
     /// What the household calls a member who is added.
@@ -82,11 +85,13 @@ impl Message for SealedRecord {}
 pub struct Opened {
     /// The device keeps it, and gives it as `known` the next time.
     pub roster: Roster,
-    /// Up to the newest key that can be reached. That is an earlier one than the
-    /// list announces if someone kept the present one from this member. Then the
-    /// device can still read what came before, and make a new key with a removal,
-    /// but writes no record.
+    /// Every key that can be reached.
     pub keys: KeyRing,
+    /// Whether the present key of the list is not among them. Someone kept it from
+    /// this member with a lock that gives nothing, or the server holds it back; the
+    /// device cannot tell which. It still reads what came before, but writes no
+    /// record and invites nobody. A change that brings a new key ends this.
+    pub lacks_present_key: bool,
     pub household: Household,
 }
 
@@ -131,27 +136,24 @@ impl Everything {
         let household = Household::open(&roster, &keys, &self.records);
         Ok(Opened {
             roster,
+            lacks_present_key: keys.present().is_none(),
             keys,
             household,
         })
     }
 
-    /// The household keys up to the newest that a lock gives. A useless lock must
-    /// not keep a manager from removing whoever made it.
+    /// The household keys that the locks give, all of them, and those that these
+    /// lead to. A member who makes a useless lock, or seals a false older key, takes
+    /// nothing away from whoever was here before.
     fn open_keys(&self, roster: &Roster, member: Id, secret: &MemberSecret) -> Option<KeyRing> {
         let household = roster.household();
-        let unlock = |notice: &KeyNotice| {
-            let mut locks = self.locks.iter().filter(|(of, _)| *of == notice.number);
-            locks.find_map(|(_, locked)| {
-                let with = secret.receiving();
-                HouseholdKey::unlock(household, member, with, locked, notice).ok()
-            })
-        };
         let notices = roster.notices();
-        let (upto, newest) = (1..=notices.len())
-            .rev()
-            .find_map(|upto| Some((upto, unlock(&notices[upto - 1])?)))?;
-        KeyRing::open(household, newest, &self.older, &notices[..upto]).ok()
+        let unlock = |(number, locked): &(u32, Vec<u8>)| {
+            let notice = notices.iter().find(|notice| notice.number == *number)?;
+            HouseholdKey::unlock(household, member, secret.receiving(), locked, notice).ok()
+        };
+        let own = self.locks.iter().filter_map(unlock).collect();
+        KeyRing::open(household, own, &self.older, notices).ok()
     }
 }
 
@@ -173,7 +175,7 @@ impl Submitted {
     /// is the list with the change, and `kept` the invitations that the server
     /// still has after it.
     ///
-    /// The server cannot tell what is inside the locks, the older key and the
+    /// The server cannot tell what is inside the locks, the older keys and the
     /// record: whoever opens them finds out.
     pub fn check(&self, roster: &Roster, kept: &[(Id, i64)]) -> Result<(), Refused> {
         let mut added = None;
@@ -215,17 +217,22 @@ impl Submitted {
         }
     }
 
-    /// One earlier key, sealed with the new one, `next`, or none. Which one is for
-    /// the author to say: they may lack the one just before.
+    /// Earlier keys, each once and sealed with the new one, `next`, or none if there
+    /// is no new one. Which ones is for the author to say: only they know what they
+    /// have, and what is false among the older keys that are there.
     fn check_older(&self, next: Option<u32>) -> Result<(), Refused> {
-        let sound = match (&self.older, next) {
-            (None, None) => true,
-            (Some(older), Some(next)) => {
-                older.sealed_with == next
-                    && (1..next).contains(&older.number)
-                    && older.has_a_right_size()
+        let sound = match next {
+            None => self.older.is_empty(),
+            Some(next) => {
+                let mut seen = BTreeSet::new();
+                !self.older.is_empty()
+                    && self.older.iter().all(|older| {
+                        older.sealed_with == next
+                            && (1..next).contains(&older.number)
+                            && older.has_a_right_size()
+                            && seen.insert(older.number)
+                    })
             }
-            _ => false,
         };
         if sound { Ok(()) } else { Err(Refused::Broken) }
     }

@@ -194,7 +194,7 @@ impl Device {
 pub fn alone(entry: SignedEntry) -> Submitted {
     Submitted {
         entry,
-        older: None,
+        older: Vec::new(),
         locks: Vec::new(),
         record: None,
         forget: false,
@@ -268,14 +268,12 @@ impl Look {
         self.with_key(entry, &key, older)
     }
 
-    pub fn next_key(&self) -> (HouseholdKey, Older) {
-        let present = self.opened.roster.key();
-        let newest = self.opened.keys.newest();
-        newest.after(self.home(), present, &mut rng()).unwrap()
+    pub fn next_key(&self) -> (HouseholdKey, Vec<Older>) {
+        self.opened.keys.next(self.home(), &mut rng()).unwrap()
     }
 
     /// The change with the new key for everyone who gets it.
-    fn with_key(&self, entry: SignedEntry, key: &HouseholdKey, older: Older) -> Submitted {
+    fn with_key(&self, entry: SignedEntry, key: &HouseholdKey, older: Vec<Older>) -> Submitted {
         let mut roster = self.opened.roster.clone();
         roster.accept(&entry).unwrap();
         let locks = holders(&roster, &self.everything.invitations).into_iter();
@@ -284,7 +282,7 @@ impl Look {
             (holder, locked.unwrap())
         });
         Submitted {
-            older: Some(older),
+            older,
             locks: locks.collect(),
             ..alone(entry)
         }
@@ -348,6 +346,14 @@ pub fn forge(entry: &Entry, by: &MemberSecret) -> SignedEntry {
         second: None,
         entry,
     }
+}
+
+/// The same for other keys of `by`, which sign it too.
+pub fn forge_renewal(entry: &Entry, by: &MemberSecret, new: &MemberSecret) -> SignedEntry {
+    let mut signed = forge(entry, by);
+    let purpose = "ritournelle/v1/roster-entry-second";
+    signed.second = Some(new.signing().sign(purpose, &signed.entry));
+    signed
 }
 
 /// A server's data, made once and copied for each test.

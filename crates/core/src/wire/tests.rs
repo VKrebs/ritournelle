@@ -138,13 +138,9 @@ impl Stored {
             HouseholdKey::first(&mut rng);
         }
         let opened = self.opens(by);
-        let (next, older) = opened
-            .keys
-            .newest()
-            .after(id(HOUSEHOLD), self.roster.key(), &mut rng)
-            .unwrap();
+        let (next, older) = opened.keys.next(id(HOUSEHOLD), &mut rng).unwrap();
         self.lists(by, change, Some(&next));
-        self.everything.older.push(older);
+        self.everything.older.extend(older);
         for holder in lock_to {
             self.locks(&next, *holder, &keys_of(*holder).public());
         }
@@ -218,7 +214,7 @@ fn samples() -> (Everything, Vec<u8>, Submitted, Vec<u8>) {
     .concat();
     let submitted = Submitted {
         entry: entry(None),
-        older: Some(older),
+        older: vec![older],
         locks: vec![(id(SAM), vec![10, 11])],
         record: Some(record(Slot::Household)),
         forget: true,
@@ -374,6 +370,8 @@ fn a_device_opens_with_the_newest_key_that_it_can_reach() {
     let opened = home.opens(ALEX);
 
     assert_eq!((opened.keys.newest().number(), sams.number()), (1, 2));
+    assert!(opened.lacks_present_key);
+    assert!(!home.opens(SAM).lacks_present_key);
     assert_eq!(opened.roster.key().number, 2);
     assert_eq!(name_of(&opened, ALEX).as_deref(), Some("Alex"));
     let ignored = [(slot_of(SAM), Unread::MissingKey)];
@@ -383,6 +381,7 @@ fn a_device_opens_with_the_newest_key_that_it_can_reach() {
     home.changes_key(ALEX, RosterChange::Remove { of: id(SAM) }, &[ALEX]);
     let opened = home.opens(ALEX);
     assert_eq!(opened.keys.newest().number(), 3);
+    assert!(!opened.lacks_present_key);
     assert_eq!(opened.keys.missing(), [2]);
     assert_eq!(name_of(&opened, ALEX).as_deref(), Some("Alex"));
 }
@@ -422,8 +421,7 @@ fn submitted(by: u8, change: RosterChange) -> (Submitted, Roster) {
     HouseholdKey::first(&mut rng);
     let roster = &HOME.roster;
     let opened = HOME.opens(by);
-    let after = opened.keys.newest();
-    let (next, _) = after.after(id(HOUSEHOLD), roster.key(), &mut rng).unwrap();
+    let (next, _) = opened.keys.next(id(HOUSEHOLD), &mut rng).unwrap();
     let entry = match change {
         RosterChange::RenewKeys { .. } => {
             roster.renew(id(by), &next, keys_of(by), keys_of(by + 10))
@@ -436,7 +434,7 @@ fn submitted(by: u8, change: RosterChange) -> (Submitted, Roster) {
     roster.accept(&entry).unwrap();
     let submitted = Submitted {
         entry,
-        older: None,
+        older: Vec::new(),
         locks: Vec::new(),
         record: None,
         forget: false,
@@ -487,7 +485,7 @@ fn most_changes_come_alone() {
             &[
                 ("a lock", Refused::Broken, &|s| s.locks.push(a_lock(ALEX))),
                 ("an older key", Refused::Broken, &|s| {
-                    s.older = Some(an_older_key(1, 2));
+                    s.older = vec![an_older_key(1, 2)];
                 }),
                 ("a record", Refused::Broken, &|s| {
                     s.record = Some(record_of(SAM, 1, 1));
@@ -525,7 +523,7 @@ fn a_new_member_comes_with_their_first_record() {
             }),
             ("a lock", Refused::Broken, &|s| s.locks.push(a_lock(NOBODY))),
             ("an older key", Refused::Broken, &|s| {
-                s.older = Some(an_older_key(1, 2));
+                s.older = vec![an_older_key(1, 2)];
             }),
             ("forget", Refused::Broken, &|s| s.forget = true),
         ],
@@ -561,7 +559,7 @@ fn an_invitation_comes_with_one_lock() {
                 s.record = Some(record_of(KIM, 1, 1));
             }),
             ("an older key", Refused::Broken, &|s| {
-                s.older = Some(an_older_key(1, 2));
+                s.older = vec![an_older_key(1, 2)];
             }),
             ("forget", Refused::Broken, &|s| s.forget = true),
         ],
@@ -571,24 +569,30 @@ fn an_invitation_comes_with_one_lock() {
 /// What can be wrong with a change that brings a new key for Alex and the open
 /// invitation.
 const WITH_A_KEY: Cases<'static> = &[
-    ("no older key", Refused::Broken, &|s| s.older = None),
+    ("no older key", Refused::Broken, &|s| s.older.clear()),
+    ("one older key twice", Refused::Broken, &|s| {
+        s.older.push(s.older[0].clone());
+    }),
+    ("a false one beside it", Refused::Broken, &|s| {
+        s.older.push(an_older_key(2, 2));
+    }),
     ("older key 0", Refused::Broken, &|s| {
-        s.older = Some(an_older_key(0, 2));
+        s.older = vec![an_older_key(0, 2)];
     }),
     ("the new key", Refused::Broken, &|s| {
-        s.older = Some(an_older_key(2, 2));
+        s.older = vec![an_older_key(2, 2)];
     }),
     ("sealed with another", Refused::Broken, &|s| {
-        s.older = Some(an_older_key(1, 3));
+        s.older = vec![an_older_key(1, 3)];
     }),
     ("sealed with an old one", Refused::Broken, &|s| {
-        s.older = Some(an_older_key(1, 1));
+        s.older = vec![an_older_key(1, 1)];
     }),
     ("a longer older key", Refused::Broken, &|s| {
-        s.older.as_mut().unwrap().sealed.push(0);
+        s.older[0].sealed.push(0);
     }),
     ("a shorter older key", Refused::Broken, &|s| {
-        s.older.as_mut().unwrap().sealed.pop();
+        s.older[0].sealed.pop();
     }),
     ("no locks", Refused::Broken, &|s| s.locks.clear()),
     ("one lock missing", Refused::Broken, &|s| {
@@ -618,7 +622,7 @@ const WITH_A_KEY: Cases<'static> = &[
 #[test]
 fn a_removal_comes_with_the_new_key_for_everyone_else() {
     let (mut right, roster) = submitted(ALEX, RosterChange::Remove { of: id(SAM) });
-    right.older = Some(an_older_key(1, 2));
+    right.older = vec![an_older_key(1, 2)];
     right.locks = vec![a_lock(OPEN), a_lock(ALEX)];
     let kept = &HOME.everything.invitations;
     only_takes(&right, &roster, kept, WITH_A_KEY);
@@ -635,7 +639,7 @@ fn a_removal_comes_with_the_new_key_for_everyone_else() {
 fn new_keys_come_with_a_new_household_key() {
     let public = keys_of(SAM + 10).public();
     let (mut right, roster) = submitted(SAM, RosterChange::RenewKeys { public });
-    right.older = Some(an_older_key(1, 2));
+    right.older = vec![an_older_key(1, 2)];
     right.locks = vec![a_lock(SAM), a_lock(ALEX), a_lock(OPEN)];
     let kept = &HOME.everything.invitations;
 
@@ -645,9 +649,33 @@ fn new_keys_come_with_a_new_household_key() {
 }
 
 #[test]
+fn a_change_seals_several_older_keys_if_it_has_to() {
+    let mut home = HOME.clone();
+    home.changes_key(ALEX, RosterChange::Remove { of: id(KIM) }, &[ALEX, SAM]);
+    let mut rng = NotRandom::default();
+    HouseholdKey::first(&mut rng);
+    HouseholdKey::first(&mut rng);
+    let next = home.opens(ALEX).keys.next(id(HOUSEHOLD), &mut rng);
+    let change = RosterChange::Remove { of: id(SAM) };
+    home.lists(ALEX, change, Some(&next.unwrap().0));
+    let right = Submitted {
+        entry: home.everything.entries.pop().unwrap(),
+        older: vec![an_older_key(2, 3), an_older_key(1, 3)],
+        locks: vec![a_lock(ALEX), a_lock(OPEN)],
+        record: None,
+        forget: false,
+    };
+    let cases: Cases<'_> = &[("one that is sealed with another", Refused::Broken, &|s| {
+        s.older[1].sealed_with = 2;
+    })];
+
+    only_takes(&right, &home.roster, &HOME.everything.invitations, cases);
+}
+
+#[test]
 fn a_lock_for_a_link_that_just_expired_asks_to_look_again() {
     let (mut right, roster) = submitted(ALEX, RosterChange::Remove { of: id(SAM) });
-    right.older = Some(an_older_key(1, 2));
+    right.older = vec![an_older_key(1, 2)];
     right.locks = vec![a_lock(ALEX)];
     let expired: Cases<'_> = &[("expired", Refused::OutOfDate, &|s| {
         s.locks.push(a_lock(OPEN));
@@ -662,7 +690,7 @@ fn founding_and_joining_are_no_changes_to_submit() {
     for entry in [&given.entries[0], &given.entries[3]] {
         let submitted = Submitted {
             entry: entry.clone(),
-            older: None,
+            older: Vec::new(),
             locks: Vec::new(),
             record: None,
             forget: false,

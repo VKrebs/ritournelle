@@ -104,7 +104,7 @@ impl Storage {
     /// it: all of it is stored, or nothing.
     ///
     /// The server cannot tell whether a lock gives the new key, whether the older
-    /// key is right, and what the record says. The devices check that.
+    /// keys are right, and what the record says. The devices check that.
     pub fn change(&self, caller: &Caller, submitted: &Submitted, now: i64) -> Result<(), Denied> {
         let mut connection = self.connection();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -460,8 +460,8 @@ fn ids(transaction: &Transaction<'_>, table: &str, household: Id) -> rusqlite::R
         .collect()
 }
 
-/// Adds what came with a change to the keys that are there. None is replaced: the
-/// newest may turn out to be useless, and then the ones before it are needed.
+/// Adds what came with a change to the keys that are there. None is ever replaced:
+/// any new one may turn out to be useless, and then those before it are needed.
 fn insert_keys(
     transaction: &Transaction<'_>,
     roster: &Roster,
@@ -471,7 +471,7 @@ fn insert_keys(
     for (holder, locked) in &submitted.locks {
         insert_lock(transaction, roster, *holder, locked)?;
     }
-    if let Some(older) = &submitted.older {
+    for older in &submitted.older {
         transaction.execute(
             "INSERT INTO older_key (household_id, number, sealed_with, sealed)
              VALUES (?1, ?2, ?3, ?4)",

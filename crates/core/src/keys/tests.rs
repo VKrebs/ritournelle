@@ -37,9 +37,14 @@ fn notice(key: &HouseholdKey) -> KeyNotice {
     }
 }
 
-/// The key right after this one, which is the present one.
+/// The key right after this one, and this one sealed with it.
 fn next(key: &HouseholdKey, rng: &mut NotRandom) -> (HouseholdKey, Older) {
-    key.after(id(HOUSEHOLD), &notice(key), rng).unwrap()
+    let next = HouseholdKey {
+        number: key.number + 1,
+        secret: Secret::random(rng),
+    };
+    let older = key.seal_with(&next, id(HOUSEHOLD), rng);
+    (next, older)
 }
 
 /// The keys from the first to number `last`, and each older one sealed.
@@ -92,17 +97,20 @@ fn notices(keys: &[HouseholdKey]) -> Vec<KeyNotice> {
     keys.iter().map(notice).collect()
 }
 
-/// The ring of the newest of these keys, with the older ones as given.
-fn ring(mut keys: Vec<HouseholdKey>, older: &[Older]) -> Result<KeyRing, Unreadable> {
-    let announced = notices(&keys);
-    KeyRing::open(id(HOUSEHOLD), keys.pop().unwrap(), older, &announced)
+/// The ring of someone who got the newest of these keys alone, with the older ones
+/// as given.
+fn ring(keys: &[HouseholdKey], older: &[Older]) -> Result<KeyRing, Unreadable> {
+    let newest = keys.last().unwrap().copy();
+    KeyRing::open(id(HOUSEHOLD), vec![newest], older, &notices(keys))
 }
 
-fn copy(key: &HouseholdKey) -> HouseholdKey {
-    HouseholdKey {
-        number: key.number,
-        secret: Secret::from_bytes(*key.secret.expose()),
-    }
+/// The ring of someone who got these numbers.
+fn ring_of(own: &[u32], keys: &[HouseholdKey], older: &[Older]) -> KeyRing {
+    let own = own.iter().map(|number| {
+        let mut keys = keys.iter();
+        keys.find(|key| key.number == *number).unwrap().copy()
+    });
+    KeyRing::open(id(HOUSEHOLD), own.collect(), older, &notices(keys)).unwrap()
 }
 
 #[test]
@@ -116,7 +124,7 @@ fn a_member_with_the_newest_key_reads_everything() {
     let newest = unlock_as(SAM, &sam, &locked, &notice(&keys[3])).unwrap();
     // The server may give the older keys in any order.
     older.swap(0, 2);
-    let ring = KeyRing::open(id(HOUSEHOLD), newest, &older, &notices(&keys)).unwrap();
+    let ring = KeyRing::open(id(HOUSEHOLD), vec![newest], &older, &notices(&keys)).unwrap();
 
     assert_eq!(ring.newest().number(), 4);
     for (number, sealed) in (1..).zip(&sealed) {
@@ -143,7 +151,7 @@ fn a_removed_member_reads_old_content_and_nothing_new() {
 
     let mut announced = notices(&old_keys);
     announced.push(notice(&third));
-    let ring = ring(old_keys, &older[..1]).unwrap();
+    let ring = ring(&old_keys, &older[..1]).unwrap();
     for (number, sealed) in (1..).zip(&old_content) {
         assert!(reads(ring.get(number).unwrap(), sealed));
     }
@@ -162,8 +170,10 @@ fn a_removed_member_reads_old_content_and_nothing_new() {
         let opened = open(key, OLDER_PURPOSE, &about, &older[1].sealed);
         assert!(opened.is_err(), "key {number}");
     }
-    let second = copy(ring.newest());
-    assert!(KeyRing::open(id(HOUSEHOLD), second, &older, &announced).is_err());
+    let second = vec![ring.newest().copy()];
+    let still = KeyRing::open(id(HOUSEHOLD), second, &older, &announced).unwrap();
+    assert_eq!(still.missing(), [3]);
+    assert!(still.present().is_none());
 }
 
 #[test]
@@ -219,7 +229,7 @@ fn nothing_is_locked_under_the_number_zero() {
 /// The numbers that a device lacks which gets the newest of these keys and the
 /// older ones as given. Every key that it has must be the right one.
 fn missing(keys: &[HouseholdKey], older: &[Older], notices: &[KeyNotice]) -> Vec<u32> {
-    let newest = copy(keys.last().unwrap());
+    let newest = vec![keys.last().unwrap().copy()];
     let ring = KeyRing::open(id(HOUSEHOLD), newest, older, notices).unwrap();
     for key in keys {
         if let Some(opened) = ring.get(key.number) {
@@ -276,42 +286,105 @@ fn a_missing_or_swapped_older_key_leaves_a_gap() {
     }
 }
 
+/// The numbers of the older keys that come with the next key of this ring.
+fn sealed_by_next(ring: &KeyRing) -> Vec<u32> {
+    let mut rng = NotRandom::default();
+    let (next, older) = ring.next(id(HOUSEHOLD), &mut rng).unwrap();
+    assert!(older.iter().all(|one| one.sealed_with == next.number));
+    older.iter().map(|one| one.number).collect()
+}
+
 #[test]
 fn a_new_key_is_made_without_the_one_before() {
     // Whoever made the second gave the holder of the first nothing of use.
     let mut rng = NotRandom::default();
     let first = HouseholdKey::first(&mut rng);
     let (second, _) = next(&first, &mut rng);
+    let mut keys = vec![first, second];
+    let ring = ring_of(&[1], &keys, &[]);
+    assert!(ring.present().is_none());
+    assert_eq!((ring.newest().number(), ring.missing()), (1, vec![2]));
 
-    let sealing = first.after(id(HOUSEHOLD), &notice(&second), &mut rng);
-    let (third, first_by_third) = sealing.unwrap();
-    let (fourth, third_by_fourth) = next(&third, &mut rng);
+    let (third, older) = ring.next(id(HOUSEHOLD), &mut rng).unwrap();
 
-    assert_eq!(third.number(), 3);
-    assert_eq!((first_by_third.number, first_by_third.sealed_with), (1, 3));
-    assert_ne!(third.fingerprint(), second.fingerprint());
-    let keys = [first, second, third, fourth];
-    let older = [first_by_third, third_by_fourth];
+    assert_eq!((third.number(), older.len()), (3, 1));
+    assert_eq!((older[0].number, older[0].sealed_with), (1, 3));
+    assert_ne!(third.fingerprint(), keys[1].fingerprint());
+    keys.push(third);
     assert_eq!(missing(&keys, &older, &notices(&keys)), [2]);
 }
 
 #[test]
-fn a_new_key_seals_only_one_that_the_list_can_have() {
+fn a_new_key_seals_as_few_older_ones_as_lead_to_all() {
+    let (keys, older) = keys(4, &mut NotRandom::default());
+    let [one, two, three] = [0, 1, 2].map(|place| older[place].clone());
+    let false_two = Older {
+        sealed: vec![1; two.sealed.len()],
+        ..two.clone()
+    };
+    let sealed = |own: &[u32], older: &[Older]| sealed_by_next(&ring_of(own, &keys, older));
+
+    // Where every link is right, the newest is enough, whatever else one got.
+    assert_eq!(sealed(&[4], &older), [4]);
+    assert_eq!(sealed(&[1, 2, 3, 4], &older), [4]);
+    // One more after each false or missing link.
+    let with_false = [one.clone(), false_two, three.clone()];
+    assert_eq!(sealed(&[1, 2, 3, 4], &with_false), [4, 2]);
+    assert_eq!(sealed(&[4, 1], &with_false), [4, 1]);
+    assert_eq!(sealed(&[1, 2, 3, 4], &[one]), [4, 3, 2]);
+    assert_eq!(sealed(&[1, 2, 3, 4], &[]), [4, 3, 2, 1]);
+    // Nothing that one does not have, and never the same twice.
+    assert_eq!(sealed(&[4], &with_false), [4]);
+    assert_eq!(sealed(&[1, 3], &[two.clone(), two]), [3, 1]);
+}
+
+/// Eve twice brings a good new key that leads nowhere. Whoever comes after an honest
+/// change still reads everything.
+#[test]
+fn false_links_are_mended_by_whoever_makes_the_next_key() {
     let mut rng = NotRandom::default();
-    let (keys, _) = keys(3, &mut rng);
-    let mut after = |key: usize, announced: KeyNotice| {
-        let made = keys[key].after(id(HOUSEHOLD), &announced, &mut rng);
-        made.map(|(key, _)| key.number())
+    let mut keys = vec![HouseholdKey::first(&mut rng)];
+    let mut older: Vec<Older> = Vec::new();
+    let mut brings = |keys: &mut Vec<HouseholdKey>, own: &[u32], honest: bool| {
+        let (next, mut with) = ring_of(own, keys, &older)
+            .next(id(HOUSEHOLD), &mut rng)
+            .unwrap();
+        if !honest {
+            with.iter_mut().for_each(|one| one.sealed.fill(1));
+        }
+        let numbers: Vec<u32> = with.iter().map(|one| one.number).collect();
+        keys.push(next);
+        older.extend(with);
+        numbers
     };
 
-    assert_eq!(after(2, notice(&keys[2])), Some(4));
-    // The list is behind, or says something else of this number.
-    assert_eq!(after(2, notice(&keys[1])), None);
-    let other = KeyNotice {
-        number: 3,
-        ..notice(&keys[1])
+    brings(&mut keys, &[1], false);
+    // Alex got a lock of every key so far.
+    assert_eq!(brings(&mut keys, &[1, 2], true), [2, 1]);
+    brings(&mut keys, &[1, 2, 3], false);
+    // Someone joins, who got key 4 alone.
+    assert_eq!(brings(&mut keys, &[4], true), [4]);
+    assert_eq!(brings(&mut keys, &[1, 2, 3, 4, 5], true), [5, 3]);
+
+    assert_eq!(missing(&keys, &older, &notices(&keys)), [0; 0]);
+}
+
+#[test]
+fn a_ring_takes_every_key_that_is_right_and_no_other() {
+    let mut rng = NotRandom::default();
+    let (keys, _) = keys(3, &mut rng);
+    let other = || HouseholdKey {
+        number: 2,
+        secret: Secret::from_bytes([7; 32]),
     };
-    assert_eq!(after(2, other), None);
+    let open = |own: Vec<HouseholdKey>| KeyRing::open(id(HOUSEHOLD), own, &[], &notices(&keys));
+
+    let both = open(vec![keys[0].copy(), other(), keys[2].copy()]).unwrap();
+    assert_eq!(both.missing(), [2]);
+    assert_eq!(both.newest().number(), 3);
+    // Without any there is nothing to go on from.
+    assert!(open(vec![]).is_err());
+    assert!(open(vec![other(), numbered(0), numbered(4)]).is_err());
 }
 
 /// A removed member who held key 3 seals keys of their own for 1 and 2, and a
@@ -355,12 +428,10 @@ fn a_key_is_found_by_any_way_that_leads_to_it() {
     let mut rng = NotRandom::default();
     let first = HouseholdKey::first(&mut rng);
     let (second, one_by_two) = next(&first, &mut rng);
-    let (third, one_by_three) = first
-        .after(id(HOUSEHOLD), &notice(&second), &mut rng)
-        .unwrap();
-    let (fourth, two_by_four) = second
-        .after(id(HOUSEHOLD), &notice(&third), &mut rng)
-        .unwrap();
+    let (third, _) = next(&second, &mut rng);
+    let one_by_three = first.seal_with(&third, id(HOUSEHOLD), &mut rng);
+    let (fourth, _) = next(&third, &mut rng);
+    let two_by_four = second.seal_with(&fourth, id(HOUSEHOLD), &mut rng);
     let keys = [first, second, third, fourth];
 
     let all = [one_by_three, one_by_two, two_by_four];
@@ -368,12 +439,13 @@ fn a_key_is_found_by_any_way_that_leads_to_it() {
 }
 
 #[test]
-fn the_newest_key_is_the_last_that_the_list_announces() {
+fn the_present_key_is_the_last_that_the_list_announces() {
     let (keys, older) = keys(3, &mut NotRandom::default());
     let announced = notices(&keys);
     let [one, two, three] = [0, 1, 2].map(|place| announced[place]);
     let opened = |notices: &[KeyNotice]| {
-        KeyRing::open(id(HOUSEHOLD), copy(&keys[2]), &older, notices).is_ok()
+        let ring = KeyRing::open(id(HOUSEHOLD), vec![keys[2].copy()], &older, notices);
+        ring.is_ok_and(|ring| ring.present().is_some())
     };
     let other = |notice: KeyNotice| KeyNotice {
         fingerprint: [0; 32],
@@ -410,7 +482,7 @@ fn an_older_key_opens_only_for_its_household_and_numbers() {
         }
     };
     let opened = |household, older: Older| {
-        let newest = copy(&keys[1]);
+        let newest = vec![keys[1].copy()];
         let ring = KeyRing::open(id(household), newest, &[older], &announced);
         ring.unwrap().missing().is_empty()
     };
@@ -437,18 +509,17 @@ fn a_new_key_does_not_follow_from_the_present_one() {
 #[test]
 fn a_number_with_no_next_stops_without_overflow() {
     let mut rng = NotRandom::default();
-    let last = numbered(u32::MAX);
-    let mut after = |key: &HouseholdKey, announced: &HouseholdKey| {
-        let made = key.after(id(HOUSEHOLD), &notice(announced), &mut rng);
-        made.map(|(key, _)| key.number())
-    };
+    let mut ring = ring_of(&[1], &keys(1, &mut rng).0, &[]);
 
-    assert_eq!(after(&last, &last), None);
-    assert_eq!(after(&numbered(1), &last), None);
-    let before = numbered(u32::MAX - 1);
-    assert_eq!(after(&before, &before), Some(u32::MAX));
+    ring.present.number = u32::MAX;
+    assert!(ring.next(id(HOUSEHOLD), &mut rng).is_none());
+    ring.present.number = u32::MAX - 1;
+    let (next, _) = ring.next(id(HOUSEHOLD), &mut rng).unwrap();
+    assert_eq!(next.number(), u32::MAX);
     // Nothing is set aside for the four thousand million keys before it.
-    assert!(KeyRing::open(id(HOUSEHOLD), last, &[], &[]).is_err());
+    let last = numbered(u32::MAX);
+    let announced = [notice(&last)];
+    assert!(KeyRing::open(id(HOUSEHOLD), vec![last], &[], &announced).is_err());
 }
 
 #[test]
@@ -507,7 +578,7 @@ fn secret_keys_cannot_be_printed() {
     assert_eq!(format!("{:#?}", member(7)), "MemberSecret");
     assert_eq!(format!("{:#?}", link(7)), "LinkSecret");
     assert_eq!(format!("{:#?}", keys[0]), "HouseholdKey");
-    assert_eq!(format!("{:#?}", ring(keys, &older).unwrap()), "KeyRing");
+    assert_eq!(format!("{:#?}", ring(&keys, &older).unwrap()), "KeyRing");
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -541,7 +612,7 @@ fn stored_forms_still_open() {
     let (second, older_again) = next(&numbered(1), &mut NotRandom::default());
     let both = [notice(&numbered(1)), notice(&second)];
     let older_ones = std::slice::from_ref(&older);
-    let opened = KeyRing::open(id(HOUSEHOLD), second, older_ones, &both).unwrap();
+    let opened = KeyRing::open(id(HOUSEHOLD), vec![second], older_ones, &both).unwrap();
     let first = opened.get(1).unwrap();
     assert_eq!(first.fingerprint(), numbered(1).fingerprint());
     assert!(unlock_as(SAM, &sam, lock_bytes, &announced).is_ok());

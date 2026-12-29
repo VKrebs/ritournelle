@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use super::*;
 use crate::crypto::test_random::NotRandom;
 use crate::crypto::{ReceivingPublic, Signing, SigningPublic};
+use crate::keys::KeyRing;
 use rand_core::Rng;
 
 const HOUSEHOLD: u8 = 100;
@@ -38,9 +39,12 @@ static LINKS: LazyLock<Vec<LinkSecret>> = LazyLock::new(|| {
 static KEYS: LazyLock<Vec<HouseholdKey>> = LazyLock::new(|| {
     let mut rng = NotRandom::default();
     let mut keys = vec![HouseholdKey::first(&mut rng)];
+    let mut notices = vec![notice(&keys[0])];
     for _ in 1..6 {
-        let last = keys.last().unwrap();
-        let (next, _) = last.after(id(HOUSEHOLD), &notice(last), &mut rng).unwrap();
+        let last = vec![keys.last().unwrap().copy()];
+        let ring = KeyRing::open(id(HOUSEHOLD), last, &[], &notices).unwrap();
+        let (next, _) = ring.next(id(HOUSEHOLD), &mut rng).unwrap();
+        notices.push(notice(&next));
         keys.push(next);
     }
     keys

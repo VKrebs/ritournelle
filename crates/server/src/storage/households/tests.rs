@@ -15,7 +15,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::devices::{
     A, ADA, B, BO, Device, KIM, LINK, Look, NEW, OPEN, SAM, THEIRS, UNKNOWN, a_and_b, ada, alone,
-    forge, id, link_of, new_keys_of, now, only_a, sam,
+    forge, forge_renewal, id, link_of, new_keys_of, now, only_a, sam,
 };
 
 /// The rows that a query gives, each as one text.
@@ -702,9 +702,9 @@ fn only_one_is_stored(pair: usize, changes: AtOnce) {
     let (winner, stored) = match &results {
         [Ok(()), Err(Denied::OutOfDate)] => (ada, &adas),
         // Removed by the other in the meantime.
-        [Ok(()), Err(Denied::NotFound)] if adas.older.is_some() => (ada, &adas),
+        [Ok(()), Err(Denied::NotFound)] if !adas.older.is_empty() => (ada, &adas),
         [Err(Denied::OutOfDate), Ok(())] => (sam, &sams),
-        [Err(Denied::NotFound), Ok(())] if sams.older.is_some() => (sam, &sams),
+        [Err(Denied::NotFound), Ok(())] if !sams.older.is_empty() => (sam, &sams),
         _ => panic!("pair {pair}: {results:?}"),
     };
     let look = winner.looks(&storage);
@@ -999,8 +999,7 @@ fn a_member_who_spoils_the_household_key_can_be_removed() {
             *locked = vec![1; keys::LOCK];
         }
     }
-    let older = spoilt.older.as_mut().unwrap();
-    older.sealed.fill(1);
+    spoilt.older[0].sealed.fill(1);
     // The server cannot tell.
     change(&storage, &sam, &spoilt).unwrap();
 
@@ -1019,6 +1018,65 @@ fn a_member_who_spoils_the_household_key_can_be_removed() {
     // Whoever comes in later reads the same.
     let kim = ada.lets_in(&storage, [LINK, KIM], Some(KIM), "kim");
     assert_eq!(kim.looks(&storage).name_of(ADA), Some("Ada"));
+}
+
+/// What Sam's changed app makes false when it brings a new household key.
+#[derive(Clone, Copy, Debug)]
+enum Spoils {
+    /// The list announces a key that nobody has.
+    Notice,
+    /// Everyone else gets nothing that opens.
+    Locks,
+    /// The new key is good, but does not lead to those before it.
+    Older,
+}
+
+/// The server takes it: it cannot tell.
+fn sam_spoils(storage: &Storage, what: Spoils) {
+    let new = new_keys_of(A, SAM);
+    let mut spoilt = sam().looks(storage).renew(new);
+    match what {
+        Spoils::Notice => {
+            let mut entry = spoilt.entry.read().unwrap();
+            entry.key.as_mut().unwrap().fingerprint = [7; 32];
+            spoilt.entry = forge_renewal(&entry, sam().secret, new);
+        }
+        Spoils::Locks => {
+            let others = spoilt.locks.iter_mut();
+            let others = others.filter(|(holder, _)| *holder != id(SAM));
+            others.for_each(|(_, locked)| locked.fill(1));
+        }
+        Spoils::Older => spoilt.older[0].sealed.fill(1),
+    }
+    change(storage, &sam(), &spoilt).unwrap();
+}
+
+#[test]
+fn nobody_cuts_a_household_off_from_its_past() {
+    for what in [Spoils::Notice, Spoils::Locks, Spoils::Older] {
+        let (_folder, storage) = only_a();
+        let reads_all = |by: &Device, who: &str| {
+            let look = by.looks(&storage);
+            let names = [ADA, KIM].map(|member| look.name_of(member));
+            assert_eq!(names, [Some("Ada"), Some("Kim")], "{what:?}, {who}");
+        };
+        let ada = ada();
+        // Someone who has a login and does nothing.
+        let lee = ada.lets_in(&storage, [LINK, NEW], None, "lee");
+
+        sam_spoils(&storage, what);
+        reads_all(&ada, "who was there");
+
+        // With their other keys, Ada's device opens none of her earlier locks.
+        let new = new_keys_of(A, ADA);
+        ada.does(&storage, |look| look.renew(new));
+        let ada = Device { secret: new, ..ada };
+        reads_all(&ada, "who renewed their keys");
+        reads_all(&lee, "who did nothing");
+
+        let max = ada.lets_in(&storage, [LINK + 1, NEW + 5], None, "max");
+        reads_all(&max, "who came later");
+    }
 }
 
 #[test]

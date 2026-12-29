@@ -50,13 +50,16 @@ fn make_ring(newest: u32) -> KeyRing {
     let mut key = HouseholdKey::first(&mut rng);
     let mut older: Vec<Older> = Vec::new();
     let mut notices = vec![notice(&key)];
-    while key.number() < newest {
-        let (next, before) = key.after(id(HOUSEHOLD), &notice(&key), &mut rng).unwrap();
+    loop {
+        let ring = KeyRing::open(id(HOUSEHOLD), vec![key], &older, &notices).unwrap();
+        if ring.newest().number() == newest {
+            return ring;
+        }
+        let (next, before) = ring.next(id(HOUSEHOLD), &mut rng).unwrap();
         notices.push(notice(&next));
-        older.push(before);
+        older.extend(before);
         key = next;
     }
-    KeyRing::open(id(HOUSEHOLD), key, &older, &notices).unwrap()
 }
 
 fn notice(key: &HouseholdKey) -> KeyNotice {
@@ -970,10 +973,8 @@ fn a_record_that_nobody_answers_for_is_listed() {
 
 /// The ring of someone who has key 2 and never got key 1.
 fn ring_with_a_gap() -> KeyRing {
-    let mut rng = NotRandom::default();
-    let first = HouseholdKey::first(&mut rng);
     let notices = [1, 2].map(|number| notice(ring(number).newest()));
-    let second = first.after(id(HOUSEHOLD), &notices[0], &mut rng).unwrap().0;
+    let second = vec![ring(2).newest().copy()];
     let ring = KeyRing::open(id(HOUSEHOLD), second, &[], &notices).unwrap();
     assert_eq!(ring.missing(), [1]);
     ring
