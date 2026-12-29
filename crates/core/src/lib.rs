@@ -6,6 +6,7 @@ mod household;
 mod id;
 pub mod keys;
 mod permission;
+pub mod roster;
 pub mod unlock;
 #[cfg(any(test, feature = "vectors"))]
 mod vectors;

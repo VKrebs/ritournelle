@@ -22,6 +22,7 @@ use hpke::kem::XWing;
 use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
 use ml_dsa::MlDsa65;
 use rand_core::CryptoRng;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -89,6 +90,20 @@ macro_rules! public_bytes {
                 Box::<[u8; $length]>::try_from(Box::<[u8]>::from(bytes))
                     .map(Self)
                     .map_err(|_| Unreadable)
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_bytes(self.as_bytes())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            /// Only this many bytes, as `from_slice` does.
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let bytes = <&[u8]>::deserialize(deserializer)?;
+                Self::from_slice(bytes).map_err(|_| de::Error::custom("another size"))
             }
         }
 

@@ -3,9 +3,12 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::{Deserialize, Serialize};
+
 /// What names a household, a member or an invitation. The random bytes come
-/// from the caller: these rules make none of their own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// from the caller: these rules make none of their own. The bytes as they are
+/// are part of the signed list of members: never change this form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Id([u8; 16]);
 
 /// A text that is not an identifier as `Id` writes one.

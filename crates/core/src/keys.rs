@@ -9,6 +9,7 @@ use std::cmp::Reverse;
 use std::fmt;
 
 use rand_core::CryptoRng;
+use serde::{Deserialize, Serialize};
 
 use crate::Id;
 use crate::crypto::{
@@ -19,8 +20,9 @@ const FINGERPRINT_PURPOSE: &str = "ritournelle/v1/household-key";
 const LOCK_PURPOSE: &str = "ritournelle/v1/household-key-lock";
 const OLDER_PURPOSE: &str = "ritournelle/v1/older-household-key";
 
-/// The public halves of a member's or a link's keys.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The public halves of a member's or a link's keys. Its form, and that of
+/// `KeyNotice`, is part of the signed list of members: never change them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Public {
     pub sign: SigningPublic,
     pub receive: ReceivingPublic,
@@ -125,7 +127,7 @@ pub struct HouseholdKey {
 
 /// What the signed list of members says about the present key, so that no
 /// device takes another for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyNotice {
     pub number: u32,
     pub fingerprint: [u8; 32],

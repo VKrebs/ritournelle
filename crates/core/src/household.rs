@@ -32,19 +32,7 @@ pub struct Household {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     TimeZone(String),
-    Away {
-        of: Id,
-        away: bool,
-    },
-    Role {
-        of: Id,
-        to: Role,
-    },
-    Remove {
-        of: Id,
-        /// Whether to forget their name too.
-        anonymise: bool,
-    },
+    Away { of: Id, away: bool },
 }
 
 /// Why a change is not made.
@@ -68,10 +56,6 @@ impl Household {
                 self.time_zone = name;
             }
             Change::Away { of, away } => self.update(of, |member| member.away = away),
-            Change::Role { of, to } => self.update(of, |member| member.role = to),
-            Change::Remove { of, anonymise } => {
-                self.update(of, |member| remove(member, anonymise));
-            }
         }
         Ok(())
     }
@@ -101,19 +85,6 @@ fn action(change: &Change) -> Action {
     match *change {
         Change::TimeZone(_) => Action::ChangeTimeZone,
         Change::Away { of, .. } => Action::SetAway { of },
-        Change::Role { of, to } => Action::ChangeRole { of, to },
-        Change::Remove { of, .. } => Action::Remove { of },
-    }
-}
-
-/// Takes away all that belongs to being here. What stays is for what they did.
-fn remove(member: &mut Member, anonymise: bool) {
-    member.present = false;
-    member.role = Role::Member;
-    member.login = false;
-    member.away = false;
-    if anonymise {
-        member.profile = None;
     }
 }
 
@@ -178,17 +149,6 @@ mod tests {
         Change::Away { of: id(of), away }
     }
 
-    fn role(of: u8, to: Role) -> Change {
-        Change::Role { of: id(of), to }
-    }
-
-    fn remove(of: u8, anonymise: bool) -> Change {
-        Change::Remove {
-            of: id(of),
-            anonymise,
-        }
-    }
-
     fn time_zone(name: &str) -> Change {
         Change::TimeZone(name.to_owned())
     }
@@ -250,112 +210,15 @@ mod tests {
     }
 
     #[test]
-    fn a_member_cannot_change_roles_or_remove() {
+    fn a_removed_member_can_do_nothing_and_cannot_be_marked_away() {
         let mut home = household();
+        home.members[1].present = false;
 
-        // Also on themself, where marking away would be open to them.
-        for of in [ALEX, SAM, KIM] {
-            let changes = [
-                role(of, Role::Member),
-                role(of, Role::Manager),
-                remove(of, false),
-                remove(of, true),
-            ];
-            for change in changes {
-                refused(&mut home, SAM, change, Refusal::NotAManager);
-            }
+        for change in [away(SAM, true), time_zone("America/Montreal")] {
+            refused(&mut home, SAM, change, Refusal::NotAMember);
         }
-    }
-
-    #[test]
-    fn a_member_without_a_login_cannot_be_made_manager() {
-        let mut home = household();
-
-        refused(&mut home, ALEX, role(KIM, Role::Manager), Refusal::NoLogin);
-    }
-
-    #[test]
-    fn a_removed_member_stays_under_their_name() {
-        let mut home = household();
-        made(&mut home, ALEX, role(SAM, Role::Manager));
-        made(&mut home, ALEX, away(SAM, true));
-
-        made(&mut home, ALEX, remove(SAM, false));
-
-        let mut expected = household();
-        expected.members[1] = Member {
-            login: false,
-            present: false,
-            ..member(SAM, "Sam", Role::Member, true)
-        };
-        assert_eq!(home, expected);
-    }
-
-    #[test]
-    fn an_anonymised_member_leaves_no_name() {
-        let mut home = household();
-
-        made(&mut home, ALEX, remove(KIM, true));
-
-        let kim = found(&home, KIM);
-        assert!(!kim.present);
-        assert_eq!(kim.profile, None);
-        let everything = format!("{home:?}");
-        assert!(!everything.contains("Kim"), "{everything}");
-    }
-
-    #[test]
-    fn the_last_manager_cannot_be_removed_or_demoted() {
-        let mut home = household();
-        let changes = [
-            role(ALEX, Role::Member),
-            remove(ALEX, false),
-            remove(ALEX, true),
-        ];
-
-        for change in changes {
-            refused(&mut home, ALEX, change, Refusal::LastManager);
-        }
-    }
-
-    #[test]
-    fn a_second_manager_can_act_at_once() {
-        let mut home = household();
-
-        made(&mut home, ALEX, role(SAM, Role::Manager));
-        made(&mut home, SAM, remove(ALEX, false));
-
-        assert!(!found(&home, ALEX).present);
-        assert_eq!(found(&home, SAM).role, Role::Manager);
-        // The one removed no longer counts as a manager.
-        refused(
-            &mut home,
-            SAM,
-            role(SAM, Role::Member),
-            Refusal::LastManager,
-        );
-    }
-
-    #[test]
-    fn a_removed_member_can_do_nothing_and_cannot_be_changed() {
-        for anonymise in [false, true] {
-            let mut home = household();
-            made(&mut home, ALEX, remove(SAM, anonymise));
-
-            for change in [away(SAM, true), time_zone("America/Montreal")] {
-                refused(&mut home, SAM, change, Refusal::NotAMember);
-            }
-            for of in [SAM, NOBODY] {
-                let changes = [
-                    away(of, true),
-                    role(of, Role::Manager),
-                    remove(of, false),
-                    remove(of, true),
-                ];
-                for change in changes {
-                    refused(&mut home, ALEX, change, Refusal::UnknownMember);
-                }
-            }
+        for of in [SAM, NOBODY] {
+            refused(&mut home, ALEX, away(of, true), Refusal::UnknownMember);
         }
     }
 

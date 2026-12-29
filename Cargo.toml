@@ -31,6 +31,8 @@ hyper = "1"
 hyper-util = "0.1"
 # Signatures that resist quantum computers. `alloc` keeps its large keys off the stack.
 ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "zeroize"] }
+# The bytes of what is signed or stored.
+postcard = { version = "1", default-features = false, features = ["alloc"] }
 rand_core = { version = "0.10", default-features = false }
 rust-embed = "8"
 rusqlite = { version = "0.44", features = ["bundled"] }
