@@ -136,6 +136,8 @@ pub struct Roster {
     fingerprints: Vec<[u8; 32]>,
     /// Every household key announced, in order.
     notices: Vec<KeyNotice>,
+    /// The entry that announced each of them.
+    announced: Vec<u32>,
     /// Everyone who was ever here.
     members: Vec<Listed>,
     /// Every invitation ever, as no identifier or key is used twice.
@@ -332,6 +334,15 @@ impl Roster {
         Ok(signed)
     }
 
+    pub fn household(&self) -> Id {
+        self.household
+    }
+
+    /// Everyone who was ever a member, in the order in which they came.
+    pub fn everyone(&self) -> Vec<Id> {
+        self.members.iter().map(|member| member.id).collect()
+    }
+
     /// The present members.
     pub fn people(&self) -> Vec<Person> {
         self.now().people()
@@ -433,6 +444,7 @@ impl Roster {
             number: 0,
             fingerprints: Vec::new(),
             notices: Vec::new(),
+            announced: Vec::new(),
             members: Vec::new(),
             invited: Vec::new(),
         };
@@ -593,7 +605,10 @@ impl Roster {
         let number = entry.number;
         self.number = number;
         self.fingerprints.push(fingerprint);
-        self.notices.extend(entry.key);
+        if let Some(key) = entry.key {
+            self.notices.push(key);
+            self.announced.push(number);
+        }
         match entry.change {
             RosterChange::Found { member, public } => {
                 self.list(member, Role::Manager, Some(public));
@@ -700,6 +715,16 @@ impl<'a> View<'a> {
         let member = self.roster.members.iter().find(|member| member.id == id)?;
         member.at(self.number)?;
         latest(&member.keys, self.number)
+    }
+
+    /// The household key of then.
+    pub fn key(&self) -> &'a KeyNotice {
+        let announced = self.roster.announced.iter().zip(&self.roster.notices);
+        announced
+            .take_while(|(since, _)| **since <= self.number)
+            .last()
+            .map(|(_, notice)| notice)
+            .expect("the founding announced the first")
     }
 }
 

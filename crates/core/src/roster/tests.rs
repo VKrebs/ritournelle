@@ -336,6 +336,26 @@ fn an_earlier_number_gives_the_members_of_then() {
 }
 
 #[test]
+fn an_earlier_number_gives_the_household_key_of_then() {
+    // The history renews the keys of Alex with entry 9 and removes Kim with 10.
+    let expected = [1, 1, 1, 1, 1, 1, 1, 1, 2, 3];
+
+    for (number, announced) in (1..).zip(expected) {
+        let view = HISTORY.roster.at(number).unwrap();
+        assert_eq!(view.key(), &notice(key(announced)), "after {number}");
+        assert_eq!(view.key(), before(number + 1).roster.key());
+    }
+}
+
+#[test]
+fn everyone_is_listed_in_the_order_in_which_they_came() {
+    let roster = &HISTORY.roster;
+
+    assert_eq!(roster.everyone(), [ALEX, KIM, SAM].map(id));
+    assert_eq!(roster.household(), id(HOUSEHOLD));
+}
+
+#[test]
 fn a_former_member_had_keys_at_the_time() {
     let mut home = Home::of_three();
     home.does(ALEX, remove(SAM));

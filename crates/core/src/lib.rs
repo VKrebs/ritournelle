@@ -6,6 +6,7 @@ mod household;
 mod id;
 pub mod keys;
 mod permission;
+pub mod record;
 pub mod roster;
 pub mod unlock;
 #[cfg(any(test, feature = "vectors"))]
@@ -13,9 +14,10 @@ mod vectors;
 #[cfg(feature = "wasm")]
 mod wasm;
 
-pub use household::{Change, Household, Member, Profile, Rejected};
+pub use household::{Change, Household, Member, Rejected};
 pub use id::{Id, NotAnId};
 pub use permission::{Action, Person, Refusal, Role, may};
+pub use record::Profile;
 
 /// The version of these rules, so that a program can tell which ones it runs.
 pub fn version() -> &'static str {

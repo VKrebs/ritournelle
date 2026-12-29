@@ -248,6 +248,11 @@ pub fn seal(
     [&[FORMAT][..], &nonce, &ciphertext].concat()
 }
 
+/// The length of what `seal` makes of so many bytes.
+pub(crate) const fn sealed_length(content: usize) -> usize {
+    1 + NONCE + content + TAG
+}
+
 pub fn open(
     key: &Secret,
     purpose: &str,

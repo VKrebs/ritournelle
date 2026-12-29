@@ -10,6 +10,7 @@ use std::fmt;
 
 use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::Id;
 use crate::crypto::{
@@ -232,8 +233,29 @@ impl HouseholdKey {
         Ok(key)
     }
 
+    /// Seals content of the household. Its purpose is one of the caller's own.
+    pub(crate) fn seal(
+        &self,
+        purpose: &str,
+        about: &[u8],
+        content: &[u8],
+        rng: &mut impl CryptoRng,
+    ) -> Vec<u8> {
+        crypto::seal(&self.secret, purpose, about, content, rng)
+    }
+
+    /// Opens what `seal` made.
+    pub(crate) fn open(
+        &self,
+        purpose: &str,
+        about: &[u8],
+        sealed: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Unreadable> {
+        crypto::open(&self.secret, purpose, about, sealed)
+    }
+
     /// Whether this is the key that the signed list announces.
-    fn check_announced(&self, notice: &KeyNotice) -> Result<(), Unreadable> {
+    pub(crate) fn check_announced(&self, notice: &KeyNotice) -> Result<(), Unreadable> {
         // Fingerprints are public, so comparing them this way gives nothing away.
         if notice.number != self.number || notice.fingerprint != self.fingerprint() {
             return Err(Unreadable);

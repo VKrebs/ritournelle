@@ -1,38 +1,44 @@
-//! The household as a device knows it, and what a change does to it. The server
-//! never sees one: names, absences and the time zone are not for it to read.
+//! The household as a device shows it, put together from the list of members and
+//! the sealed records. The server never sees one: names, absences and the time
+//! zone are not for it to read.
 
-use crate::{Action, Id, Person, Refusal, Role, may};
+use rand_core::CryptoRng;
 
-/// What people call a member.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Profile {
-    pub name: String,
-}
+use crate::keys::{KeyRing, MemberSecret};
+use crate::record::{Part, Profile, Said, SealedRecord, Settings, Slot};
+use crate::roster::Roster;
+use crate::{Action, Id, Refusal, Role, may};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub id: Id,
+    /// A former member has the role of a plain one.
     pub role: Role,
     /// Whether they have an account to sign in with.
     pub login: bool,
     pub away: bool,
     /// False once removed. They stay listed, for what they did.
     pub present: bool,
-    /// Without one, people see "Former member".
+    /// Without one, people see "Former member", or no name.
     pub profile: Option<Profile>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Household {
     /// Decides when a day starts for everyone, such as `Europe/Paris`.
-    pub time_zone: String,
+    pub time_zone: Option<String>,
+    /// Everyone who was ever here, in the order of the list.
     pub members: Vec<Member>,
+    /// The records of which something was left out, or everything: it does not
+    /// open, or its author was not allowed to write it.
+    pub ignored: Vec<Slot>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     TimeZone(String),
     Away { of: Id, away: bool },
+    Profile { of: Id, profile: Profile },
 }
 
 /// Why a change is not made.
@@ -42,42 +48,148 @@ pub enum Rejected {
     Refused(Refusal),
     /// The text cannot be the name of a time zone.
     BadTimeZone,
+    /// The text cannot be what people call a member.
+    BadName,
+    /// The secret or the household key is not the present one of the list.
+    WrongKeys,
+    /// A newer version of these rules wrote the present record: to write over it
+    /// would lose what this one cannot read.
+    TooNew,
+    /// No record can follow the present one: it is another one's, or has the last
+    /// version there is.
+    NoneAfter,
 }
 
 impl Household {
-    /// Makes the change that `by` asks for, or leaves everything as it was.
-    pub fn change(&mut self, by: Id, change: Change) -> Result<(), Rejected> {
-        may(by, &action(&change), &self.present()).map_err(Rejected::Refused)?;
-        match change {
-            Change::TimeZone(name) => {
-                if !can_name_a_time_zone(&name) {
-                    return Err(Rejected::BadTimeZone);
-                }
-                self.time_zone = name;
+    /// Puts together what the list and the records say. What is not allowed, or
+    /// does not open, is left out and hides nothing else.
+    pub fn open(roster: &Roster, keys: &KeyRing, records: &[SealedRecord]) -> Self {
+        let mut household = Self {
+            time_zone: None,
+            members: members(roster),
+            ignored: Vec::new(),
+        };
+        let mut seen = Vec::new();
+        for record in records {
+            let slot = record.slot;
+            let expected = household.has(slot) && !seen.contains(&slot);
+            seen.push(slot);
+            let complete = expected && household.take(record, roster, keys);
+            if !complete && !household.ignored.contains(&slot) {
+                household.ignored.push(slot);
             }
-            Change::Away { of, away } => self.update(of, |member| member.away = away),
         }
-        Ok(())
+        household
     }
 
-    /// The members as far as permissions go: those removed count for nothing.
-    fn present(&self) -> Vec<Person> {
-        self.members
-            .iter()
-            .filter(|member| member.present)
-            .map(|member| Person {
-                id: member.id,
-                role: member.role,
-                login: member.login,
-            })
-            .collect()
+    /// The record that makes this change, for the caller to send. `present` is
+    /// the one that it replaces, if there is one: what the change does not touch
+    /// stays as it is, signed by who wrote it.
+    ///
+    /// The list and the present record must come from the same answer of the
+    /// server: what an older list does not know is left out, and lost.
+    pub fn write(
+        roster: &Roster,
+        keys: &KeyRing,
+        present: Option<&SealedRecord>,
+        by: Id,
+        secret: &MemberSecret,
+        change: Change,
+        rng: &mut impl CryptoRng,
+    ) -> Result<SealedRecord, Rejected> {
+        may(by, &action(&change), &roster.people()).map_err(Rejected::Refused)?;
+        let public = roster
+            .public_of(by)
+            .ok_or(Rejected::Refused(Refusal::NoLogin))?;
+        if *public != secret.public() {
+            return Err(Rejected::WrongKeys);
+        }
+        let key = keys.newest();
+        key.check_announced(roster.key())
+            .map_err(|_| Rejected::WrongKeys)?;
+        let (slot, said) = change.into_part();
+        said.check()?;
+        let version = next_version(slot, present).ok_or(Rejected::NoneAfter)?;
+
+        let before = present.map(|record| record.read(roster, keys));
+        let before = before.unwrap_or_default();
+        if before.too_new {
+            return Err(Rejected::TooNew);
+        }
+        let mut parts: Vec<Part> = before.parts.into_iter().map(|(part, _)| part).collect();
+        parts.retain(|part| part.kind != said.kind());
+        parts.push(Part::sign(&said, slot, version, by, secret, roster));
+        parts.sort_unstable_by_key(|part| part.kind);
+        let household = roster.household();
+        Ok(SealedRecord::seal(
+            household, slot, version, key, &parts, rng,
+        ))
     }
 
-    fn update(&mut self, of: Id, apply: impl FnOnce(&mut Member)) {
-        if let Some(member) = self.members.iter_mut().find(|member| member.id == of) {
-            apply(member);
+    /// Whether there can be such a record here.
+    fn has(&self, slot: Slot) -> bool {
+        match slot {
+            Slot::Household => true,
+            Slot::Member(id) => self.members.iter().any(|member| member.id == id),
         }
     }
+
+    /// Takes over what the record says, and tells whether that was all of it.
+    fn take(&mut self, record: &SealedRecord, roster: &Roster, keys: &KeyRing) -> bool {
+        let reading = record.read(roster, keys);
+        for (_, said) in reading.parts {
+            match (record.slot, said) {
+                (Slot::Household, Said::Settings(settings)) => {
+                    self.time_zone = Some(settings.time_zone);
+                }
+                (Slot::Member(id), said) => self.update(id, said),
+                (Slot::Household, _) => {}
+            }
+        }
+        !reading.incomplete
+    }
+
+    fn update(&mut self, of: Id, said: Said) {
+        let Some(member) = self.members.iter_mut().find(|member| member.id == of) else {
+            return;
+        };
+        match said {
+            Said::Profile(profile) => member.profile = Some(profile),
+            // Who is no longer here is not away either.
+            Said::Away(away) => member.away = away && member.present,
+            Said::Settings(_) => {}
+        }
+    }
+}
+
+impl Change {
+    /// The record that it is about, and what it says there.
+    fn into_part(self) -> (Slot, Said) {
+        match self {
+            Self::TimeZone(time_zone) => (Slot::Household, Said::Settings(Settings { time_zone })),
+            Self::Away { of, away } => (Slot::Member(of), Said::Away(away)),
+            Self::Profile { of, profile } => (Slot::Member(of), Said::Profile(profile)),
+        }
+    }
+}
+
+/// Everyone in the list, before anything is known about them from records.
+fn members(roster: &Roster) -> Vec<Member> {
+    let people = roster.people();
+    let everyone = roster.everyone().into_iter();
+    everyone
+        .map(|id| {
+            let person = people.iter().find(|person| person.id == id);
+            Member {
+                id,
+                role: person.map_or(Role::Member, |person| person.role),
+                login: person.is_some_and(|person| person.login),
+                away: false,
+                present: person.is_some(),
+                profile: None,
+            }
+        })
+        .collect()
 }
 
 /// What has to be allowed for a change to be made.
@@ -85,65 +197,24 @@ fn action(change: &Change) -> Action {
     match *change {
         Change::TimeZone(_) => Action::ChangeTimeZone,
         Change::Away { of, .. } => Action::SetAway { of },
+        Change::Profile { of, .. } => Action::ChangeProfile { of },
     }
 }
 
-/// Only the form is checked: which time zones exist changes over the years, and
-/// every browser keeps its own list.
-fn can_name_a_time_zone(name: &str) -> bool {
-    (1..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"/_+-".contains(&byte))
+/// The version of the record that follows `present`.
+fn next_version(slot: Slot, present: Option<&SealedRecord>) -> Option<u32> {
+    match present {
+        None => Some(1),
+        Some(present) if present.slot == slot => present.version.checked_add(1),
+        Some(_) => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The manager.
-    const ALEX: u8 = 1;
-    /// A member with a login.
-    const SAM: u8 = 2;
-    /// A member added by name, without a login.
-    const KIM: u8 = 3;
-    const NOBODY: u8 = 9;
-
-    fn id(n: u8) -> Id {
-        Id::from_bytes([n; 16])
-    }
-
-    fn member(n: u8, name: &str, role: Role, login: bool) -> Member {
-        Member {
-            id: id(n),
-            role,
-            login,
-            away: false,
-            present: true,
-            profile: Some(Profile {
-                name: name.to_owned(),
-            }),
-        }
-    }
-
-    fn household() -> Household {
-        Household {
-            time_zone: "Europe/Paris".to_owned(),
-            members: vec![
-                member(ALEX, "Alex", Role::Manager, true),
-                member(SAM, "Sam", Role::Member, true),
-                member(KIM, "Kim", Role::Member, false),
-            ],
-        }
-    }
-
-    fn found(household: &Household, n: u8) -> &Member {
-        household
-            .members
-            .iter()
-            .find(|member| member.id == id(n))
-            .expect("the member is listed")
-    }
+    use crate::record::tests::{ALEX, Home, KIM, NOBODY, SAM, id, keys_of, name, person, slot_of};
+    use crate::roster::RosterChange;
 
     fn away(of: u8, away: bool) -> Change {
         Change::Away { of: id(of), away }
@@ -153,111 +224,172 @@ mod tests {
         Change::TimeZone(name.to_owned())
     }
 
-    fn made(household: &mut Household, by: u8, change: Change) {
-        assert_eq!(household.change(id(by), change), Ok(()));
-    }
-
-    /// The change is rejected for this reason, and nothing at all has moved.
-    fn rejected(household: &mut Household, by: u8, change: Change, why: Rejected) {
-        let before = household.clone();
+    fn rejected(home: &Home, by: u8, change: Change, why: Rejected) {
         let asked = format!("{change:?} by {by}");
 
-        assert_eq!(household.change(id(by), change), Err(why), "{asked}");
-        assert_eq!(*household, before, "{asked}");
+        assert_eq!(home.try_write(by, change), Err(why), "{asked}");
     }
 
-    fn refused(household: &mut Household, by: u8, change: Change, why: Refusal) {
-        rejected(household, by, change, Rejected::Refused(why));
+    fn refused(home: &Home, by: u8, change: Change, why: Refusal) {
+        rejected(home, by, change, Rejected::Refused(why));
     }
 
     #[test]
     fn a_member_marks_themself_away_and_back() {
-        let mut home = household();
-        let mut expected = household();
-        expected.members[1].away = true;
+        let mut home = Home::with_names();
+        let before = home.shown();
+        let mut expected = before.clone();
+        expected.members[2].away = true;
 
         // Asking twice changes nothing more.
         for _ in 0..2 {
-            made(&mut home, SAM, away(SAM, true));
-            assert_eq!(home, expected);
+            home.makes(SAM, away(SAM, true));
+            assert_eq!(home.shown(), expected);
         }
         for _ in 0..2 {
-            made(&mut home, SAM, away(SAM, false));
-            assert_eq!(home, household());
+            home.makes(SAM, away(SAM, false));
+            assert_eq!(home.shown(), before);
         }
     }
 
     #[test]
     fn a_manager_marks_anyone_away() {
         for of in [ALEX, SAM, KIM] {
-            let mut home = household();
+            let mut home = Home::with_names();
+            let before = home.shown();
 
-            made(&mut home, ALEX, away(of, true));
-            assert!(found(&home, of).away);
+            home.makes(ALEX, away(of, true));
+            assert!(home.member(of).away);
 
-            made(&mut home, ALEX, away(of, false));
-            assert_eq!(home, household());
+            home.makes(ALEX, away(of, false));
+            assert_eq!(home.shown(), before);
         }
     }
 
     #[test]
-    fn a_member_cannot_mark_another_away() {
-        let mut home = household();
+    fn a_member_cannot_mark_or_name_another() {
+        let home = Home::with_names();
 
         for of in [ALEX, KIM] {
-            refused(&mut home, SAM, away(of, true), Refusal::NotAManager);
+            refused(&home, SAM, away(of, true), Refusal::NotAManager);
+            refused(&home, SAM, name(of, "Lou"), Refusal::NotAManager);
         }
     }
 
     #[test]
-    fn a_removed_member_can_do_nothing_and_cannot_be_marked_away() {
-        let mut home = household();
-        home.members[1].present = false;
+    fn a_manager_names_only_who_has_no_login() {
+        let mut home = Home::with_names();
 
-        for change in [away(SAM, true), time_zone("America/Montreal")] {
-            refused(&mut home, SAM, change, Refusal::NotAMember);
+        refused(&home, ALEX, name(SAM, "Lou"), Refusal::HasLogin);
+        for (of, new) in [(KIM, "Kimberley"), (ALEX, "Alexandra")] {
+            home.makes(ALEX, name(of, new));
+            assert_eq!(home.name_of(of), Some(new.to_owned()));
+        }
+    }
+
+    #[test]
+    fn someone_without_a_login_writes_nothing() {
+        let home = Home::with_names();
+
+        for change in [away(KIM, true), name(KIM, "Lou")] {
+            refused(&home, KIM, change, Refusal::NoLogin);
+        }
+    }
+
+    #[test]
+    fn a_removed_member_can_do_nothing_and_cannot_be_changed() {
+        let mut home = Home::with_names();
+        home.lists(ALEX, RosterChange::Remove { of: id(SAM) });
+
+        for change in [
+            away(SAM, true),
+            name(SAM, "Lou"),
+            time_zone("America/Montreal"),
+        ] {
+            refused(&home, SAM, change, Refusal::NotAMember);
         }
         for of in [SAM, NOBODY] {
-            refused(&mut home, ALEX, away(of, true), Refusal::UnknownMember);
+            for change in [away(of, true), name(of, "Lou")] {
+                refused(&home, ALEX, change, Refusal::UnknownMember);
+            }
         }
+    }
+
+    #[test]
+    fn a_removed_member_stays_under_their_name() {
+        let mut home = Home::with_names();
+        home.lists(
+            ALEX,
+            RosterChange::ChangeRole {
+                of: id(SAM),
+                to: Role::Manager,
+            },
+        );
+        home.makes(ALEX, away(SAM, true));
+        let mut expected = home.shown();
+
+        home.lists(ALEX, RosterChange::Remove { of: id(SAM) });
+
+        // Their place in the list too, before others who are still here.
+        expected.members[2] = Member {
+            present: false,
+            login: false,
+            ..person(SAM, Some("Sam"), Role::Member)
+        };
+        assert_eq!(home.shown(), expected);
+    }
+
+    #[test]
+    fn a_removed_member_whose_record_is_gone_leaves_no_name() {
+        let mut home = Home::with_names();
+        home.lists(ALEX, RosterChange::Remove { of: id(KIM) });
+
+        home.records.retain(|record| record.slot != slot_of(KIM));
+
+        let kim = home.member(KIM);
+        assert!(!kim.present);
+        assert_eq!(kim.profile, None);
+        let everything = format!("{:?}", home.shown());
+        assert!(!everything.contains("Kim"), "{everything}");
+        // Nothing is wrong with it.
+        assert_eq!(home.shown().ignored, []);
     }
 
     #[test]
     fn only_a_manager_changes_the_time_zone() {
-        let mut home = household();
+        let mut home = Home::with_names();
 
         refused(
-            &mut home,
+            &home,
             SAM,
             time_zone("America/Montreal"),
             Refusal::NotAManager,
         );
         // Who may ask comes before what they ask.
-        refused(&mut home, SAM, time_zone(""), Refusal::NotAManager);
+        refused(&home, SAM, time_zone(""), Refusal::NotAManager);
+        refused(&home, SAM, name(KIM, ""), Refusal::NotAManager);
 
-        made(&mut home, ALEX, time_zone("America/Montreal"));
-        let expected = Household {
-            time_zone: "America/Montreal".to_owned(),
-            ..household()
-        };
-        assert_eq!(home, expected);
+        let mut expected = home.shown();
+        home.makes(ALEX, time_zone("America/Montreal"));
+        expected.time_zone = Some("America/Montreal".to_owned());
+        assert_eq!(home.shown(), expected);
     }
 
     #[test]
     fn a_time_zone_that_cannot_be_one_is_refused() {
-        let mut home = household();
+        let mut home = Home::of_three();
         let longest = "a".repeat(64);
         let too_long = "a".repeat(65);
         for other in ["", &too_long, "Europe/Montréal"] {
-            rejected(&mut home, ALEX, time_zone(other), Rejected::BadTimeZone);
+            rejected(&home, ALEX, time_zone(other), Rejected::BadTimeZone);
         }
         // Every ASCII character, one at a time.
         for character in (0..=127).map(char::from) {
             let change = time_zone(&format!("Europe{character}Paris"));
             if character.is_ascii_alphanumeric() || "/_+-".contains(character) {
-                made(&mut home, ALEX, change);
+                assert!(home.try_write(ALEX, change).is_ok(), "{character:?}");
             } else {
-                rejected(&mut home, ALEX, change, Rejected::BadTimeZone);
+                rejected(&home, ALEX, change, Rejected::BadTimeZone);
             }
         }
         let names = [
@@ -268,8 +400,142 @@ mod tests {
             &longest,
         ];
         for name in names {
-            made(&mut home, ALEX, time_zone(name));
-            assert_eq!(home.time_zone, name);
+            home.makes(ALEX, time_zone(name));
+            assert_eq!(home.shown().time_zone.as_deref(), Some(name));
         }
+    }
+
+    #[test]
+    fn a_name_is_taken_as_people_write_it() {
+        let longest = "é".repeat(50);
+        let family = "👩\u{200d}👩\u{200d}👧";
+        let names = [
+            "A",
+            "Al",
+            "Jean-Rémi O’Neill",
+            "de la Cruz",
+            "山田 太郎",
+            "عمر",
+            "नेहा",
+            // The joiner at the end is how some still write Malayalam.
+            "അവന്\u{200d}",
+            family,
+            // A heart in colour, and a character in a chosen shape.
+            "Lou ❤\u{fe0f}",
+            "葛\u{e0100}城",
+            "ᠠᠨ\u{180b}ᠠ",
+            &longest,
+        ];
+        let mut home = Home::of_three();
+
+        for new in names {
+            home.makes(SAM, name(SAM, new));
+            assert_eq!(home.name_of(SAM).as_deref(), Some(new));
+        }
+    }
+
+    #[test]
+    fn a_name_that_misleads_or_shows_nothing_is_refused() {
+        let home = Home::of_three();
+        let too_long = "é".repeat(51);
+        let whole = [
+            "",
+            " ",
+            " Sam",
+            "Sam ",
+            "Sam\u{a0}",
+            "\u{3000}Sam",
+            &too_long,
+            // They join or shape what comes before them, and here is nothing.
+            "\u{200d}",
+            "\u{200d}Sam",
+            "\u{fe0f}Sam",
+            "\u{e0100}",
+            "\u{180b}Sam",
+        ];
+        for bad in whole {
+            rejected(&home, SAM, name(SAM, bad), Rejected::BadName);
+        }
+        let inside = [
+            // Control characters and line ends.
+            '\0',
+            '\t',
+            '\n',
+            '\r',
+            '\u{1b}',
+            '\u{7f}',
+            '\u{85}',
+            '\u{2028}',
+            '\u{2029}',
+            // What turns the text around them.
+            '\u{61c}',
+            '\u{200e}',
+            '\u{200f}',
+            '\u{202a}',
+            '\u{202b}',
+            '\u{202c}',
+            '\u{202d}',
+            '\u{202e}',
+            '\u{2066}',
+            '\u{2067}',
+            '\u{2068}',
+            '\u{2069}',
+            // What nobody sees.
+            '\u{ad}',
+            '\u{34f}',
+            '\u{115f}',
+            '\u{1160}',
+            '\u{17b4}',
+            '\u{17b5}',
+            '\u{180e}',
+            '\u{200b}',
+            '\u{200c}',
+            '\u{2060}',
+            '\u{2064}',
+            '\u{206a}',
+            '\u{206f}',
+            '\u{2800}',
+            '\u{3164}',
+            '\u{feff}',
+            '\u{ffa0}',
+            '\u{fff9}',
+            '\u{fffb}',
+            '\u{1bca0}',
+            '\u{1d173}',
+            '\u{e0001}',
+            '\u{e0041}',
+            '\u{e007f}',
+        ];
+        for bad in inside {
+            for text in [
+                format!("S{bad}am"),
+                format!("{bad}Sam"),
+                format!("Sam{bad}"),
+            ] {
+                rejected(&home, SAM, name(SAM, &text), Rejected::BadName);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_present_keys_of_the_list_write() {
+        let mut home = Home::with_names();
+        let change = || away(SAM, true);
+        let write = |home: &Home, secret, key| {
+            let present = home.record(slot_of(SAM));
+            home.try_write_with(present, SAM, secret, key, change())
+        };
+        assert!(write(&home, keys_of(SAM), 1).is_ok());
+
+        // Someone else's secret, and a household key that the list does not have.
+        assert_eq!(write(&home, keys_of(ALEX), 1), Err(Rejected::WrongKeys));
+        assert_eq!(write(&home, keys_of(SAM), 2), Err(Rejected::WrongKeys));
+
+        home.renews(SAM);
+        // The secret of the lost device, then the household key from before.
+        assert_eq!(write(&home, keys_of(SAM), 2), Err(Rejected::WrongKeys));
+        let new = keys_of(SAM + 10);
+        assert_eq!(write(&home, new, 1), Err(Rejected::WrongKeys));
+        assert!(write(&home, new, 2).is_ok());
     }
 }
