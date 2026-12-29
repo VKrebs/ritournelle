@@ -1,5 +1,6 @@
 //! Households, their members, accounts and invitations.
 
+use std::fmt;
 use std::time::Duration;
 
 use ritournelle_core::{Action, Id, Person, Refusal, Role, may};
@@ -46,6 +47,13 @@ impl From<Refusal> for Denied {
             other => Self::Refused(other),
         }
     }
+}
+
+/// The kind of a failure, for the log: never its message, which may hold data.
+pub fn kind_of(failure: &anyhow::Error) -> impl fmt::Debug + use<> {
+    failure
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(rusqlite::Error::sqlite_error_code)
 }
 
 // Each function reads who the members are, asks `may` and writes in one
@@ -195,7 +203,7 @@ fn empty_wal(connection: &Connection) {
     let restored = connection.busy_timeout(BUSY_TIMEOUT);
     if !matches!((emptied, restored), (Ok(true), Ok(()))) {
         warn!(
-            "Deleted data is still in the data folder until the next start: it could not be \
+            "Deleted data may still be in the data folder until the next start: it could not be \
              cleared now, as while a backup is being made."
         );
     }
@@ -575,6 +583,7 @@ mod tests {
         assert_eq!(log.text(), "");
     }
 
+    /// Catches a checkpoint without a timeout of its own, not one with a long one.
     #[test]
     fn a_removal_does_not_wait_for_a_backup_that_is_reading() {
         let (folder, storage) = with_bertille();
@@ -609,7 +618,7 @@ mod tests {
         let log = log.text();
         assert!(log.contains("WARN"), "{log}");
         assert!(
-            log.contains("still in the data folder until the next start"),
+            log.contains("may still be in the data folder until the next start"),
             "{log}"
         );
         assert_eq!(log.lines().count(), 1, "{log}");

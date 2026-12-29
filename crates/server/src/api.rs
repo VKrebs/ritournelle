@@ -1,6 +1,7 @@
 //! The addresses for members of a household, and their answers.
 
 use std::collections::BTreeMap;
+use std::panic;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -17,7 +18,7 @@ use serde_json::json;
 use tracing::error;
 
 use crate::storage::Storage;
-use crate::storage::households::{Caller, Denied, Invitation};
+use crate::storage::households::{self, Caller, Denied, Invitation};
 use crate::web;
 
 /// Says who sends a request with these headers, or that nobody is signed in.
@@ -137,10 +138,14 @@ async fn handle(
 async fn waiting<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Refused> {
-    // It fails only if the work crashed, which the log has then said.
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|_| Refused::Unavailable)
+    tokio::task::spawn_blocking(work).await.map_err(|error| {
+        match error.try_into_panic() {
+            // Carried on, so that a crash is answered here as everywhere else.
+            Ok(crash) => panic::resume_unwind(crash),
+            // Never started: the server is stopping.
+            Err(_) => Refused::Unavailable,
+        }
+    })
 }
 
 /// The identifier in the path. A badly written one becomes one that nothing
@@ -185,9 +190,7 @@ impl Refused {
             },
             Self::Denied(Denied::Failed(failure)) => {
                 // Only the kind of the failure: its message may hold data.
-                let kind = failure
-                    .downcast_ref::<rusqlite::Error>()
-                    .and_then(rusqlite::Error::sqlite_error_code);
+                let kind = households::kind_of(&failure);
                 error!(
                     "Could not read or change the data ({kind:?}). Check the free disk space \
                      and the permissions of the data folder."
@@ -324,14 +327,25 @@ impl From<&Invitation> for Open {
 
 #[cfg(test)]
 mod tests {
-    use axum::body::{Body, to_bytes};
+    use std::convert::Infallible;
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use std::task::{Context, Poll};
+    use std::thread;
+    use std::time::Duration;
+
+    use axum::body::{Body, HttpBody, to_bytes};
     use axum::http::{Method, Request, header};
+    use axum::routing::get;
+    use http_body::Frame;
     use tempfile::TempDir;
+    use tokio::runtime::Builder;
     use tower::ServiceExt;
 
     use super::*;
     use crate::storage::households::{TestHousehold, TestInvitation, TestMember};
-    use crate::web;
+    use crate::{log, web};
 
     /// Where the tests say who asks, as `household:member`.
     const WHO: &str = "x-test-caller";
@@ -541,13 +555,40 @@ mod tests {
             }
 
             // With what is the caller's own it succeeds, so that the above does
-            // not pass because everything is refused.
+            // not pass because everything is refused. The whole answer is that of
+            // a server without B, so that it holds nothing of B.
             let own = filled(path, &id(own).to_string());
+            let expected = ask(&only_a(), Some(ADA), method.clone(), &own, TO_MANAGER).await;
             let server = server();
             let before = of_b(&server);
             let answer = ask(&server, Some(ADA), method.clone(), &own, TO_MANAGER).await;
             assert!(answer.0.is_success(), "{method} {own}: {answer:?}");
+            assert_eq!(answer, expected, "{method} {own}");
             assert_eq!(of_b(&server), before, "{method} {own}");
+        }
+    }
+
+    /// A route beside `ADDRESSES` could answer for a member, and the isolation
+    /// test would not ask it anything.
+    #[test]
+    fn web_adds_no_address_beside_health_and_about() {
+        // Without spaces, so that the layout does not matter.
+        let source: String = include_str!("web.rs").split_whitespace().collect();
+        let (program, _tests) = source.split_once("#[cfg(test)]modtests{").unwrap();
+        let mut rest = program.to_owned();
+        for named in [
+            r#".route("/api/health",get(health))"#,
+            r#".route("/api/about",get(about_this_server))"#,
+            ".merge(api::routes(storage.clone(),identify))",
+            ".fallback(other)",
+        ] {
+            assert!(rest.contains(named), "{named}");
+            rest = rest.replacen(named, "", 1);
+        }
+        for adds in ["route", "nest", "merge", "fallback"] {
+            for call in [format!(".{adds}"), format!("::{adds}")] {
+                assert!(!rest.contains(&call), "web.rs adds an address with {call}");
+            }
         }
     }
 
@@ -830,5 +871,101 @@ mod tests {
                 "{log}"
             );
         }
+    }
+
+    /// As `by_header`, but it asks the database first, as sessions will.
+    fn by_header_after_the_database(storage: &Storage, headers: &HeaderMap) -> Option<Caller> {
+        storage.is_well();
+        by_header(storage, headers)
+    }
+
+    #[test]
+    fn a_database_that_makes_wait_does_not_hold_up_other_requests() {
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        // The first waits to learn who asks, the second for what is asked.
+        for identify in [by_header_after_the_database as Identify, by_header] {
+            let server = server();
+            let storage = server.storage.clone();
+            let router = web::router_with(storage, |_| None, "https://example.org/", identify);
+
+            let busy = server.storage.hold_database();
+            let member = router.clone();
+            let waiting = runtime.spawn(async move {
+                let asked = request(Some(ADA), Method::GET, "/api/members", "");
+                send(&member, asked).await.0
+            });
+            // Time for the request to reach the database.
+            thread::sleep(Duration::from_millis(200));
+            let (answered, about) = mpsc::channel();
+            runtime.spawn(async move {
+                let asked = request(None, Method::GET, "/api/about", "");
+                answered.send(send(&router, asked).await.0)
+            });
+            // The limit is only reached when the test fails.
+            let about = about.recv_timeout(Duration::from_secs(5));
+            drop(busy);
+
+            assert_eq!(about, Ok(StatusCode::OK));
+            assert_eq!(runtime.block_on(waiting).unwrap(), StatusCode::OK);
+        }
+    }
+
+    /// A body that notes whether it was asked for anything.
+    struct Watched(Arc<AtomicBool>);
+
+    impl HttpBody for Watched {
+        type Data = Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+            self.0.store(true, Ordering::Relaxed);
+            Poll::Ready(None)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_body_is_not_read_before_the_caller_is_known() {
+        let server = server();
+        for address in ADDRESSES {
+            let path = filled(address.path, &id(SAM).to_string());
+            // With a caller it is read, so the note can be trusted.
+            for (who, read) in [(None, false), (Some(ADA), true)] {
+                let noted = Arc::new(AtomicBool::new(false));
+                let mut asked = request(who, method_of(address), &path, "");
+                *asked.body_mut() = Body::new(Watched(noted.clone()));
+
+                let answer = send(&server.router, asked).await;
+
+                assert_eq!(noted.load(Ordering::Relaxed), read, "{path}");
+                assert_eq!(answer.0 == StatusCode::UNAUTHORIZED, !read, "{path}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_handler_that_crashes_is_answered_as_elsewhere() {
+        fn crash(_: &Storage, _: &Caller, _: &Asked) -> Result<Response, Refused> {
+            panic!("a crash for the test")
+        }
+        let server = server();
+        let storage = server.storage.clone();
+        let route = move |params: Result<RawPathParams, RawPathParamsRejection>,
+                          request: axum::extract::Request| {
+            answer(storage.clone(), by_header, crash, params, request)
+        };
+        let router = log::requests(Router::new().route("/crash", get(route)));
+
+        let asked = request(Some(ADA), Method::GET, "/crash", "");
+        let (status, _, body) = send(&router, asked).await;
+
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, r#"{"error":"internal"}"#);
     }
 }

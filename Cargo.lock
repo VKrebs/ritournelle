@@ -1433,6 +1433,7 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "http-body",
  "hyper",
  "hyper-util",
  "ritournelle-core",
