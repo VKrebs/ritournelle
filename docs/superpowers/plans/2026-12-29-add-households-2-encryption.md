@@ -40,7 +40,7 @@
 | The server can read the list of members: numbers, roles, public keys, invitations. It keeps every change since the founding | It may know these already, and so it can check signatures and rights itself. Devices need the whole list to trust it. It holds no name, no user name and no time | Sealing it: the server could then only believe what it is told |
 | Being away is in the same sealed record as the name, language and formats | The server sees that something about Sam changed, not that Sam left | A record of its own, which would show when a home may be empty |
 | Each part of a record is signed by who wrote it | A manager can mark Sam as away, but not change Sam's name, and any device can tell | One signature for all |
-| Records are filled up to steps of 256 bytes | Their size does not show the length of a name | Exact sizes |
+| Records are filled up to steps of 8 KiB | Each signed part takes about 3.4 kB, so a smaller step would show whether someone was ever marked as away | Exact sizes |
 | Keys are locked to a member with `hpke`, a published standard. The crate had one review by Cloudflare, of an older version, and no paid audit | The alternative is to combine the parts ourselves | Combining the parts by hand |
 | Resistant to quantum computers from the start, with today's method and a new one together. The libraries for the new ones (ML-KEM, ML-DSA) were never audited | Content copied today could be opened years later. If a new library is weak, today's method still holds | The new methods alone, or adding them later, when everything would have to be locked again |
 | A public key is about 3 kB and a signature about 3.4 kB | The price of the new methods. A household has few of them | Smaller keys that are not resistant |
@@ -249,7 +249,7 @@ fn stored_forms_still_open()
 **Interfaces:**
 - Produces:
   - `enum Slot { Household, Member(Id) }`; `struct SealedRecord { slot: Slot, version: u32, key: u32, sealed: Vec<u8> }`, at most 32 KiB, bound to the household, slot, version and key number
-  - `struct Part { by: Id, roster: u32, content: Vec<u8>, signature: Signature }`, signed with the household, the slot and the kind of part; `roster` is the number of the list when it was written
+  - `struct Part { by: Id, roster: u32, content: Vec<u8>, signature: Signature }`, signed with the household, the slot, the kind of part and the version of the record that it was written for; `roster` is the number of the list when it was written
   - Household record: `Settings { time_zone: String }`. Member record: `Profile { name: String }` and `Away(bool)`. A name has 1 to 50 characters, without spaces around it.
   - `Household::open(roster: &Roster, keys: &KeyRing, records: &[SealedRecord]) -> Household`, which leaves out what is not allowed and lists it in `ignored: Vec<Slot>`; `Household::write(&self, by, secret, change: Change, …) -> Result<SealedRecord, Rejected>`, which keeps the other parts as they are
 
