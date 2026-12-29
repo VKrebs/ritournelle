@@ -48,6 +48,10 @@ pub struct Unreadable;
 #[derive(Debug, PartialEq, Eq)]
 pub struct UnusableKey;
 
+/// Work for a password that Argon2 refuses or this device has no memory for.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UnusableWork;
+
 /// Thirty-two secret bytes: wiped when dropped, never printed or compared.
 pub struct Secret(Zeroizing<[u8; 32]>);
 
@@ -262,12 +266,14 @@ pub fn verify(
 }
 
 /// Turns a password into a secret with Argon2id, slowly on purpose.
-///
-/// # Panics
-///
-/// If Argon2 refuses the work: under 8 KiB of memory or without a pass. A
-/// caller that gets the work from elsewhere checks its limits first.
-pub fn stretch(password: &[u8], salt: &[u8; 16], memory_kib: u32, passes: u32) -> Secret {
+/// The work may come from a server: what cannot be done is refused. How little
+/// and how much is acceptable is for the caller to decide.
+pub fn stretch(
+    password: &[u8],
+    salt: &[u8; 16],
+    memory_kib: u32,
+    passes: u32,
+) -> Result<Secret, UnusableWork> {
     let input = Argon2idInput {
         password,
         salt,
@@ -278,8 +284,8 @@ pub fn stretch(password: &[u8], salt: &[u8; 16], memory_kib: u32, passes: u32) -
         lanes: 1,
     };
     let mut stretched = Zeroizing::new([0; 32]);
-    argon2id(&input, stretched.as_mut_slice()).expect("the work is one that Argon2 takes");
-    Secret(stretched)
+    argon2id(&input, stretched.as_mut_slice()).ok_or(UnusableWork)?;
+    Ok(Secret(stretched))
 }
 
 /// A SHA-256 digest that names this content for this purpose.
@@ -330,8 +336,11 @@ pub(crate) fn argon2id(input: &Argon2idInput<'_>, out: &mut [u8]) -> Option<()> 
         .data(data)
         .build()
         .ok()?;
-    // Held here rather than inside the library, so that it is wiped.
-    let mut memory = Zeroizing::new(vec![Block::default(); params.block_count()]);
+    // Held here rather than inside the library, so that it is wiped, and asked
+    // for in a way that says no instead of stopping the program.
+    let mut memory = Zeroizing::new(Vec::new());
+    memory.try_reserve_exact(params.block_count()).ok()?;
+    memory.resize(params.block_count(), Block::default());
     let argon = Argon2::new_with_secret(input.secret, Algorithm::Argon2id, Version::V0x13, params);
     argon
         .ok()?
@@ -778,7 +787,7 @@ mod tests {
     #[test]
     fn a_password_is_stretched_the_same_way_only_for_the_same_salt_and_work() {
         let stretched = |password: &[u8], salt: u8, memory, passes| {
-            *stretch(password, &[salt; 16], memory, passes).0
+            *stretch(password, &[salt; 16], memory, passes).unwrap().0
         };
         let (memory, passes) = SMALL;
         let first = stretched(b"password", 1, memory, passes);
@@ -788,6 +797,18 @@ mod tests {
         assert_ne!(first, stretched(b"password", 2, memory, passes));
         assert_ne!(first, stretched(b"password", 1, memory + 8, passes));
         assert_ne!(first, stretched(b"password", 1, memory, passes + 1));
+    }
+
+    #[test]
+    fn work_that_cannot_be_done_is_refused() {
+        // No memory and no pass, too little memory, no pass, and four terabytes.
+        for (memory, passes) in [(0, 0), (7, 1), (8, 0), (u32::MAX, 1)] {
+            let stretched = stretch(b"password", &[1; 16], memory, passes);
+            assert!(
+                matches!(stretched, Err(UnusableWork)),
+                "{memory} and {passes}"
+            );
+        }
     }
 
     #[test]
@@ -823,7 +844,7 @@ mod tests {
         assert_eq!(hex(&signing(1).sign(PURPOSE, CONTENT)), STORED_SIGNATURE);
         assert_eq!(hex(&*secret(1).derive(PURPOSE).0), STORED_DERIVED);
         assert_eq!(hex(&fingerprint(PURPOSE, CONTENT)), STORED_FINGERPRINT);
-        let stretched = stretch(b"password", &[1; 16], SMALL.0, SMALL.1);
+        let stretched = stretch(b"password", &[1; 16], SMALL.0, SMALL.1).unwrap();
         assert_eq!(hex(&*stretched.0), STORED_STRETCHED);
         let short = Secret::from_short(&[1; 16], PURPOSE);
         assert_eq!(hex(&*short.0), STORED_FROM_SHORT);

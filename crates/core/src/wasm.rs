@@ -26,7 +26,8 @@ pub fn check_vectors() -> Vec<String> {
 /// The work of one password, so that the browser test can time it.
 #[cfg(feature = "vectors")]
 #[wasm_bindgen]
-pub fn stretch_as_for_a_password() {
+pub fn stretch_as_for_a_password() -> bool {
     // Kept from the optimizer, which would else skip a result that nobody reads.
-    std::hint::black_box(crate::crypto::stretch(b"a password", &[0; 16], 65_536, 3));
+    let stretched = crate::crypto::stretch(b"a password", &[0; 16], 65_536, 3);
+    std::hint::black_box(stretched).is_ok()
 }

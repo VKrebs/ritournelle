@@ -24,15 +24,15 @@ test("the browser reproduces the published test values", async ({ page }) => {
   });
   await page.goto("/about");
 
-  const { results, milliseconds } = await page.evaluate(async () => {
+  const { results, stretched, milliseconds } = await page.evaluate(async () => {
     // A variable, as the file exists only after the build.
     const address = "/vectors/ritournelle_core.js";
     const rules = await import(/* @vite-ignore */ address);
     await rules.default();
     const results: string[] = rules.check_vectors();
     const start = performance.now();
-    rules.stretch_as_for_a_password();
-    return { results, milliseconds: Math.round(performance.now() - start) };
+    const stretched: boolean = rules.stretch_as_for_a_password();
+    return { results, stretched, milliseconds: Math.round(performance.now() - start) };
   });
 
   expect(results).toEqual([
@@ -44,6 +44,7 @@ test("the browser reproduces the published test values", async ({ page }) => {
     "HPKE, auth mode: ok",
     "sealing and locking with real randomness: ok",
   ]);
+  expect(stretched).toBe(true);
   expect(blocked).toEqual([]);
   // Said, not judged: it depends on the machine.
   const taken = `stretching a password with 65536 KiB and 3 passes took ${milliseconds} ms`;
