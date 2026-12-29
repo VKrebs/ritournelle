@@ -29,6 +29,14 @@ pub struct Public {
     pub receive: ReceivingPublic,
 }
 
+impl Public {
+    /// Whether signatures can fit them and something can be locked to them.
+    pub(crate) fn check_usable(&self) -> Result<(), UnusableKey> {
+        self.sign.check_usable()?;
+        self.receive.check_usable()
+    }
+}
+
 /// A secret and the key pairs made from it. They are kept, as making them again
 /// at each use would be slow. All of them are wiped when dropped.
 struct Pairs {

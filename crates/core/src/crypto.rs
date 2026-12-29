@@ -284,7 +284,7 @@ pub fn lock_to(
     content: &[u8],
     rng: &mut impl CryptoRng,
 ) -> Result<Vec<u8>, UnusableKey> {
-    let to = PublicKey::from_bytes(to.as_bytes()).map_err(|_| UnusableKey)?;
+    let to = to.read()?;
     let (encapped, ciphertext) =
         hpke::single_shot_seal_with_rng::<ChaCha20Poly1305, HkdfSha256, XWing>(
             &OpModeS::Base,
@@ -320,6 +320,28 @@ pub fn unlock(
     let (encapped, ciphertext) = rest.split_first_chunk::<ENCAPSULATED>().ok_or(Unreadable)?;
     let (info, aad) = (bound(purpose, b""), bound(purpose, about));
     hpke_open(with, encapped, &info, &aad, ciphertext)
+}
+
+impl ReceivingPublic {
+    /// Whether something can be locked to it.
+    pub fn check_usable(&self) -> Result<(), UnusableKey> {
+        self.read().map(|_| ())
+    }
+
+    fn read(&self) -> Result<PublicKey, UnusableKey> {
+        PublicKey::from_bytes(self.as_bytes()).map_err(|_| UnusableKey)
+    }
+}
+
+impl SigningPublic {
+    /// Whether `verify` can ever take a signature for it.
+    pub fn check_usable(&self) -> Result<(), UnusableKey> {
+        let (classic, _any_bytes_are_a_key) = self.0.split_at(ED25519_PUBLIC);
+        match VerifyingKey::try_from(classic) {
+            Ok(classic) if !classic.is_weak() => Ok(()),
+            _ => Err(UnusableKey),
+        }
+    }
 }
 
 impl Receiving {

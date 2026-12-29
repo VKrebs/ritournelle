@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use super::*;
-use crate::crypto::Signing;
 use crate::crypto::test_random::NotRandom;
+use crate::crypto::{ReceivingPublic, Signing, SigningPublic};
 use rand_core::Rng;
 
 const HOUSEHOLD: u8 = 100;
@@ -107,7 +107,8 @@ struct Home {
 impl Home {
     /// Alex alone.
     fn new() -> Self {
-        let (roster, first) = Roster::found(id(HOUSEHOLD), id(ALEX), secret(ALEX), key(1));
+        let founded = Roster::found(id(HOUSEHOLD), id(ALEX), secret(ALEX), key(1));
+        let (roster, first) = founded.unwrap();
         Self {
             roster,
             entries: vec![first],
@@ -634,7 +635,8 @@ fn another_household_is_refused_by_the_anchor() {
     // The server founds a household of its own, with the invitation that someone
     // holds the link of.
     let household = id(HOUSEHOLD);
-    let (mut roster, first) = Roster::found(household, id(ALEX), secret(NOBODY), key(1));
+    let founded = Roster::found(household, id(ALEX), secret(NOBODY), key(1));
+    let (mut roster, first) = founded.unwrap();
     let invited = roster.write(id(ALEX), invite(FIRST, None), None, secret(NOBODY));
     let entries = [first, invited.unwrap()];
     assert_eq!(roster.accept(&entries[1]), Ok(()));
@@ -858,6 +860,93 @@ fn nobody_announces_keys_or_half_of_them_that_were_announced_before() {
                 home.refuses(&signed, Refused::Broken, &what);
             }
         }
+    }
+}
+
+#[test]
+fn nobody_founds_a_household_that_everyone_would_refuse() {
+    let found = |household, member, number| {
+        Roster::found(id(household), id(member), secret(ALEX), key(number)).map(|_| ())
+    };
+
+    assert_eq!(found(HOUSEHOLD, ALEX, 1), Ok(()));
+    assert_eq!(found(0, ALEX, 1), Err(Refused::Broken));
+    assert_eq!(found(HOUSEHOLD, 0, 1), Err(Refused::Broken));
+    assert_eq!(found(HOUSEHOLD, ALEX, 2), Err(Refused::Broken));
+}
+
+/// The entry that announces these keys, for each kind that does, signed by the
+/// holder of the signing keys of Lee. With what comes before it.
+fn announcing(public: &Public) -> Vec<(Home, SignedEntry)> {
+    let mut home = Home::of_three();
+    home.does(ALEX, invite(SECOND, None));
+    let (lee, public) = (secret(LEE).signing(), public.clone());
+    let changes = [
+        RosterChange::Found {
+            member: id(LEE),
+            public: public.clone(),
+        },
+        RosterChange::Invite {
+            invitation: id(THIRD),
+            to: None,
+            public: public.clone(),
+        },
+        RosterChange::Join {
+            invitation: id(SECOND),
+            member: id(LEE),
+            public: public.clone(),
+        },
+        renew(public),
+    ];
+    let entries = changes.map(|change| {
+        let (by, key, signer, second) = match &change {
+            RosterChange::Invite { .. } => (ALEX, None, secret(ALEX).signing(), None),
+            RosterChange::Join { .. } => (LEE, None, lee, Some(link(SECOND).signing())),
+            RosterChange::RenewKeys { .. } => (SAM, Some(key(2)), secret(SAM).signing(), Some(lee)),
+            _ => (LEE, Some(key(1)), lee, None),
+        };
+        let mut entry = home.next(by, change, key);
+        if matches!(entry.change, RosterChange::Found { .. }) {
+            (entry.number, entry.previous) = (1, NONE_BEFORE);
+        }
+        (home.clone(), sign_bytes(entry.to_bytes(), signer, second))
+    });
+    entries.to_vec()
+}
+
+#[test]
+fn keys_that_cannot_be_used_are_refused() {
+    // Whoever announced them could keep everyone else from being removed, as the
+    // next household key has to be locked to each member.
+    let good = secret(LEE).public();
+    let mut no_signature = good.sign.as_bytes().to_vec();
+    // The neutral point, with which a signature would fit anything.
+    no_signature[..32].fill(0);
+    no_signature[0] = 1;
+    let unusable = [
+        Public {
+            receive: ReceivingPublic::from_slice(&[0xff; 1216]).unwrap(),
+            ..good.clone()
+        },
+        Public {
+            sign: SigningPublic::from_slice(&no_signature).unwrap(),
+            ..good.clone()
+        },
+    ];
+    let answers = |public: &Public| {
+        let entries = announcing(public).into_iter();
+        entries.map(|(mut home, signed)| match signed.read().unwrap().change {
+            RosterChange::Found { .. } => {
+                Roster::read(std::slice::from_ref(&signed), &anchor_of(&signed)).map(|_| ())
+            }
+            _ => home.roster.accept(&signed),
+        })
+    };
+
+    assert_eq!(answers(&good).collect::<Vec<_>>(), [Ok(()); 4]);
+    for public in &unusable {
+        let expected = [Err(Refused::Broken); 4];
+        assert_eq!(answers(public).collect::<Vec<_>>(), expected);
     }
 }
 

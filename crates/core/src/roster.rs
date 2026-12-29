@@ -6,9 +6,11 @@
 //! the code below, and believe nothing else about the members. It is not sealed:
 //! it holds only what the server may know.
 //!
-//! What it cannot show is that the server holds back its end. A device keeps the
-//! list that it knows, and takes no other that does not go on from there:
-//! `continues` tells.
+//! What it cannot show is that a dishonest server holds back its end, or keeps
+//! two devices on two different ends: gives each only the changes of some
+//! members. A device keeps the list that it knows, and takes no other that does
+//! not go on from there: `continues` tells. So it is never led back, nor from one
+//! end to the other, but two devices notice only when they compare.
 //!
 //! Checking a list costs one or two signature checks for each change. A new
 //! identifier or key is compared with all earlier ones, which is quadratic in
@@ -104,7 +106,9 @@ pub struct SignedEntry {
 /// Why an entry or a list is not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// The author is who they say, but may not do this.
+    /// The author may not do this. If they are not a member, or have no login,
+    /// that is told without knowing who really wrote the entry: there is no key
+    /// to check it with. Every other `NotAllowed` is told only to the true author.
     NotAllowed(Refusal),
     /// It does not follow the present end of the list: another change came
     /// first.
@@ -225,14 +229,13 @@ impl SignedEntry {
 }
 
 impl Roster {
-    /// A new household with its first manager. `key` is its first key. Neither
-    /// identifier may be zeros: nobody would accept the list.
+    /// A new household with its first manager. `key` is its first key, number 1.
     pub fn found(
         household: Id,
         member: Id,
         secret: &MemberSecret,
         key: &HouseholdKey,
-    ) -> (Self, SignedEntry) {
+    ) -> Result<(Self, SignedEntry), Refused> {
         let entry = Entry {
             household,
             number: 1,
@@ -245,7 +248,7 @@ impl Roster {
             key: Some(notice(key)),
         };
         let signed = entry.sign(secret, None);
-        (Self::founded(entry, signed.fingerprint()), signed)
+        Ok((Self::begin(&signed)?, signed))
     }
 
     /// The list that these entries make, every one checked again. The first must
@@ -434,11 +437,8 @@ impl Roster {
         if !sound {
             return Err(Refused::Broken);
         }
+        check_usable(public)?;
         signed.check_signed(public, None)?;
-        Ok(Self::founded(entry, signed.fingerprint()))
-    }
-
-    fn founded(entry: Entry, fingerprint: [u8; 32]) -> Self {
         let mut roster = Self {
             household: entry.household,
             number: 0,
@@ -448,13 +448,13 @@ impl Roster {
             members: Vec::new(),
             invited: Vec::new(),
         };
-        roster.apply(entry, fingerprint);
-        roster
+        roster.apply(entry, signed.fingerprint());
+        Ok(roster)
     }
 
     /// Everything that has to hold for an entry to come next. The signatures are
     /// checked as soon as it is known whose they must be, so that nothing more
-    /// is done or told for someone who only says who they are.
+    /// is told to someone who only says who they are.
     fn check(&self, signed: &SignedEntry) -> Result<Entry, Refused> {
         let entry = signed.read()?;
         if entry.household != self.household {
@@ -535,13 +535,17 @@ impl Roster {
             RosterChange::Add { member } => self.is_new(*member),
             RosterChange::Invite {
                 invitation, public, ..
-            } => self.is_new(*invitation) && self.is_unknown(public),
+            } => {
+                check_usable(public)?;
+                self.is_new(*invitation) && self.is_unknown(public)
+            }
             RosterChange::CancelInvitation { invitation } => self.invitation(*invitation).is_some(),
             RosterChange::Join {
                 invitation,
                 member,
                 public,
             } => {
+                check_usable(public)?;
                 entry.by == *member
                     && self.is_invited(*member, *invitation)
                     && self.is_unknown(public)
@@ -550,7 +554,10 @@ impl Roster {
             // The author makes the next key. Who removed themself would have the
             // key that is meant to keep them out.
             RosterChange::Remove { of } => entry.by != *of,
-            RosterChange::RenewKeys { public } => self.is_unknown(public),
+            RosterChange::RenewKeys { public } => {
+                check_usable(public)?;
+                self.is_unknown(public)
+            }
         };
         if sound { Ok(()) } else { Err(Refused::Broken) }
     }
@@ -753,6 +760,12 @@ fn notice(key: &HouseholdKey) -> KeyNotice {
         number: key.number(),
         fingerprint: key.fingerprint(),
     }
+}
+
+/// Each new household key is locked to every member and open invitation, so one
+/// key that nothing can be locked to would stop all removals.
+fn check_usable(public: &Public) -> Result<(), Refused> {
+    public.check_usable().map_err(|_| Refused::Broken)
 }
 
 /// Zeros stand for an identifier that could not be read.

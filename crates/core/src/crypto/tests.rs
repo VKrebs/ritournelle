@@ -526,6 +526,29 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn a_public_key_that_cannot_be_used_is_told() {
+    assert_eq!(receiving(2).public().check_usable(), Ok(()));
+    assert_eq!(signing(1).public().check_usable(), Ok(()));
+
+    let receiving_public = ReceivingPublic::from_slice(&[0xff; RECEIVING_PUBLIC]).unwrap();
+    assert_eq!(receiving_public.check_usable(), Err(UnusableKey));
+    // As `lock_to` finds.
+    let mut rng = NotRandom::default();
+    let locked = lock_to(&receiving_public, PURPOSE, ABOUT, CONTENT, &mut rng);
+    assert_eq!(locked, Err(UnusableKey));
+
+    // Not a point of the curve, and points with which a signature proves nothing.
+    let points = [(2, 0), (1, 0), (0, 0), (0, 0x80)];
+    for (first, last) in points {
+        let mut bytes = signing(1).public().as_bytes().to_vec();
+        bytes[..32].fill(0);
+        (bytes[0], bytes[31]) = (first, last);
+        let public = SigningPublic::from_slice(&bytes).unwrap();
+        assert_eq!(public.check_usable(), Err(UnusableKey), "{first} {last}");
+    }
+}
+
+#[test]
 fn stored_forms_still_open() {
     // Bytes of format 1, made with fixed randomness. A change that no longer
     // reads them would lose what households stored.

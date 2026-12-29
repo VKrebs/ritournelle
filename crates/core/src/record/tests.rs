@@ -109,7 +109,8 @@ pub(crate) struct Home {
 
 static OF_THREE: LazyLock<Home> = LazyLock::new(|| {
     let first = ring(1).newest();
-    let (roster, _) = Roster::found(id(HOUSEHOLD), id(ALEX), keys_of(ALEX), first);
+    let founded = Roster::found(id(HOUSEHOLD), id(ALEX), keys_of(ALEX), first);
+    let (roster, _) = founded.unwrap();
     let mut home = Home {
         roster,
         records: Vec::new(),
