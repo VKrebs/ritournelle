@@ -11,6 +11,7 @@ const SMALL: Work = Work {
     salt: [7; 16],
 };
 
+const USER: &str = "sam";
 const PASSWORD: &str = "correct horse battery staple";
 const MEANS: [Means; 3] = [Means::Password, Means::Passkey, Means::Recovery];
 const HOUSEHOLD: u8 = 1;
@@ -30,7 +31,7 @@ fn bundle() -> Bundle {
 }
 
 fn password(text: &str) -> (Proof, UnlockKey) {
-    from_password_for_tests(text, &SMALL).unwrap()
+    from_password_for_tests(USER, text, &SMALL).unwrap()
 }
 
 fn code() -> RecoveryCode {
@@ -170,7 +171,7 @@ fn a_wrong_password_does_not_unlock() {
 #[test]
 fn the_salt_and_the_work_change_what_a_password_gives() {
     let proof = |work| {
-        let (proof, _) = from_password_for_tests(PASSWORD, &work).unwrap();
+        let (proof, _) = from_password_for_tests(USER, PASSWORD, &work).unwrap();
         *proof.as_bytes()
     };
     let first = proof(SMALL);
@@ -192,6 +193,21 @@ fn the_salt_and_the_work_change_what_a_password_gives() {
     );
 }
 
+/// The salt that a server gives is its own choice: the same one for everyone
+/// must still not give equal passwords equal values.
+#[test]
+fn the_user_name_changes_what_a_password_gives() {
+    let values = |user_name| {
+        let (proof, key) = from_password_for_tests(user_name, PASSWORD, &SMALL).unwrap();
+        (*proof.as_bytes(), *key.0.expose())
+    };
+    let (sam, alex) = (values("sam"), values("alex"));
+
+    assert_eq!(values("sam"), sam);
+    assert_ne!(alex.0, sam.0);
+    assert_ne!(alex.1, sam.1);
+}
+
 #[test]
 fn new_work_asks_for_the_least_and_a_new_salt() {
     let mut rng = NotRandom::default();
@@ -211,7 +227,7 @@ fn with(memory_kib: u32, passes: u32) -> Work {
 }
 
 fn refusal(work: Work) -> Option<WeakWork> {
-    from_password(PASSWORD, &work).err()
+    from_password(USER, PASSWORD, &work).err()
 }
 
 #[test]
@@ -414,14 +430,14 @@ fn the_real_work_gives_the_expected_values() {
         passes: 3,
         salt: [7; 16],
     };
-    let (proof, key) = from_password(PASSWORD, &work).unwrap();
+    let (proof, key) = from_password(USER, PASSWORD, &work).unwrap();
 
     assert_eq!(
         hex(proof.as_bytes()),
-        "9ca23bfaf74e27f42babd403ae2acef9414e3e4031a8c07bb20904317476b6b3"
+        "f622b679d36997ba0c881c7428f460638452946f6f28cabd9109035c3c573b3f"
     );
     assert_eq!(
         hex(key.0.expose()),
-        "0f511a84b50acf376009a98fcfff41d377e33511dc59ef9ec8e27e9306812950"
+        "c27fbc2f2b2db0872ddda447f83302e4044e26681aaf00d2aafc2af6ed504ed2"
     );
 }

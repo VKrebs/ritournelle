@@ -14,6 +14,7 @@ use crate::Id;
 use crate::crypto::{self, Secret, Unreadable};
 use crate::keys::MemberSecret;
 
+const SALT_PURPOSE: &str = "ritournelle/v1/password-salt";
 // Two purposes for one password, so that neither value leads to the other.
 const PROOF_PURPOSE: &str = "ritournelle/v1/password-proof";
 const PASSWORD_PURPOSE: &str = "ritournelle/v1/password-unlock";
@@ -60,6 +61,7 @@ pub struct Bundle {
 pub struct Work {
     pub memory_kib: u32,
     pub passes: u32,
+    /// `from_password` adds the user name to it.
     pub salt: [u8; 16],
 }
 
@@ -128,29 +130,45 @@ impl Proof {
 ///
 /// The password is taken as it is: the page writes accents one way (NFC) before
 /// calling, or the same password typed on another keyboard would not open.
-/// `work` may come from the server, so it is checked first: a dishonest one
-/// would ask for little, to guess the password from the proof.
-pub fn from_password(password: &str, work: &Work) -> Result<(Proof, UnlockKey), WeakWork> {
-    work.check()?;
-    stretched(password, work)
-}
-
-/// `from_password` with any work, so that tests are fast. It does not exist in
-/// a release build: whatever else called it would not compile there. A feature
-/// or `cfg(test)` would not do, as the tests of other crates need it too.
-#[cfg(any(test, debug_assertions))]
-pub fn from_password_for_tests(
+/// Wiping the text of the password is up to the caller.
+///
+/// The user name goes into the salt, so that a server which gives everyone the
+/// same salt cannot see who has the same password, nor make one table for all
+/// of them. It too is taken as the caller writes it, in the one form that
+/// sign-in settles. A new user name therefore needs the password again, and a
+/// new lock.
+///
+/// The server's address is left out, as a household may reach its server at
+/// two. So a dishonest server that asks with the salt of another can pass the
+/// proof on to that one, if the person has the same user name and password
+/// there.
+///
+/// `work` may come from the server, so it is checked first. Its lower limit is
+/// all that is promised against guessing, as a server can always ask for that.
+pub fn from_password(
+    user_name: &str,
     password: &str,
     work: &Work,
 ) -> Result<(Proof, UnlockKey), WeakWork> {
-    stretched(password, work)
+    work.check()?;
+    stretched(user_name, password, work)
 }
 
-fn stretched(password: &str, work: &Work) -> Result<(Proof, UnlockKey), WeakWork> {
+/// `from_password` with any work, so that tests are fast.
+#[cfg(test)]
+pub(crate) fn from_password_for_tests(
+    user_name: &str,
+    password: &str,
+    work: &Work,
+) -> Result<(Proof, UnlockKey), WeakWork> {
+    stretched(user_name, password, work)
+}
+
+fn stretched(user_name: &str, password: &str, work: &Work) -> Result<(Proof, UnlockKey), WeakWork> {
     // Within the limits, only a lack of memory is left to refuse.
     let secret = crypto::stretch(
         password.as_bytes(),
-        &work.salt,
+        &salt_of(user_name, &work.salt),
         work.memory_kib,
         work.passes,
     )
@@ -159,6 +177,15 @@ fn stretched(password: &str, work: &Work) -> Result<(Proof, UnlockKey), WeakWork
         Proof(secret.derive(PROOF_PURPOSE)),
         UnlockKey(secret.derive(PASSWORD_PURPOSE)),
     ))
+}
+
+/// The salt for one user. The given salt has one length and comes first, so
+/// that it cannot run into the name.
+fn salt_of(user_name: &str, given: &[u8; 16]) -> [u8; 16] {
+    let named = [&given[..], user_name.as_bytes()].concat();
+    let mut salt = [0; 16];
+    salt.copy_from_slice(&crypto::fingerprint(SALT_PURPOSE, &named)[..16]);
+    salt
 }
 
 /// The key from what a passkey's PRF extension gives.
@@ -178,7 +205,7 @@ impl RecoveryCode {
     }
 }
 
-/// 28 characters in 7 groups of 4.
+/// 28 characters in 7 groups of 4. Wiping the text is up to the caller.
 impl fmt::Display for RecoveryCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (place, symbol) in symbols(&self.0).iter().enumerate() {
@@ -278,6 +305,10 @@ fn times_two(value: u8) -> u8 {
 }
 
 /// Locks a bundle with the key of one means, for this household and member.
+///
+/// A new lock does not undo an old one: whoever keeps a copy of a lock can open
+/// it for as long as they like, whatever the password or recovery code is now.
+/// Only new keys (`RenewKeys`, a change of the list of members) end that.
 pub fn lock(bundle: &Bundle, means: Means, key: &UnlockKey, rng: &mut impl CryptoRng) -> Vec<u8> {
     let content = Zeroizing::new(
         [
