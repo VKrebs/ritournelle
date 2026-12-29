@@ -51,6 +51,8 @@ The server stores household content it cannot read. This has to come before the 
 
 **Passkey:** the PRF extension yields an unlocking key where the device and passkey provider support it. Elsewhere, a passkey signs in but does not unlock.
 
+**Approving a device:** the new device commits to its key before it sees anything of the known one, and both show 6 digits made from everything exchanged. Whoever stands between them has one chance in a million *for each exchange that a device takes part in*. A server could start as many as it likes, so the limit lies with the devices: one tap for each exchange on either side, one open at a time, never by itself, on a reload or as a retry, dropped after a few minutes by the device's own clock. The server's own limits (a request belongs to the session that made it, the first known device to answer owns the other side, each message is accepted once, few requests for each member) protect only against outsiders.
+
 **Home login system:** it proves identity only. A new device is unlocked by approval or recovery code.
 
 **Links:** the secret after the `#` locks a copy of the household key that the server keeps until the link is used or expires.

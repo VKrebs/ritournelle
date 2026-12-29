@@ -69,6 +69,17 @@ After signing in on a new device, a member SHALL be able to unlock the content w
 - **THEN** both devices show the same short code, and the member confirms on each of them that they match
 - **AND** a device on which nobody confirmed neither gives nor takes any key
 
+#### Scenario: Server that keeps asking
+- **GIVEN** a dishonest server that sends one approval request after another, to find one whose codes happen to match
+- **WHEN** nobody taps on the member's devices
+- **THEN** none of them answers, and each tap answers one request only
+- **AND** after 3 answered requests in a row that were not completed, the device stops, warns that someone may be interfering, and points to the recovery code
+
+#### Scenario: Request that the member did not make
+- **WHEN** a device shows a request for approval
+- **THEN** it says that approving gives the other device everything the member can read and do, and to approve only when holding that device
+- **AND** what the server says about the other device, such as its name, is marked as unproven, and refusing is as easy as approving
+
 ### Requirement: Recovery code
 The app SHALL give each member with a login a recovery code, and SHALL ask them to confirm that they stored it. They can replace it at any time. The server SHALL then delete what the old one opens.
 

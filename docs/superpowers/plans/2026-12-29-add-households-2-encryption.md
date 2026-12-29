@@ -46,7 +46,7 @@
 | A public key is about 3 kB and a signature about 3.4 kB | The price of the new methods. A household has few of them | Smaller keys that are not resistant |
 | A password costs 64 MB of memory and 3 passes: about a quarter of a second here, perhaps a second on a phone | Makes guessing slow. It can be raised later, as each lock says its own work | Less, for older phones |
 | The recovery code has 28 letters and digits in 7 groups of 4, without I, L, O and U | Cannot be guessed, can be read aloud, and a typing mistake is noticed at once | 24 words, which would need a list for each language |
-| Approving a device compares 6 digits | The other side is bound before the digits exist, so a dishonest server has one chance in a million | Longer codes, which people do not compare |
+| Approving a device compares 6 digits | The other side is bound before the digits exist, so a dishonest server has one chance in a million for each time that a device takes part. The devices therefore take part only when the person taps, once for each tap | Longer codes, which people do not compare |
 | Every removal brings a new household key, also of someone who never had one | One rule | An exception to get wrong |
 | `/api/members` and `/api/invitations` of group 1 disappear | Nothing uses them yet, and one address for all signed changes is one place to check | Keeping two ways to change a role |
 
