@@ -1,0 +1,348 @@
+//! Password, passkey and recovery code, and what they lock.
+//!
+//! A member's secret is stored on the server, locked once for each means of
+//! unlocking that the member has. The key to each lock is made on the device
+//! and never leaves it.
+
+use std::fmt;
+use std::str::FromStr;
+
+use rand_core::CryptoRng;
+use zeroize::Zeroizing;
+
+use crate::Id;
+use crate::crypto::{self, Secret, Unreadable};
+use crate::keys::MemberSecret;
+
+// Two purposes for one password, so that neither value leads to the other.
+const PROOF_PURPOSE: &str = "ritournelle/v1/password-proof";
+const PASSWORD_PURPOSE: &str = "ritournelle/v1/password-unlock";
+const PASSKEY_PURPOSE: &str = "ritournelle/v1/passkey-unlock";
+const RECOVERY_PURPOSE: &str = "ritournelle/v1/recovery-unlock";
+const LOCK_PURPOSE: &str = "ritournelle/v1/bundle-lock";
+
+// The least work that a password may take, which new locks ask for, and the
+// most, four times each, so that no server can freeze a device.
+const LEAST_MEMORY_KIB: u32 = 65536;
+const LEAST_PASSES: u32 = 3;
+const MOST_MEMORY_KIB: u32 = 4 * LEAST_MEMORY_KIB;
+const MOST_PASSES: u32 = 4 * LEAST_PASSES;
+
+/// The household, the member, the secret and the anchor, one after the other.
+const CONTENT: usize = 16 + 16 + 32 + 32;
+
+/// The characters of a recovery code, 5 bits each: no I, L, O or U.
+const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// The characters that hold the 128 random bits, and 2 bits that are zero.
+const DATA: usize = 26;
+
+/// All the characters of a code: the last 2 check the others.
+const SYMBOLS: usize = DATA + 2;
+
+/// The fingerprint of the first change in the list of members, which tells one
+/// household's list from any other. Anyone may see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Anchor(pub [u8; 32]);
+
+/// What a member needs on a new device, and what each means of unlocking locks.
+#[derive(Debug)]
+pub struct Bundle {
+    pub household: Id,
+    pub member: Id,
+    pub secret: MemberSecret,
+    pub anchor: Anchor,
+}
+
+/// How hard a password is to try. It is kept with the lock and is not secret:
+/// its three fields are sent as they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Work {
+    pub memory_kib: u32,
+    pub passes: u32,
+    pub salt: [u8; 16],
+}
+
+/// Work that this device does not do for a password.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WeakWork {
+    /// So little that the password could be guessed from the proof.
+    TooLittle,
+    /// More than any lock asks for, or than this device has memory for.
+    TooMuch,
+}
+
+/// What shows the server that someone knows the password. Sent to it, and
+/// useless for unlocking.
+pub struct Proof(Secret);
+
+/// What opens a lock. It never leaves the device, and cannot be read.
+pub struct UnlockKey(Secret);
+
+/// 128 random bits that a member writes down, to unlock when all else is lost.
+pub struct RecoveryCode(Zeroizing<[u8; 16]>);
+
+/// A text that is not a recovery code, such as one with a typing mistake.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotARecoveryCode;
+
+/// The ways to unlock. Each has a lock of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Means {
+    Password = 1,
+    Passkey = 2,
+    Recovery = 3,
+}
+
+impl Work {
+    /// The work for a new lock, with a salt of its own.
+    pub fn new(rng: &mut impl CryptoRng) -> Self {
+        let mut salt = [0; 16];
+        rng.fill_bytes(&mut salt);
+        Self {
+            memory_kib: LEAST_MEMORY_KIB,
+            passes: LEAST_PASSES,
+            salt,
+        }
+    }
+
+    fn check(&self) -> Result<(), WeakWork> {
+        if self.memory_kib < LEAST_MEMORY_KIB || self.passes < LEAST_PASSES {
+            return Err(WeakWork::TooLittle);
+        }
+        if self.memory_kib > MOST_MEMORY_KIB || self.passes > MOST_PASSES {
+            return Err(WeakWork::TooMuch);
+        }
+        Ok(())
+    }
+}
+
+impl Proof {
+    /// To send to the server. Never to log, store as they are or compare.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        self.0.expose()
+    }
+}
+
+/// What a password gives: the proof for the server, and the key that stays.
+///
+/// The password is taken as it is: the page writes accents one way (NFC) before
+/// calling, or the same password typed on another keyboard would not open.
+/// `work` may come from the server, so it is checked first: a dishonest one
+/// would ask for little, to guess the password from the proof.
+pub fn from_password(password: &str, work: &Work) -> Result<(Proof, UnlockKey), WeakWork> {
+    work.check()?;
+    stretched(password, work)
+}
+
+/// `from_password` with any work, so that tests are fast. It does not exist in
+/// a release build: whatever else called it would not compile there. A feature
+/// or `cfg(test)` would not do, as the tests of other crates need it too.
+#[cfg(any(test, debug_assertions))]
+pub fn from_password_for_tests(
+    password: &str,
+    work: &Work,
+) -> Result<(Proof, UnlockKey), WeakWork> {
+    stretched(password, work)
+}
+
+fn stretched(password: &str, work: &Work) -> Result<(Proof, UnlockKey), WeakWork> {
+    // Within the limits, only a lack of memory is left to refuse.
+    let secret = crypto::stretch(
+        password.as_bytes(),
+        &work.salt,
+        work.memory_kib,
+        work.passes,
+    )
+    .map_err(|_| WeakWork::TooMuch)?;
+    Ok((
+        Proof(secret.derive(PROOF_PURPOSE)),
+        UnlockKey(secret.derive(PASSWORD_PURPOSE)),
+    ))
+}
+
+/// The key from what a passkey's PRF extension gives.
+pub fn from_passkey(prf: &[u8; 32]) -> UnlockKey {
+    UnlockKey(Secret::from_bytes(*prf).derive(PASSKEY_PURPOSE))
+}
+
+impl RecoveryCode {
+    pub fn random(rng: &mut impl CryptoRng) -> Self {
+        let mut bits = Zeroizing::new([0; 16]);
+        rng.fill_bytes(bits.as_mut_slice());
+        Self(bits)
+    }
+
+    pub fn unlock_key(&self) -> UnlockKey {
+        UnlockKey(Secret::from_short(&self.0, RECOVERY_PURPOSE))
+    }
+}
+
+/// 28 characters in 7 groups of 4.
+impl fmt::Display for RecoveryCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (place, symbol) in symbols(&self.0).iter().enumerate() {
+            if place > 0 && place.is_multiple_of(4) {
+                f.write_str("-")?;
+            }
+            write!(f, "{}", char::from(ALPHABET[usize::from(*symbol)]))?;
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for RecoveryCode {
+    type Err = NotARecoveryCode;
+
+    /// Letters of either case, with spaces and dashes anywhere. The letters
+    /// that a code never holds are read as the digits they look like: O as 0,
+    /// I and L as 1.
+    fn from_str(text: &str) -> Result<Self, NotARecoveryCode> {
+        let mut typed = Zeroizing::new([0; SYMBOLS]);
+        let mut count = 0;
+        for character in text.chars().filter(|c| !matches!(c, ' ' | '-')) {
+            let place = typed.get_mut(count).ok_or(NotARecoveryCode)?;
+            *place = value(character)?;
+            count += 1;
+        }
+        if count != SYMBOLS {
+            return Err(NotARecoveryCode);
+        }
+        from_symbols(&typed)
+    }
+}
+
+fn value(character: char) -> Result<u8, NotARecoveryCode> {
+    let character = match character.to_ascii_uppercase() {
+        'O' => '0',
+        'I' | 'L' => '1',
+        other => other,
+    };
+    (0..32)
+        .zip(ALPHABET)
+        .find(|(_, letter)| char::from(**letter) == character)
+        .map(|(value, _)| value)
+        .ok_or(NotARecoveryCode)
+}
+
+/// The value of each character of a code: the bits from the highest on, 5 at a
+/// time, then the check.
+fn symbols(bits: &[u8; 16]) -> Zeroizing<[u8; SYMBOLS]> {
+    let mut symbols = Zeroizing::new([0; SYMBOLS]);
+    for place in 0..8 * bits.len() {
+        let bit = (bits[place / 8] >> (7 - place % 8)) & 1;
+        symbols[place / 5] |= bit << (4 - place % 5);
+    }
+    let check = check(&symbols[..DATA]);
+    symbols[DATA..].copy_from_slice(&check);
+    symbols
+}
+
+/// The code with these characters, if they are exactly how it is written: that
+/// refuses both a check that does not fit and spare bits that are not zero.
+fn from_symbols(typed: &[u8; SYMBOLS]) -> Result<RecoveryCode, NotARecoveryCode> {
+    let mut bits = Zeroizing::new([0; 16]);
+    for place in 0..8 * bits.len() {
+        let bit = (typed[place / 5] >> (4 - place % 5)) & 1;
+        bits[place / 8] |= bit << (7 - place % 8);
+    }
+    let written = symbols(&bits);
+    let differences = written
+        .iter()
+        .zip(typed)
+        .fold(0, |all, (a, b)| all | (a ^ b));
+    if differences != 0 {
+        return Err(NotARecoveryCode);
+    }
+    Ok(RecoveryCode(bits))
+}
+
+/// Two check characters: a Reed-Solomon code over the 32 values of a character,
+/// which notices any one or two wrong characters, and so any two swapped. A
+/// fingerprint would miss some of these. It finds typing mistakes and protects
+/// nothing.
+fn check(data: &[u8]) -> [u8; 2] {
+    // The remainder of the data divided by (x - 1)(x - 2), which is
+    // x^2 + 3x + 2 where adding is XOR.
+    data.iter().fold([0, 0], |[high, low], symbol| {
+        let feedback = symbol ^ high;
+        let twice = times_two(feedback);
+        [low ^ twice ^ feedback, twice]
+    })
+}
+
+/// Twice a value, in the field of 32 values that x^5 + x^2 + 1 makes. Without a
+/// branch, as the value is part of a secret.
+fn times_two(value: u8) -> u8 {
+    ((value << 1) & 0b1_1111) ^ (0b101 * (value >> 4))
+}
+
+/// Locks a bundle with the key of one means, for this household and member.
+pub fn lock(bundle: &Bundle, means: Means, key: &UnlockKey, rng: &mut impl CryptoRng) -> Vec<u8> {
+    let content = Zeroizing::new(
+        [
+            &bundle.household.as_bytes()[..],
+            bundle.member.as_bytes(),
+            bundle.secret.to_bytes(),
+            &bundle.anchor.0,
+        ]
+        .concat(),
+    );
+    let about = about(bundle.household, bundle.member, means);
+    crypto::seal(&key.0, LOCK_PURPOSE, &about, &content, rng)
+}
+
+/// Opens what `lock` made. `household` and `member` are what the server says
+/// they are, and the bundle inside must say the same.
+pub fn unlock(
+    household: Id,
+    member: Id,
+    means: Means,
+    key: &UnlockKey,
+    locked: &[u8],
+) -> Result<Bundle, Unreadable> {
+    let about = about(household, member, means);
+    let content = crypto::open(&key.0, LOCK_PURPOSE, &about, locked)?;
+    if content.len() != CONTENT {
+        return Err(Unreadable);
+    }
+    let (inside_household, rest) = content.split_at(16);
+    let (inside_member, rest) = rest.split_at(16);
+    let (secret, anchor) = rest.split_at(32);
+    if inside_household != household.as_bytes() || inside_member != member.as_bytes() {
+        return Err(Unreadable);
+    }
+    Ok(Bundle {
+        household,
+        member,
+        secret: MemberSecret::from_slice(secret)?,
+        anchor: Anchor(anchor.try_into().map_err(|_| Unreadable)?),
+    })
+}
+
+/// What a lock belongs to. Each part has one length, so that none runs into the
+/// next.
+fn about(household: Id, member: Id, means: Means) -> Vec<u8> {
+    [&household.as_bytes()[..], member.as_bytes(), &[means as u8]].concat()
+}
+
+impl fmt::Debug for Proof {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Proof")
+    }
+}
+
+impl fmt::Debug for UnlockKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("UnlockKey")
+    }
+}
+
+impl fmt::Debug for RecoveryCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RecoveryCode")
+    }
+}
+
+#[cfg(test)]
+mod tests;

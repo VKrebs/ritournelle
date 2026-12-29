@@ -1,0 +1,427 @@
+//! The tests of `unlock`.
+
+use super::*;
+use crate::crypto::seal;
+use crate::crypto::test_random::NotRandom;
+
+/// The smallest work that Argon2 takes, so that tests are fast.
+const SMALL: Work = Work {
+    memory_kib: 8,
+    passes: 1,
+    salt: [7; 16],
+};
+
+const PASSWORD: &str = "correct horse battery staple";
+const MEANS: [Means; 3] = [Means::Password, Means::Passkey, Means::Recovery];
+const HOUSEHOLD: u8 = 1;
+const SAM: u8 = 2;
+
+fn id(byte: u8) -> Id {
+    Id::from_bytes([byte; 16])
+}
+
+fn bundle() -> Bundle {
+    Bundle {
+        household: id(HOUSEHOLD),
+        member: id(SAM),
+        secret: MemberSecret::from_slice(&[5; 32]).unwrap(),
+        anchor: Anchor([6; 32]),
+    }
+}
+
+fn password(text: &str) -> (Proof, UnlockKey) {
+    from_password_for_tests(text, &SMALL).unwrap()
+}
+
+fn code() -> RecoveryCode {
+    RecoveryCode::random(&mut NotRandom::default())
+}
+
+/// The key that each means gives.
+fn key(means: Means) -> UnlockKey {
+    match means {
+        Means::Password => password(PASSWORD).1,
+        Means::Passkey => from_passkey(&[3; 32]),
+        Means::Recovery => code().unlock_key(),
+    }
+}
+
+fn locked(means: Means) -> Vec<u8> {
+    lock(&bundle(), means, &key(means), &mut NotRandom::default())
+}
+
+fn open_as_sam(means: Means, key: &UnlockKey, locked: &[u8]) -> Result<Bundle, Unreadable> {
+    unlock(id(HOUSEHOLD), id(SAM), means, key, locked)
+}
+
+fn refused(result: Result<Bundle, Unreadable>) -> bool {
+    matches!(result, Err(Unreadable))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[test]
+fn each_means_opens_the_same_bundle() {
+    for means in MEANS {
+        let opened = open_as_sam(means, &key(means), &locked(means)).unwrap();
+
+        assert_eq!(opened.household, id(HOUSEHOLD));
+        assert_eq!(opened.member, id(SAM));
+        assert_eq!(opened.secret.to_bytes(), &[5; 32]);
+        assert_eq!(opened.anchor, Anchor([6; 32]));
+    }
+}
+
+#[test]
+fn one_means_does_not_open_the_lock_of_another() {
+    for means in MEANS {
+        for other in MEANS.into_iter().filter(|other| *other != means) {
+            assert!(refused(open_as_sam(means, &key(other), &locked(means))));
+            assert!(refused(open_as_sam(other, &key(means), &locked(means))));
+        }
+    }
+}
+
+#[test]
+fn a_lock_opens_only_for_its_household_and_member() {
+    let (key, locked) = (key(Means::Password), locked(Means::Password));
+    let open_for =
+        |household, member| unlock(id(household), id(member), Means::Password, &key, &locked);
+
+    assert!(refused(open_for(9, SAM)));
+    assert!(refused(open_for(HOUSEHOLD, 9)));
+}
+
+#[test]
+fn a_bundle_that_names_another_household_or_member_is_refused() {
+    let key = key(Means::Passkey);
+    let about = about(id(HOUSEHOLD), id(SAM), Means::Passkey);
+    let sealed = |household, member, length: usize| {
+        let mut content = [&[household; 16][..], &[member; 16], &[5; 32], &[6; 32]].concat();
+        content.resize(length, 0);
+        seal(
+            &key.0,
+            LOCK_PURPOSE,
+            &about,
+            &content,
+            &mut NotRandom::default(),
+        )
+    };
+    let opens = |locked: &[u8]| !refused(open_as_sam(Means::Passkey, &key, locked));
+
+    assert!(opens(&sealed(HOUSEHOLD, SAM, 96)));
+    assert!(!opens(&sealed(9, SAM, 96)));
+    assert!(!opens(&sealed(HOUSEHOLD, 9, 96)));
+    // Neither bytes left over nor bytes missing.
+    assert!(!opens(&sealed(HOUSEHOLD, SAM, 97)));
+    assert!(!opens(&sealed(HOUSEHOLD, SAM, 95)));
+}
+
+#[test]
+fn a_changed_or_cut_lock_does_not_open() {
+    let (key, locked) = (key(Means::Passkey), locked(Means::Passkey));
+    let opens = |other: &[u8]| !refused(open_as_sam(Means::Passkey, &key, other));
+
+    for place in 0..locked.len() {
+        let mut other = locked.clone();
+        other[place] ^= 1;
+        assert!(!opens(&other), "byte {place}");
+        assert!(!opens(&locked[..place]), "cut to {place}");
+    }
+}
+
+/// The stored form, so that a change of format cannot go unnoticed.
+#[test]
+fn a_lock_keeps_its_stored_form() {
+    assert_eq!(
+        hex(&locked(Means::Passkey)),
+        "01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4d4778f8e54d5879\
+         fb7ac7e3e6c3bf6dfae227b7e1649d49230be08ff5d6bdafbfc95affc5b0308f\
+         d54b4f1211155d07f4c8553e986c2a7e686bdc448159dd53422ec7fdba699e5a\
+         ee1c09225303877734251587000c3efcdeb1623ac262c0b2e2a9e8bd1a34cb5b\
+         aaf55bbfb250806b3c"
+    );
+}
+
+#[test]
+fn the_proof_does_not_unlock() {
+    let (proof, key) = password(PASSWORD);
+    let locked = lock(&bundle(), Means::Password, &key, &mut NotRandom::default());
+    let from_proof = UnlockKey(Secret::from_bytes(*proof.as_bytes()));
+
+    assert_ne!(proof.as_bytes(), key.0.expose());
+    assert!(refused(open_as_sam(Means::Password, &from_proof, &locked)));
+}
+
+#[test]
+fn a_wrong_password_does_not_unlock() {
+    for wrong in ["correct horse battery stapler", ""] {
+        let key = password(wrong).1;
+        assert!(refused(open_as_sam(
+            Means::Password,
+            &key,
+            &locked(Means::Password)
+        )));
+    }
+}
+
+#[test]
+fn the_salt_and_the_work_change_what_a_password_gives() {
+    let proof = |work| {
+        let (proof, _) = from_password_for_tests(PASSWORD, &work).unwrap();
+        *proof.as_bytes()
+    };
+    let first = proof(SMALL);
+
+    assert_ne!(
+        proof(Work {
+            salt: [8; 16],
+            ..SMALL
+        }),
+        first
+    );
+    assert_ne!(proof(Work { passes: 2, ..SMALL }), first);
+    assert_ne!(
+        proof(Work {
+            memory_kib: 16,
+            ..SMALL
+        }),
+        first
+    );
+}
+
+#[test]
+fn new_work_asks_for_the_least_and_a_new_salt() {
+    let mut rng = NotRandom::default();
+    let (first, second) = (Work::new(&mut rng), Work::new(&mut rng));
+
+    assert_eq!((first.memory_kib, first.passes), (65536, 3));
+    assert_ne!(first.salt, second.salt);
+    assert_ne!(first.salt, [0; 16]);
+}
+
+fn with(memory_kib: u32, passes: u32) -> Work {
+    Work {
+        memory_kib,
+        passes,
+        ..SMALL
+    }
+}
+
+fn refusal(work: Work) -> Option<WeakWork> {
+    from_password(PASSWORD, &work).err()
+}
+
+#[test]
+fn work_that_a_server_made_too_easy_is_refused() {
+    for (memory_kib, passes) in [(65535, 3), (65536, 2), (0, 0), (8, 1), (262144, 2)] {
+        assert_eq!(
+            refusal(with(memory_kib, passes)),
+            Some(WeakWork::TooLittle),
+            "{memory_kib} and {passes}"
+        );
+    }
+}
+
+#[test]
+fn work_that_would_freeze_the_device_is_refused() {
+    for (memory_kib, passes) in [(262145, 3), (65536, 13), (u32::MAX, 3), (65536, u32::MAX)] {
+        assert_eq!(
+            refusal(with(memory_kib, passes)),
+            Some(WeakWork::TooMuch),
+            "{memory_kib} and {passes}"
+        );
+    }
+}
+
+#[test]
+fn work_at_either_limit_is_accepted() {
+    for (memory_kib, passes) in [(65536, 3), (262144, 12)] {
+        assert_eq!(with(memory_kib, passes).check(), Ok(()));
+    }
+}
+
+/// 32 characters, of which a code is made: no I, L, O or U.
+const LETTERS: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+fn reads(text: &str) -> Option<String> {
+    text.parse::<RecoveryCode>()
+        .ok()
+        .map(|code| code.to_string())
+}
+
+/// The characters of a written code, without the dashes.
+fn characters(written: &str) -> Vec<char> {
+    written.chars().filter(|c| *c != '-').collect()
+}
+
+/// A few codes, among them those of all zeros and all ones.
+fn codes() -> Vec<RecoveryCode> {
+    let mut rng = NotRandom::default();
+    let mut codes: Vec<_> = (0..4).map(|_| RecoveryCode::random(&mut rng)).collect();
+    codes.push(RecoveryCode(Zeroizing::new([0; 16])));
+    codes.push(RecoveryCode(Zeroizing::new([0xff; 16])));
+    codes
+}
+
+#[test]
+fn a_recovery_code_is_written_as_seven_groups_of_four() {
+    for code in codes() {
+        let written = code.to_string();
+        let groups: Vec<&str> = written.split('-').collect();
+
+        assert_eq!(groups.len(), 7, "{written}");
+        assert!(groups.iter().all(|group| group.len() == 4), "{written}");
+        assert!(characters(&written).iter().all(|c| LETTERS.contains(*c)));
+    }
+}
+
+#[test]
+fn a_recovery_code_reads_back_however_it_is_typed() {
+    for code in codes() {
+        let written = code.to_string();
+        let joined = written.replace('-', "");
+        let typed = [
+            written.clone(),
+            written.to_lowercase(),
+            written.replace('-', " "),
+            format!("  {joined} -"),
+            joined.replace('0', "O").replace('1', "I"),
+            joined.replace('0', "o").replace('1', "l"),
+            joined.replace('1', "L"),
+            joined.replace('1', "i"),
+        ];
+
+        for typed in typed {
+            let read: RecoveryCode = typed.parse().unwrap();
+            assert_eq!(read.to_string(), written, "{typed:?}");
+            assert_eq!(read.0, code.0);
+        }
+    }
+}
+
+#[test]
+fn a_text_that_is_no_recovery_code_is_refused() {
+    let joined = code().to_string().replace('-', "");
+    let short = &joined[1..];
+    let others = [
+        String::new(),
+        short.to_owned(),
+        format!("{joined}0"),
+        format!("{short}U"),
+        format!("{short}u"),
+        format!("{short}é"),
+        format!("{joined}\n"),
+        format!("{joined}_"),
+    ];
+
+    for other in others {
+        assert_eq!(reads(&other), None, "{other:?}");
+    }
+}
+
+#[test]
+fn a_recovery_code_holds_its_bits_from_the_highest_on() {
+    let mut bits = [0; 16];
+    bits[0] = 0b1000_1000;
+    bits[15] = 0b0000_0111;
+    let written = RecoveryCode(Zeroizing::new(bits)).to_string();
+
+    assert!(written.starts_with("H000-"), "{written}");
+    // The last 3 of the 128 bits, then 2 that are always zero.
+    assert_eq!(characters(&written)[25], 'W');
+}
+
+/// Each character in turn, replaced by each other one.
+#[test]
+fn one_wrong_character_in_a_recovery_code_is_noticed() {
+    for code in codes() {
+        let written = characters(&code.to_string());
+        for place in 0..written.len() {
+            for other in LETTERS.chars().filter(|other| *other != written[place]) {
+                let mut typed = written.clone();
+                typed[place] = other;
+                let typed: String = typed.iter().collect();
+                assert_eq!(reads(&typed), None, "{typed} at {place}");
+            }
+        }
+    }
+}
+
+#[test]
+fn two_swapped_neighbours_are_noticed() {
+    for code in codes() {
+        let written = characters(&code.to_string());
+        for place in 1..written.len() {
+            let mut typed = written.clone();
+            typed.swap(place - 1, place);
+            if typed != written {
+                let typed: String = typed.iter().collect();
+                assert_eq!(reads(&typed), None, "{typed} at {place}");
+            }
+        }
+    }
+}
+
+/// Every pair of places and every pair of errors. What the check notices does
+/// not depend on the code, as it is linear: this covers any two mistakes in any
+/// code, swaps of any two characters among them.
+#[test]
+fn any_two_wrong_characters_are_noticed() {
+    let written = symbols(&[0x5a; 16]);
+    for first in 0..written.len() {
+        for second in first + 1..written.len() {
+            for (one, two) in (1..32).flat_map(|one| (1..32).map(move |two| (one, two))) {
+                let mut typed = *written;
+                typed[first] ^= one;
+                typed[second] ^= two;
+                assert!(from_symbols(&typed).is_err(), "{first} and {second}");
+            }
+        }
+    }
+}
+
+#[test]
+fn spare_bits_that_are_not_zero_are_refused() {
+    let written = symbols(&[0x5a; 16]);
+    for spare in 1..4 {
+        let mut typed = *written;
+        typed[25] |= spare;
+        // With a check that fits, so that only the spare bits are wrong.
+        let check = check(&typed[..26]);
+        typed[26..].copy_from_slice(&check);
+
+        assert!(from_symbols(&typed).is_err(), "{spare}");
+    }
+}
+
+#[test]
+fn secrets_are_not_printed() {
+    let (proof, key) = password(PASSWORD);
+
+    assert_eq!(format!("{proof:?}"), "Proof");
+    assert_eq!(format!("{key:?}"), "UnlockKey");
+    assert_eq!(format!("{:?}", code()), "RecoveryCode");
+    assert!(!format!("{:?}", bundle()).contains("5, 5"));
+}
+
+#[test]
+fn the_real_work_gives_the_expected_values() {
+    let work = Work {
+        memory_kib: 65536,
+        passes: 3,
+        salt: [7; 16],
+    };
+    let (proof, key) = from_password(PASSWORD, &work).unwrap();
+
+    assert_eq!(
+        hex(proof.as_bytes()),
+        "9ca23bfaf74e27f42babd403ae2acef9414e3e4031a8c07bb20904317476b6b3"
+    );
+    assert_eq!(
+        hex(key.0.expose()),
+        "0f511a84b50acf376009a98fcfff41d377e33511dc59ef9ec8e27e9306812950"
+    );
+}

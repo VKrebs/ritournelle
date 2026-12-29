@@ -79,13 +79,13 @@ macro_rules! key_pairs {
 
             /// The secret, to lock it for those who may have it. Never to log,
             /// store as it is or compare.
-            #[cfg_attr(not(test), expect(dead_code, reason = "for the modules to come"))]
+            #[cfg_attr(not(test), allow(dead_code, reason = "a link's are for the modules to come"))]
             pub(crate) fn to_bytes(&self) -> &[u8; 32] {
                 self.0.secret.expose()
             }
 
             /// Reads the secret out of what was opened.
-            #[cfg_attr(not(test), expect(dead_code, reason = "for the modules to come"))]
+            #[cfg_attr(not(test), allow(dead_code, reason = "a link's are for the modules to come"))]
             pub(crate) fn from_slice(bytes: &[u8]) -> Result<Self, Unreadable> {
                 Secret::from_slice(bytes).map(Self::from_secret)
             }
