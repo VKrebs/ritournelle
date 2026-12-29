@@ -14,11 +14,32 @@ Everything a household writes SHALL be encrypted on a member's device before it 
 - **THEN** they cannot read any member's name or anything else the household wrote
 
 ### Requirement: What stays visible to the server
-The server MAY know user names, which account belongs to which household, how many members a household has and which of them have a login, roles, public keys, sign-in methods, the names of signed-in devices, open invitations, and the time and approximate size of changes. It SHALL NOT need anything else to work, except for features that say otherwise when turned on.
+The server MAY know user names, which account belongs to which household, how many members a household has and which of them have a login, roles, public keys, sign-in methods, the names of signed-in devices, open invitations, the changes made to the list of members, and for every other change its time, its approximate size, and whether it concerns the household or which member. It SHALL NOT need anything else to work, except for features that say otherwise when turned on.
 
 #### Scenario: New feature needs more
 - **WHEN** a feature requires the server to read more
 - **THEN** it is off by default, and turning it on first shows exactly what becomes readable and by whom
+
+#### Scenario: Someone goes away
+- **WHEN** a member is marked as away
+- **THEN** the server can tell that something about this member changed, but not what
+
+### Requirement: Forbidden changes refused twice
+The server SHALL refuse every change that its sender is not allowed to make, as far as what it can see tells. Every device SHALL check every change again, with the signature and the rights of its author, and SHALL ignore a change that is not allowed, whatever the server accepted.
+
+#### Scenario: Member replaces the household's settings
+- **GIVEN** a member who is not a manager and has modified their app
+- **WHEN** it sends new settings for the household
+- **THEN** the server refuses them
+
+#### Scenario: Server that lets everything through
+- **GIVEN** a server that has been tampered with and accepts these settings
+- **WHEN** another member's device receives them
+- **THEN** it ignores them
+
+#### Scenario: Member invented by the server
+- **WHEN** the server adds a member or a public key of its own to the household
+- **THEN** no device accepts it, and none locks a key to it
 
 ### Requirement: Links carry the key
 Invitation and reset links SHALL carry the means to unlock the household's content in the part of the address that browsers do not send to the server.

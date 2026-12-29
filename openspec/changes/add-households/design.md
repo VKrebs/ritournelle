@@ -37,9 +37,13 @@ The server stores household content it cannot read. This has to come before the 
 
 **Names are kept apart from everything else:** a member's name, colour, language and format are one sealed record per member, replaced as a whole. All other content refers to a member only by a random number. Deleting the record therefore removes the name everywhere, even though the later list of changes (`add-offline-sync`) is never rewritten.
 
-**Until change 3:** household and member data are sealed records signed by the member who wrote them, each with a version number, and changing them needs a connection. The list of members with their public keys is one of these records, signed by a manager. `add-offline-sync` turns these records into the first entries of its list.
+**Until change 3:** household and member data are sealed records signed by the member who wrote them, each with a version number, and changing them needs a connection. `add-offline-sync` turns these records into the first entries of its list.
 
-**Building blocks:** XChaCha20-Poly1305 for content, Argon2id for passwords, HKDF-SHA-256 to derive keys for different uses. All come from the audited RustCrypto family where possible, run in `core`, and are never written by hand.
+**List of members:** a list of signed changes from the founding of the household on: who was added, invited, joined, given a role or removed, with public keys. Each names the one before it by fingerprint. It is signed but not sealed, since it holds only what the server may know, so the server and every device check it with the same code. Links and locked member keys carry the fingerprint of the first change, so that nobody can be shown another household.
+
+**Who wrote what:** inside a sealed record, each part (settings, profile, absence) is signed by who wrote it. The server sees only whether a record is the household's or a member's, and refuses what that already forbids.
+
+**Building blocks:** XChaCha20-Poly1305 for content, Argon2id for passwords, HKDF-SHA-256 to derive keys for different uses. Keys are locked to a public key with HPKE (RFC 9180). All come from the RustCrypto family or its neighbours, audited where possible, run in `core`, and are never written by hand.
 
 **Password:** the device turns it into two unrelated values. One proves the identity to the server, which hashes it again; the other unlocks the member's keys and never leaves the device. The check against common passwords therefore happens on the device.
 
@@ -57,7 +61,7 @@ The server stores household content it cannot read. This has to come before the 
 - *Alternative:* a messaging group protocol such as MLS. Rejected for now: it is built for large, fast-changing groups; a household changes members a few times a year.
 
 ### Links instead of email
-Invitations and resets are random secrets in links. Only a hash is stored, so a copy of the database does not contain usable links. The secret is placed after the `#` in the address, which keeps it out of server and proxy logs.
+Invitations and resets are random secrets in links. Only a hash or a public key made from the secret is stored, so a copy of the database does not contain usable links. The secret is placed after the `#` in the address, which keeps it out of server and proxy logs.
 
 ### Permissions
 "Can this member do this?" is one function in `core`, applied by every device to every change. The server keeps a copy of the roles, but only to decide who may create links, end sessions or remove access.

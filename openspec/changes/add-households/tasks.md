@@ -11,16 +11,16 @@
 
 - [ ] 2.1 Add the building blocks to `core`; verify each against published test values, natively and in the browser
 - [ ] 2.2 Add household and member keys, locking them to members, and new household keys; verify that a removed member's keys open old content and no new content
-- [ ] 2.3 Add unlocking by password, passkey and recovery code; verify each, and a passkey that cannot unlock
+- [ ] 2.3 Add unlocking by password, passkey and recovery code; verify each
 - [ ] 2.4 Add approval of a new device with the short code; verify that a swapped public key produces different codes
-- [ ] 2.5 Store household and member data as sealed, signed records, with names in a record of their own; verify with a test that searches the data folder and log for every name used, before and after deleting a member; add members by name here, send the signed list of members with each change of role and each removal, which also brings a new household key, extend the isolation test to identifiers in a body, and refuse the identifier of zeros, which stands for a badly written one
+- [ ] 2.5 Store household and member data as sealed, signed records, with names in a record of their own; verify with a test that searches the data folder and log for every name used, before and after deleting a member; add members by name here, keep the signed list of members and check it on the server and on every device; bring a new household key with each removal; refuse forbidden changes on the server, and verify that a device ignores them when the server does not; extend the isolation test to identifiers in a body; refuse the identifier of zeros, which stands for a badly written one
 
 ## 3. Sign-in
 
-- [ ] 3.1 Add password sign-in with delays after failures; settle how user names are compared and that none is empty, and that people with only a passkey or a home login need none, before the first account is stored; verify identical answers for unknown and known accounts, and that the password never appears in a request
-- [ ] 3.2 Add sessions with secure cookies and origin checks; verify that an ended session is refused at once, also when it ends while a request is still being sent, and that a failing database is not taken for a missing session
+- [ ] 3.1 Add password sign-in with delays after failures; write a password the same way whatever keyboard typed its accents (NFC), and derive values from it without freezing the page; settle how user names are compared and that none is empty, and that people with only a passkey or a home login need none, before the first account is stored; verify identical answers for unknown and known accounts, and that the password never appears in a request
+- [ ] 3.2 Add sessions with secure cookies and origin checks, and the addresses that carry the approval of a device, with few attempts; verify that an ended session is refused at once, also when it ends while a request is still being sent, and that a failing database is not taken for a missing session
 - [ ] 3.3 Add first-run setup with the one-time code, which also seals the household's first settings, the time zone of its first manager's device and the first day of its weeks from their format; delete expired invitations whenever one is created; verify that it works once, is refused without the code, and that nobody can register uninvited
-- [ ] 3.4 Add passkeys; verify adding, using and removing one with a simulated device
+- [ ] 3.4 Add passkeys; verify adding, using and removing one with a simulated device, and one that signs in but cannot unlock
 - [ ] 3.5 Add OpenID Connect; verify against a test provider, including an uninvited person
 - [ ] 3.6 Add reset links and the server command; verify single use, expiry, the end of other sessions, and that the links of a removed manager stop working
 - [ ] 3.7 Document sign-in options, the effect of changing the server address, and that backups and safety copies made earlier still hold the user names of removed members; verify the provider guide against one real provider
