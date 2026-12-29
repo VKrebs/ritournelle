@@ -1251,6 +1251,58 @@ fn a_false_value_in_any_field_is_refused_though_signed_rightly() {
 }
 
 #[test]
+fn the_server_reads_its_own_list_without_the_signatures() {
+    let entries = &HISTORY.entries;
+    assert_eq!(Roster::from_checked(entries).unwrap(), HISTORY.roster);
+    assert_eq!(Roster::from_checked(&[]), Err(Refused::Broken));
+
+    // They are not looked at, which is why no device may use this.
+    let stranger = secret(NOBODY).signing().sign(SIGN_PURPOSE, b"");
+    let unsigned: Vec<_> = entries
+        .iter()
+        .map(|signed| SignedEntry {
+            signature: stranger.clone(),
+            second: signed.second.as_ref().map(|_| stranger.clone()),
+            ..signed.clone()
+        })
+        .collect();
+    let roster = Roster::from_checked(&unsigned).unwrap();
+    assert_eq!(roster, HISTORY.roster);
+    assert!(Roster::read(&unsigned, &roster.anchor()).is_err());
+}
+
+#[test]
+fn without_the_signatures_every_other_rule_holds() {
+    for (place, signed) in HISTORY.entries.iter().enumerate() {
+        let with_last = |last: SignedEntry| {
+            let mut entries = HISTORY.entries[..place].to_vec();
+            entries.push(last);
+            Roster::from_checked(&entries).map(|_| ())
+        };
+        for (other, why) in false_entries(&signed.read().unwrap()) {
+            let other_one = SignedEntry {
+                entry: other.to_bytes(),
+                ..signed.clone()
+            };
+            // Another kind of change may need another number of signatures.
+            let same_kind = std::mem::discriminant(&other.change)
+                == std::mem::discriminant(&signed.read().unwrap().change);
+            let why = if same_kind { why } else { Refused::Broken };
+            assert_eq!(with_last(other_one), Err(why), "{other:?}");
+        }
+        let second = match signed.second {
+            Some(_) => None,
+            None => Some(signed.signature.clone()),
+        };
+        let miscounted = SignedEntry {
+            second,
+            ..signed.clone()
+        };
+        assert_eq!(with_last(miscounted), Err(Refused::Broken));
+    }
+}
+
+#[test]
 fn an_entry_has_one_form_only() {
     for (number, signed) in (1..).zip(&HISTORY.entries) {
         let entry = signed.read().unwrap();

@@ -1,5 +1,9 @@
 //! Rules shared by the server and the browser. No input or output here.
 
+// A device believes no list of members whose signatures it did not check.
+#[cfg(all(feature = "server", target_family = "wasm"))]
+compile_error!("The feature `server` is not for browsers.");
+
 pub mod approval;
 pub mod crypto;
 mod household;

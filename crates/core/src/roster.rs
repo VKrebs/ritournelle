@@ -173,6 +173,11 @@ pub struct View<'a> {
     number: u32,
 }
 
+/// How the signatures of an entry are checked, by the keys of its author and of
+/// the second signature. It is `SignedEntry::check_signed`, except where the
+/// server reads what it checked before.
+type CheckSigned = fn(&SignedEntry, &Public, Option<&Public>) -> Result<(), Refused>;
+
 impl Entry {
     fn to_bytes(&self) -> Vec<u8> {
         postcard::to_extend(self, vec![FORMAT]).expect("plain values always have a form")
@@ -226,6 +231,16 @@ impl SignedEntry {
         }
         check(by, SIGN_PURPOSE, &self.signature)
     }
+
+    /// Only whether there are as many as there must be.
+    #[cfg(any(test, feature = "server"))]
+    fn count_signatures(&self, _by: &Public, second: Option<&Public>) -> Result<(), Refused> {
+        if self.second.is_some() == second.is_some() {
+            Ok(())
+        } else {
+            Err(Refused::Broken)
+        }
+    }
 }
 
 impl Roster {
@@ -248,28 +263,33 @@ impl Roster {
             key: Some(notice(key)),
         };
         let signed = entry.sign(secret, None);
-        Ok((Self::begin(&signed)?, signed))
+        let roster = Self::begin(&signed, SignedEntry::check_signed)?;
+        Ok((roster, signed))
     }
 
     /// The list that these entries make, every one checked again. The first must
     /// be the one that the device knows its household by.
     pub fn read(entries: &[SignedEntry], anchor: &Anchor) -> Result<Self, Refused> {
-        let (first, rest) = entries.split_first().ok_or(Refused::Broken)?;
+        let first = entries.first().ok_or(Refused::Broken)?;
         if first.fingerprint() != anchor.0 {
             return Err(Refused::Broken);
         }
-        let mut roster = Self::begin(first)?;
-        for entry in rest {
-            roster.accept(entry)?;
-        }
-        Ok(roster)
+        Self::build(entries, SignedEntry::check_signed)
+    }
+
+    /// The list that the server stored, whose signatures it checked when it took
+    /// each entry. All the other rules are applied again.
+    ///
+    /// Never for a device: it gets the list from the server, which could then
+    /// invent members and keys. That is why it is not compiled for browsers.
+    #[cfg(any(test, feature = "server"))]
+    pub fn from_checked(entries: &[SignedEntry]) -> Result<Self, Refused> {
+        Self::build(entries, SignedEntry::count_signatures)
     }
 
     /// Adds an entry at the end, or leaves everything as it was.
     pub fn accept(&mut self, signed: &SignedEntry) -> Result<(), Refused> {
-        let entry = self.check(signed)?;
-        self.apply(entry, signed.fingerprint());
-        Ok(())
+        self.add(signed, SignedEntry::check_signed)
     }
 
     /// An entry for this change, for the caller to send and to `accept`. `key`
@@ -333,7 +353,7 @@ impl Roster {
             key: key.map(notice),
         };
         let signed = entry.sign(secret, second);
-        self.check(&signed)?;
+        self.check(&signed, SignedEntry::check_signed)?;
         Ok(signed)
     }
 
@@ -422,8 +442,23 @@ impl Roster {
         self.number.checked_add(1).ok_or(Refused::Broken)
     }
 
+    fn build(entries: &[SignedEntry], check_signed: CheckSigned) -> Result<Self, Refused> {
+        let (first, rest) = entries.split_first().ok_or(Refused::Broken)?;
+        let mut roster = Self::begin(first, check_signed)?;
+        for entry in rest {
+            roster.add(entry, check_signed)?;
+        }
+        Ok(roster)
+    }
+
+    fn add(&mut self, signed: &SignedEntry, check_signed: CheckSigned) -> Result<(), Refused> {
+        let entry = self.check(signed, check_signed)?;
+        self.apply(entry, signed.fingerprint());
+        Ok(())
+    }
+
     /// The list with nothing but its first entry.
-    fn begin(signed: &SignedEntry) -> Result<Self, Refused> {
+    fn begin(signed: &SignedEntry, check_signed: CheckSigned) -> Result<Self, Refused> {
         let entry = signed.read()?;
         let RosterChange::Found { member, public } = &entry.change else {
             return Err(Refused::Broken);
@@ -438,7 +473,7 @@ impl Roster {
             return Err(Refused::Broken);
         }
         check_usable(public)?;
-        signed.check_signed(public, None)?;
+        check_signed(signed, public, None)?;
         let mut roster = Self {
             household: entry.household,
             number: 0,
@@ -455,7 +490,7 @@ impl Roster {
     /// Everything that has to hold for an entry to come next. The signatures are
     /// checked as soon as it is known whose they must be, so that nothing more
     /// is told to someone who only says who they are.
-    fn check(&self, signed: &SignedEntry) -> Result<Entry, Refused> {
+    fn check(&self, signed: &SignedEntry, check_signed: CheckSigned) -> Result<Entry, Refused> {
         let entry = signed.read()?;
         if entry.household != self.household {
             return Err(Refused::Broken);
@@ -464,7 +499,7 @@ impl Roster {
             return Err(Refused::OutOfDate);
         }
         let (author, second) = self.signers(&entry)?;
-        signed.check_signed(author, second)?;
+        check_signed(signed, author, second)?;
         if let Some(action) = action(&entry.change) {
             may(entry.by, &action, &self.people()).map_err(Refused::NotAllowed)?;
         }

@@ -16,7 +16,7 @@ axum = { workspace = true, features = ["matched-path"] }
 clap = { workspace = true, features = ["env"] }
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["http1", "server-graceful", "service", "tokio"] }
-ritournelle-core.workspace = true
+ritournelle-core = { workspace = true, features = ["server"] }
 rust-embed.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
