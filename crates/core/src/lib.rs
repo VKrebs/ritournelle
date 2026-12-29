@@ -1,5 +1,6 @@
 //! Rules shared by the server and the browser. No input or output here.
 
+pub mod approval;
 pub mod crypto;
 mod household;
 mod id;

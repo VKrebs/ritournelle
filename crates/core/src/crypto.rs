@@ -54,6 +54,8 @@ const MLDSA_PUBLIC: usize = 1952;
 const ED25519_SIGNATURE: usize = 64;
 const MLDSA_SIGNATURE: usize = 3309;
 const ENCAPSULATED: usize = 1120;
+// The bytes that show a change of what was sealed or locked.
+const TAG: usize = 16;
 
 /// What fails to open, or a signature that does not fit. It never says why.
 #[derive(Debug, PartialEq, Eq)]
@@ -274,6 +276,11 @@ pub fn lock_to(
         )
         .map_err(|_| UnusableKey)?;
     Ok([&[FORMAT][..], &encapped.to_bytes(), &ciphertext].concat())
+}
+
+/// The length of what `lock_to` makes of so many bytes.
+pub(crate) const fn locked_length(content: usize) -> usize {
+    1 + ENCAPSULATED + content + TAG
 }
 
 /// Opens what `lock_to` made.

@@ -30,7 +30,7 @@ const MOST_MEMORY_KIB: u32 = 4 * LEAST_MEMORY_KIB;
 const MOST_PASSES: u32 = 4 * LEAST_PASSES;
 
 /// The household, the member, the secret and the anchor, one after the other.
-const CONTENT: usize = 16 + 16 + 32 + 32;
+pub(crate) const CONTENT: usize = 16 + 16 + 32 + 32;
 
 /// The characters of a recovery code, 5 bits each: no I, L, O or U.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
