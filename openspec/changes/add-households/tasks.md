@@ -14,6 +14,7 @@
 - [ ] 2.3 Add unlocking by password, passkey and recovery code; verify each
 - [ ] 2.4 Add approval of a new device with the short code; verify that a swapped public key produces different codes
 - [ ] 2.5 Store household and member data as sealed, signed records, with names in a record of their own; verify with a test that searches the data folder and log for every name used, before and after deleting a member; add members by name here, keep the signed list of members and check it on the server and on every device; bring a new household key with each removal; refuse forbidden changes on the server, and verify that a device ignores them when the server does not; extend the isolation test to identifiers in a body; refuse the identifier of zeros, which stands for a badly written one
+- [ ] 2.6 Describe the threats, what protects against each and what does not, and how to report a weakness privately; verify each protection against a test or a file
 
 ## 3. Sign-in
 
@@ -37,5 +38,5 @@
 - [ ] 5.1 Build first start, sign-in, invitation, reset, device approval and recovery code screens in English and French; verify with browser tests on phone and desktop sizes, and with a password manager
 - [ ] 5.2 Build the members section with roles, shares, away status, invitations and members without a login; verify what a manager and another member can do
 - [ ] 5.3 Build the account section with profile, sign-in methods, devices and settings; verify that language and format follow the account to a second device, and that the display does not; keep language, country and personal formats as one record, settle what the first sign-in on a device takes over and what "Same as device" means on a second device, and verify both
-- [ ] 5.4 Update the page "What this server knows" with what accounts reveal and the limits of the encryption, in English and French; verify each statement against a real data folder and log
+- [ ] 5.4 Update the page "What this server knows" with what accounts reveal and the limits of the encryption, in English and French; bring `docs/security.md` up to date with sign-in; verify each statement against a real data folder and log
 - [ ] 5.5 Check the whole change against the OWASP lists for authentication and session management; record each point and fix what is missing

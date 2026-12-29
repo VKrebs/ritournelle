@@ -321,6 +321,27 @@ fn data_of_the_second_version_is_upgraded()
 - [ ] **Step 5: See everything pass**, with `cargo xtask check`.
 - [ ] **Step 6: Commit** `feat(server): store signed changes and sealed records`
 
+### Task 8: Threats, and how to report a weakness (OpenSpec 2.6)
+
+**Files:**
+- Create: `SECURITY.md`, `docs/security.md`
+- Modify: `README.md`, `CONTRIBUTING.md` (a change that touches a promise in `docs/security.md` changes that page too)
+
+`SECURITY.md` is short: report privately with GitHub's "Report a vulnerability", never in a public issue; what to include; which versions get fixes (the newest release, and `main` until there is one); what to expect, without promising delays that one volunteer cannot keep. The owner turns on "Private vulnerability reporting" in the settings, which this pull request says.
+
+`docs/security.md` is for a reader who knows security but not this project, and is honest about what is not built yet:
+
+1. What is protected, and what the server knows
+2. Who might attack, one section each: a stranger, someone with a stolen link, a member with a modified app, a removed member, someone with a copy of the server's data or a backup, someone who controls the running server, someone with an unlocked or a locked device, someone who tampers with a library
+3. For each: what they can do, what they cannot, what prevents it, and the test or the file where that can be checked
+4. Known limits, without softening: the server delivers the app; an older state can be shown until `add-offline-sync`; a former manager together with a dishonest server; times and sizes; no independent review so far
+5. The building blocks with their settings, and each stored form
+6. What is planned and not there yet, by the name of its OpenSpec change
+
+- [ ] **Step 1: Write both files.** Every protection names a test or a file that exists; a claim without one is moved to the limits or to what is planned.
+- [ ] **Step 2: Check each claim against the code,** by a reviewer who did not write it.
+- [ ] **Step 3: Commit** `docs: describe threats and how to report a weakness`
+
 ### Finish
 
 - [ ] Tick group 2 in `openspec/changes/add-households/tasks.md`, and validate OpenSpec.
