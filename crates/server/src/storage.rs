@@ -258,9 +258,7 @@ impl Storage {
     /// Creates the folder when missing and brings its data up to date.
     pub fn open(folder: &Path) -> Result<Self> {
         let storage = open_with(folder, STEPS)?;
-        storage.clear_the_past().context(
-            "Could not delete the expired invitations. Check the free disk space and start again.",
-        )?;
+        storage.clear_the_past();
         Ok(storage)
     }
 

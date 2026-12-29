@@ -29,7 +29,8 @@ function formattersFor(formats: Formats): Formatters {
       // A form of `{…, time}` asks for an hour; a date, also one without a form, does not.
       const clock = options?.hour !== undefined && options.day === undefined;
       return {
-        // A moment for a time, and a day for a date: the checks of the texts keep them apart.
+        // A moment for a time, and a day for a date. The checks read only the texts, so nothing
+        // refuses the wrong one of the two before it gets here, where it throws.
         format: (value: number | Date | Day): string =>
           clock ? formats.time(value as number | Date) : formats.date(value as Day, options ?? {}),
       } as Intl.DateTimeFormat;

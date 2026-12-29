@@ -666,7 +666,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_member_can_be_made_manager_and_invite() {
+    async fn a_member_made_manager_sees_the_open_invitations() {
         let server = server();
         let made = ask(&server, Some(ADA), Method::PUT, &role_of(SAM), TO_MANAGER).await;
         assert_eq!((made.0, made.2.as_str()), (StatusCode::NO_CONTENT, ""));

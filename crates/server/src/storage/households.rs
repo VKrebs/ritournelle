@@ -149,12 +149,20 @@ impl Storage {
     }
 
     /// For the start of a server: deletes what has expired, and finishes what a
-    /// removal could not.
-    pub(super) fn clear_the_past(&self) -> anyhow::Result<()> {
+    /// removal could not. A server that cannot do so starts all the same.
+    pub(super) fn clear_the_past(&self) {
         let connection = self.connection();
-        connection.execute("DELETE FROM invitation WHERE expires_at <= unixepoch()", [])?;
+        let deleted =
+            connection.execute("DELETE FROM invitation WHERE expires_at <= unixepoch()", []);
+        if let Err(failure) = deleted {
+            // Only the kind of the failure: its message may hold data.
+            let kind = failure.sqlite_error_code();
+            warn!(
+                "Could not delete the expired invitations ({kind:?}). They are never shown, \
+                 and the next start tries again. Check the free disk space."
+            );
+        }
         empty_wal(&connection);
-        Ok(())
     }
 }
 
@@ -769,6 +777,39 @@ mod tests {
             left,
             [id(11), id(22)].map(|id| id.to_string().to_uppercase())
         );
+    }
+
+    #[test]
+    fn a_server_starts_when_expired_invitations_cannot_be_deleted() {
+        let (folder, storage) = home();
+        let bo = caller(200, ADA);
+        storage.add_test_household(TestHousehold {
+            id: id(200),
+            members: vec![TestMember::manager(id(ADA), "bo")],
+            invitations: vec![invitation(21, None, ADA, 1)],
+        });
+        storage
+            .hold_database()
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE DELETE ON invitation
+                 BEGIN SELECT RAISE(ABORT, 'secret of bo'); END",
+            )
+            .unwrap();
+        drop(storage);
+        let (log, _guard) = crate::log::captured::start("info");
+
+        let storage = Storage::open(folder.path()).unwrap();
+
+        assert_eq!(storage.invitations(&bo, 2).unwrap(), []);
+        let log = log.text();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains("WARN"), "{log}");
+        assert!(
+            log.contains("Could not delete the expired invitations (Some(ConstraintViolation))"),
+            "{log}"
+        );
+        assert!(!log.contains("secret"), "{log}");
+        assert!(!log.contains(folder.path().to_str().unwrap()), "{log}");
     }
 
     #[test]
