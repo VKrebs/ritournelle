@@ -221,13 +221,14 @@ impl fmt::Display for RecoveryCode {
 impl FromStr for RecoveryCode {
     type Err = NotARecoveryCode;
 
-    /// Letters of either case, with spaces and dashes anywhere. The letters
+    /// Letters of either case, with any spaces, line ends and dashes anywhere, as
+    /// pasted or changed by a keyboard. The letters
     /// that a code never holds are read as the digits they look like: O as 0,
     /// I and L as 1.
     fn from_str(text: &str) -> Result<Self, NotARecoveryCode> {
         let mut typed = Zeroizing::new([0; SYMBOLS]);
         let mut count = 0;
-        for character in text.chars().filter(|c| !matches!(c, ' ' | '-')) {
+        for character in text.chars().filter(|c| !separates(*c)) {
             let place = typed.get_mut(count).ok_or(NotARecoveryCode)?;
             *place = value(character)?;
             count += 1;
@@ -237,6 +238,16 @@ impl FromStr for RecoveryCode {
         }
         from_symbols(&typed)
     }
+}
+
+/// What may stand between the characters of a code: whitespace, a hyphen, one
+/// that does not break, an en or em dash, or a minus.
+fn separates(character: char) -> bool {
+    character.is_whitespace()
+        || matches!(
+            character,
+            '-' | '\u{2010}' | '\u{2011}' | '\u{2013}' | '\u{2014}' | '\u{2212}'
+        )
 }
 
 fn value(character: char) -> Result<u8, NotARecoveryCode> {

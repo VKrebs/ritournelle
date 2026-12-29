@@ -318,6 +318,28 @@ fn a_recovery_code_reads_back_however_it_is_typed() {
     }
 }
 
+/// As pasted from a note or a message, or typed where a keyboard or an editor
+/// changes spaces and dashes.
+#[test]
+fn a_recovery_code_reads_with_any_space_or_dash() {
+    let written = code().to_string();
+    let spaces = [
+        ' ', '\t', '\n', '\r', '\u{a0}', '\u{2009}', '\u{202f}', '\u{3000}',
+    ];
+    // Hyphen, the hyphen that does not break, en and em dash, and minus.
+    let dashes = [
+        '-', '\u{2010}', '\u{2011}', '\u{2013}', '\u{2014}', '\u{2212}',
+    ];
+
+    for between in spaces.into_iter().chain(dashes) {
+        let typed = format!(
+            "{between}{}{between}",
+            written.replace('-', &between.to_string())
+        );
+        assert_eq!(reads(&typed), Some(written.clone()), "{between:?}");
+    }
+}
+
 #[test]
 fn a_text_that_is_no_recovery_code_is_refused() {
     let joined = code().to_string().replace('-', "");
@@ -329,7 +351,9 @@ fn a_text_that_is_no_recovery_code_is_refused() {
         format!("{short}U"),
         format!("{short}u"),
         format!("{short}é"),
-        format!("{joined}\n"),
+        // Neither a space nor a dash.
+        format!("{joined}\u{200b}"),
+        format!("{joined}."),
         format!("{joined}_"),
     ];
 
