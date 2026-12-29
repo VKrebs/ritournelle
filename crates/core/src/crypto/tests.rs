@@ -183,6 +183,37 @@ fn both_signatures_must_fit() {
     }
 }
 
+/// A signature binds the whole public key: nobody can put a half of their own
+/// beside a half of Sam's, and pass off what Sam signed as signed by that key.
+#[test]
+fn a_signature_does_not_serve_a_key_that_shares_one_half() {
+    let (sam, own) = (signing(1), signing(2));
+    let (sam_public, own_public) = (sam.public(), own.public());
+    let by_sam = sam.sign(PURPOSE, CONTENT);
+
+    for own_first in [true, false] {
+        let (first, rest) = match own_first {
+            true => (&own_public, &sam_public),
+            false => (&sam_public, &own_public),
+        };
+        let public = mixed(first.as_bytes(), rest.as_bytes(), ED25519_PUBLIC);
+        let public = SigningPublic::from_slice(&public).unwrap();
+        // Their own half is made for the mixed key; the other is Sam's.
+        let message = signed(&public, PURPOSE, CONTENT);
+        let signature = if own_first {
+            let half = own.sign_classic(&message);
+            mixed(&half, by_sam.as_bytes(), ED25519_SIGNATURE)
+        } else {
+            let half = own.sign_quantum(&message);
+            [&by_sam.as_bytes()[..ED25519_SIGNATURE], &half].concat()
+        };
+        let signature = Signature::from_slice(&signature).unwrap();
+
+        let verified = verify(&public, PURPOSE, CONTENT, &signature);
+        assert_eq!(verified, Err(Unreadable), "own first: {own_first}");
+    }
+}
+
 #[test]
 fn both_halves_of_a_lock_count() {
     let (own, other) = (receiving(2).public(), receiving(4).public());
@@ -274,7 +305,10 @@ fn sealing_twice_gives_different_bytes() {
     let second = lock_to(&to, PURPOSE, ABOUT, CONTENT, &mut rng).unwrap();
     assert_ne!(first, second);
 
-    assert_ne!(*Secret::random(&mut rng).0, *Secret::random(&mut rng).0);
+    assert_ne!(
+        *Secret::random(&mut rng).expose(),
+        *Secret::random(&mut rng).expose()
+    );
 }
 
 #[test]
@@ -319,7 +353,9 @@ fn a_signature_that_fits_every_content_is_refused() {
     weak[0] = 1;
     let public = mixed(&weak, signing(1).public().as_bytes(), ED25519_PUBLIC);
     let public = SigningPublic::from_slice(&public).unwrap();
-    let signature = mixed(&weak, signing(1).sign(PURPOSE, CONTENT).as_bytes(), 64);
+    // Made for this mixed key, so that only the weak half can be at fault.
+    let quantum = signing(1).sign_quantum(&signed(&public, PURPOSE, CONTENT));
+    let signature = [&weak[..], &quantum].concat();
     let signature = Signature::from_slice(&signature).unwrap();
 
     let verified = verify(&public, PURPOSE, CONTENT, &signature);
@@ -339,7 +375,7 @@ fn purpose_and_content_cannot_be_shifted_into_each_other() {
 fn each_purpose_gets_its_own_key() {
     let secret = secret(1);
     let derived = secret.derive(PURPOSE);
-    assert_eq!(*derived.0, *secret.derive(PURPOSE).0);
+    assert_eq!(derived.expose(), secret.derive(PURPOSE).expose());
     assert_ne!(*derived.0, *secret.0);
     assert_ne!(*derived.0, *secret.derive(OTHER_PURPOSE).0);
 }
@@ -390,6 +426,32 @@ fn labels_and_purposes_cannot_run_into_each_other() {
             assert_ne!(*one.0, *two.0, "{label} and {other}");
         }
     }
+}
+
+#[test]
+fn moving_a_secret_does_not_copy_its_bytes() {
+    let mut rng = NotRandom::default();
+    let secrets = [
+        Secret::random(&mut rng),
+        Secret::from_slice(&[1; 32]).unwrap(),
+        Secret::from_bytes([1; 32]),
+        secret(1).derive(PURPOSE),
+    ];
+    for secret in secrets {
+        let before = secret.expose().as_ptr();
+        let moved = Box::new(secret);
+        assert_eq!(moved.expose().as_ptr(), before);
+    }
+}
+
+#[test]
+fn each_signing_key_has_a_seed_of_its_own() {
+    let secret = secret(1);
+    assert_ne!(ED25519_KEY, MLDSA_KEY);
+    let ed25519 = secret.expand(ED25519_KEY, "");
+    let mldsa = secret.expand(MLDSA_KEY, "");
+    let expected = Signing::from_seeds(&ed25519.0, &mldsa.0).public();
+    assert!(Signing::new(&secret).public() == expected);
 }
 
 #[test]
@@ -489,17 +551,17 @@ fn stored_forms_still_open() {
     );
     assert_eq!(digest(signer.public().as_bytes()), STORED_SIGNING_PUBLIC);
     assert_eq!(digest(with.public().as_bytes()), STORED_RECEIVING_PUBLIC);
-    assert_eq!(hex(&*secret(1).derive(PURPOSE).0), STORED_DERIVED);
+    assert_eq!(hex(secret(1).derive(PURPOSE).expose()), STORED_DERIVED);
     assert_eq!(hex(&fingerprint(PURPOSE, CONTENT)), STORED_FINGERPRINT);
     let stretched = stretch(b"password", &[1; 16], SMALL.0, SMALL.1).unwrap();
-    assert_eq!(hex(&*stretched.0), STORED_STRETCHED);
+    assert_eq!(hex(stretched.expose()), STORED_STRETCHED);
     let short = Secret::from_short(&[1; 16], PURPOSE);
-    assert_eq!(hex(&*short.0), STORED_FROM_SHORT);
+    assert_eq!(hex(short.expose()), STORED_FROM_SHORT);
 }
 
 const STORED_SEALED: &str = "01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4d29c65cebaa6fe5f0bbad41836e56cbeea60084caf7da802527db68caa8512b5d";
 const STORED_LOCKED: &str = "f116b2fab5d4c11f570ba6703058329117f825f1d4de92eaee44772656c7e436";
-const STORED_SIGNATURE: &str = "b9a63a6a15fa1dd1bcbe60be13d36908eaa7bec24708f124e1c8772a961d26e4";
+const STORED_SIGNATURE: &str = "1a99e34d4e05a70aa2434b7c91f7fa253b580d96f864225a390c3ba9cbf9cee8";
 const STORED_SIGNING_PUBLIC: &str =
     "85156bee8660b273d70a2be1dbf8edaa44777d2bdb027915ffdd7b90e2ecff40";
 const STORED_RECEIVING_PUBLIC: &str =

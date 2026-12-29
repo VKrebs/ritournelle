@@ -68,7 +68,8 @@ pub struct UnusableKey;
 pub struct UnusableWork;
 
 /// Thirty-two secret bytes: wiped when dropped, never printed or compared.
-pub struct Secret(Zeroizing<[u8; 32]>);
+/// The bytes stay in one place on the heap: moving the secret copies none.
+pub struct Secret(Box<Zeroizing<[u8; 32]>>);
 
 /// Bytes of one size that anyone may see. Boxed, as they are long.
 macro_rules! public_bytes {
@@ -122,11 +123,16 @@ pub struct Receiving {
     public: PublicKey,
 }
 
+/// The use of the fingerprint that names a signer in what they sign.
+const SIGNER_PURPOSE: &str = "ritournelle/v1/signer";
+
 /// The two key pairs that sign together.
 pub struct Signing {
     classic: SigningKey,
     // Boxed, as it is many thousands of bytes.
     quantum: Box<MlDsaKey>,
+    // Made once, as each signature names it.
+    public: SigningPublic,
 }
 
 impl fmt::Debug for Secret {
@@ -149,13 +155,21 @@ impl fmt::Debug for Signing {
 
 impl Secret {
     pub fn random(rng: &mut impl CryptoRng) -> Self {
-        let mut bytes = Zeroizing::new([0; 32]);
-        rng.fill_bytes(bytes.as_mut_slice());
-        Self(bytes)
+        let mut secret = Self::blank();
+        rng.fill_bytes(secret.0.as_mut_slice());
+        secret
+    }
+
+    /// The place of a secret, to fill where it is.
+    fn blank() -> Self {
+        Self(Box::new(Zeroizing::new([0; 32])))
     }
 
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(Zeroizing::new(bytes))
+        let bytes = Zeroizing::new(bytes);
+        let mut secret = Self::blank();
+        secret.0.copy_from_slice(bytes.as_slice());
+        secret
     }
 
     /// The bytes, to seal or lock a secret for those who may have it, or to send
@@ -170,9 +184,9 @@ impl Secret {
         if bytes.len() != 32 {
             return Err(Unreadable);
         }
-        let mut secret = Zeroizing::new([0; 32]);
-        secret.copy_from_slice(bytes);
-        Ok(Self(secret))
+        let mut secret = Self::blank();
+        secret.0.copy_from_slice(bytes);
+        Ok(secret)
     }
 
     /// The secret that 16 secret bytes stand for, as in a recovery code, for
@@ -195,10 +209,10 @@ impl Secret {
 /// `bound`, so that they cannot run into each other.
 fn expand(input: &[u8], label: &str, purpose: &str) -> Secret {
     let info = bound(label, purpose.as_bytes());
-    let mut key = Zeroizing::new([0; 32]);
-    hkdf_sha256(None, input, &info, key.as_mut_slice())
+    let mut key = Secret::blank();
+    hkdf_sha256(None, input, &info, key.0.as_mut_slice())
         .expect("32 bytes are far under the most that HKDF gives");
-    Secret(key)
+    key
 }
 
 /// Seals content so that only the same key, purpose and `about` open it.
@@ -229,7 +243,7 @@ pub fn open(
     let (nonce, ciphertext) = rest.split_first_chunk::<NONCE>().ok_or(Unreadable)?;
     // Borrowed, so that no copy of the key is left behind.
     let key = key.expand(SEAL, purpose);
-    let cipher = XChaCha20Poly1305::new((&*key.0).into());
+    let cipher = XChaCha20Poly1305::new(key.expose().into());
     let payload = Payload {
         msg: ciphertext,
         aad: &bound(purpose, about),
@@ -305,17 +319,12 @@ impl Signing {
     }
 
     pub fn public(&self) -> SigningPublic {
-        let mut public = Box::new([0; ED25519_PUBLIC + MLDSA_PUBLIC]);
-        let (classic, quantum) = public.split_at_mut(ED25519_PUBLIC);
-        classic.copy_from_slice(self.classic.verifying_key().as_bytes());
-        let verifying: &ml_dsa::VerifyingKey<MlDsa65> = (*self.quantum).as_ref();
-        quantum.copy_from_slice(&verifying.encode());
-        SigningPublic(public)
+        self.public.clone()
     }
 
     /// The same content and purpose always give the same signature.
     pub fn sign(&self, purpose: &str, content: &[u8]) -> Signature {
-        let message = bound(purpose, content);
+        let message = signed(&self.public, purpose, content);
         let mut signature = Box::new([0; ED25519_SIGNATURE + MLDSA_SIGNATURE]);
         let (classic, quantum) = signature.split_at_mut(ED25519_SIGNATURE);
         classic.copy_from_slice(&self.sign_classic(&message));
@@ -332,18 +341,19 @@ pub fn verify(
     content: &[u8],
     signature: &Signature,
 ) -> Result<(), Unreadable> {
-    let message = bound(purpose, content);
+    let message = signed(public, purpose, content);
     let (public, public_quantum) = public.0.split_at(ED25519_PUBLIC);
     let (signature, signature_quantum) = signature.0.split_at(ED25519_SIGNATURE);
     verify_classic(public, &message, signature)?;
     verify_quantum(public_quantum, &message, signature_quantum)
 }
 
-/// Turns a password into a secret with Argon2id, slowly on purpose.
 /// The most memory that a password may take, 1 GiB. Far over what is asked of
 /// any device, and under what would stop one.
 const MOST_MEMORY_KIB: u32 = 1 << 20;
 
+/// Turns a password into a secret with Argon2id, slowly on purpose.
+///
 /// The work may come from a server: what cannot be done is refused. How little
 /// and how much is acceptable is for the caller to decide.
 pub fn stretch(
@@ -361,9 +371,17 @@ pub fn stretch(
         passes,
         lanes: 1,
     };
-    let mut stretched = Zeroizing::new([0; 32]);
-    argon2id(&input, stretched.as_mut_slice()).ok_or(UnusableWork)?;
-    Ok(Secret(stretched))
+    let mut stretched = Secret::blank();
+    argon2id(&input, stretched.0.as_mut_slice()).ok_or(UnusableWork)?;
+    Ok(stretched)
+}
+
+/// What both methods sign: the purpose, the whole public key of the signer by
+/// its fingerprint, and the content. Without the key, one half of it could be
+/// put beside another's, and a signature would serve both.
+fn signed(public: &SigningPublic, purpose: &str, content: &[u8]) -> Zeroizing<Vec<u8>> {
+    let signer = fingerprint(SIGNER_PURPOSE, public.as_bytes());
+    bound(purpose, &[&signer[..], content].concat())
 }
 
 /// A SHA-256 digest that names this content for this purpose.
@@ -460,9 +478,17 @@ pub(crate) fn hpke_open(
 
 impl Signing {
     pub(crate) fn from_seeds(ed25519: &[u8; 32], mldsa: &[u8; 32]) -> Self {
+        let classic = SigningKey::from_bytes(ed25519);
+        let quantum = Box::new(MlDsaKey::from_seed(mldsa.into()));
+        let mut public = Box::new([0; ED25519_PUBLIC + MLDSA_PUBLIC]);
+        let (first, rest) = public.split_at_mut(ED25519_PUBLIC);
+        first.copy_from_slice(classic.verifying_key().as_bytes());
+        let verifying: &ml_dsa::VerifyingKey<MlDsa65> = (*quantum).as_ref();
+        rest.copy_from_slice(&verifying.encode());
         Self {
-            classic: SigningKey::from_bytes(ed25519),
-            quantum: Box::new(MlDsaKey::from_seed(mldsa.into())),
+            classic,
+            quantum,
+            public: SigningPublic(public),
         }
     }
 
