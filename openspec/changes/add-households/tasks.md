@@ -2,10 +2,10 @@
 
 ## 1. Members and permissions
 
-- [ ] 1.1 Add households, members, accounts and invitations to storage; verify that upgrading an empty server from change 1 succeeds
-- [ ] 1.2 Add the permission function to `core`; verify it with a table of every role and action
-- [ ] 1.3 Limit every request to the caller's household; verify with a test that tries each address with the identifiers of a second household created by the test
-- [ ] 1.4 Add time zone, away status, removal and anonymising; verify each scenario, including the last manager; in the page, keep a day as year, month and day, never as a moment, and verify that it stays the same day in America and in Asia
+- [x] 1.1 Add households, members, accounts and invitations to storage; verify that upgrading an empty server from change 1 succeeds
+- [x] 1.2 Add the permission function to `core`; verify it with a table of every role and action
+- [x] 1.3 Limit every request to the caller's household; verify with a test that tries each address with the identifiers of a second household created by the test
+- [x] 1.4 Add time zone, away status, removal and anonymising; verify each scenario, including the last manager; in the page, keep a day as year, month and day, never as a moment, and verify that it stays the same day in America and in Asia
 
 ## 2. Encryption
 
@@ -13,12 +13,12 @@
 - [ ] 2.2 Add household and member keys, locking them to members, and new household keys; verify that a removed member's keys open old content and no new content
 - [ ] 2.3 Add unlocking by password, passkey and recovery code; verify each, and a passkey that cannot unlock
 - [ ] 2.4 Add approval of a new device with the short code; verify that a swapped public key produces different codes
-- [ ] 2.5 Store household and member data as sealed, signed records, with names in a record of their own; verify with a test that searches the data folder and log for every name used, before and after deleting a member; add members by name here, and send the signed list of members with each change of role
+- [ ] 2.5 Store household and member data as sealed, signed records, with names in a record of their own; verify with a test that searches the data folder and log for every name used, before and after deleting a member; add members by name here, send the signed list of members with each change of role, and refuse the identifier of zeros, which stands for a badly written one
 
 ## 3. Sign-in
 
 - [ ] 3.1 Add password sign-in with delays after failures; verify identical answers for unknown and known accounts, and that the password never appears in a request
-- [ ] 3.2 Add sessions with secure cookies and origin checks; verify that an ended session is refused at once
+- [ ] 3.2 Add sessions with secure cookies and origin checks; verify that an ended session is refused at once, also when it ends while a request is still being sent, and that a failing database is not taken for a missing session
 - [ ] 3.3 Add first-run setup with the one-time code; verify that it works once, is refused without the code, and that nobody can register uninvited
 - [ ] 3.4 Add passkeys; verify adding, using and removing one with a simulated device
 - [ ] 3.5 Add OpenID Connect; verify against a test provider, including an uninvited person
