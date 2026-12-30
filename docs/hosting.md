@@ -2,11 +2,11 @@
 
 <!-- .github/workflows/checks.yml runs some of these commands word for word. -->
 
-Ritournelle is young. Today there are no accounts and no chores yet. Installing it is only useful for trying it.
+Ritournelle is young. You can set up a household and sign in to it, but there are no chores yet, and you cannot invite anyone. Installing it is only useful for trying it.
 
 This guide is for a home server, a NAS or a small rented server, and for someone who has used Docker once. Type each command in a terminal on that machine. The installation makes a folder `ritournelle`; type all later commands in it. On Linux or a NAS, if Docker answers `permission denied`, put `sudo` before `docker`, or add your user to the group `docker` (which gives that user full control of the machine).
 
-Ritournelle will need HTTPS, the encrypted form of web addresses (`https://`), for passkeys, for notifications and for use without a connection.
+Ritournelle needs HTTPS, the encrypted form of web addresses (`https://`): without it, nobody can sign in, except in a browser on the machine itself. It will also need it for passkeys, for notifications and for use without a connection.
 
 ## What you need
 
@@ -53,7 +53,7 @@ Build and start. The first time takes several minutes:
 
     docker compose up --detach --build --wait
 
-Then open `https://` followed by your address in a browser. You see the name Ritournelle and the screen Today. **About**, which **Household** links to, shows the version. The certificate can take a minute.
+Then open `https://` followed by your address in a browser. You see the name Ritournelle and a field for a setup code: see [Set up your household](#set-up-your-household). The certificate can take a minute.
 
 If the command ends with an error, these show what happened:
 
@@ -76,6 +76,25 @@ To start them again:
 
     docker compose up --detach --wait
 
+### Set up your household
+
+A new server asks for a setup code, so that nobody else who finds your address can set it up before you. The server writes the code in its log. Read it with:
+
+    docker compose logs ritournelle
+
+Look for these lines, where four groups of four letters and digits stand in the place of `XXXX-XXXX-XXXX-XXXX`:
+
+    This server is new. To set it up, open its address in a browser and enter this code:
+        XXXX-XXXX-XXXX-XXXX
+
+If there are several, the server was started several times: only the last code works. Do not show the log to anyone before you are done.
+
+Enter the code in the browser. Then name your household, choose a user name and a password of at least 16 characters, and write down the recovery code that you are shown. You are the first manager of the household, and the setup code stops working.
+
+**Without the password, nobody can open the household in this version, not even you with full control of the machine.** Keep the recovery code all the same: a later version opens the household with it.
+
+If you run the program without Docker, with `ritournelle serve`, the code appears in the terminal where it runs. `RITOURNELLE_LOG` does not change that, here or with Docker.
+
 ### Install it on your devices
 
 Ritournelle can be installed like an app, from the browser, once you have opened your address with HTTPS:
@@ -91,7 +110,7 @@ Once opened, it is kept on the device, so that it opens at once, also when the s
 
 A home connection often cannot receive visitors from the internet. You have three choices.
 
-**Try it on the machine itself.** Follow [Install](#install) with `DOMAIN=localhost`, and open `https://localhost`. This works only in a browser on that same machine, so not for a NAS or server without a screen. Caddy makes a certificate of its own, so the browser warns you.
+**Try it on the machine itself.** Follow [Install](#install) with `DOMAIN=localhost`, and open `https://localhost`. This works only in a browser on that same machine, so not for a NAS or server without a screen. Caddy makes a certificate of its own, so the browser warns you. The setup code is where [Set up your household](#set-up-your-household) says.
 
 **A private network tool.** Such a tool connects your devices to each other, and nobody else. If yours can give your machine an HTTPS address, follow [Behind a proxy you already have](#behind-a-proxy-you-already-have) and let the tool be that proxy.
 
@@ -143,7 +162,7 @@ For a proxy in another container on this machine, publish no port. Put both on o
 
     docker compose up --detach --build --wait
 
-**4. Set up your proxy.** It passes requests to `127.0.0.1:8080`, to port 8080 of the home network address, or to `ritournelle:8080` for a proxy in a container. Then open `https://` followed by your address.
+**4. Set up your proxy.** It passes requests to `127.0.0.1:8080`, to port 8080 of the home network address, or to `ritournelle:8080` for a proxy in a container. Then open `https://` followed by your address, and [set up your household](#set-up-your-household).
 
 - It serves HTTPS.
 - It does not ask for a login of its own in front of the app: that is not supported yet.
@@ -223,6 +242,8 @@ On Windows:
 When you read `The data is restored`, start the server:
 
     docker compose up --detach --wait
+
+After every restore, everyone has to sign in again, with the user name and password that they had when the backup was made. A server with a restored household asks for no setup code.
 
 To check, open `https://` followed by your address and `/api/health`. It shows `{"status":"ok"}`.
 
@@ -374,7 +395,7 @@ The log is what the server writes about its own work. Read it with:
 
     docker compose logs ritournelle
 
-It holds starts and stops, upgrades, errors, requests that failed on the server's side, and the place in the code if the program crashes. Times are in UTC.
+It holds starts and stops, upgrades, errors, requests that failed on the server's side, and the place in the code if the program crashes. Times are in UTC. Until your household is set up, each start also writes a [setup code](#set-up-your-household), whatever `RITOURNELLE_LOG` says.
 
 It never holds the network addresses of visitors, names, user names, what a request contains, or secrets from links.
 

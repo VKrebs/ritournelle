@@ -521,15 +521,18 @@ pub const SETUP_CODE: &str = "ABCD-EFGH-JKMN-PQRS";
 
 /// A household that a device made for a new server, with the real work of its password,
 /// which takes a moment. Its manager is called `ada` there.
-pub static DRAFT: LazyLock<SetUpDraft> = LazyLock::new(|| {
+pub static DRAFT: LazyLock<SetUpDraft> = LazyLock::new(|| draft("ada"));
+
+/// The same for another manager, made anew each time.
+pub fn draft(user_name: &str) -> SetUpDraft {
     let Change::Settings(settings) = change_time_zone("Europe/Paris") else {
         unreachable!()
     };
     let profile = Profile { name: "Ada".into() };
-    let user_name = UserName::parse("ada").unwrap();
+    let user_name = UserName::parse(user_name).unwrap();
     let made = set_up(settings, profile, user_name, PASSWORD, &mut rng());
     made.unwrap().0
-});
+}
 
 /// A server that nobody has set up.
 pub fn empty() -> (TempDir, Storage) {

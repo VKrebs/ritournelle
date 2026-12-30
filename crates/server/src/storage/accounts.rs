@@ -10,7 +10,7 @@ use ritournelle_core::unlock::{Proof, UserName, Work};
 use ritournelle_core::wire::{Message, PasswordLock, SetUp, SignIn, SignedIn};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 
-use super::households::{Caller, Denied, empty_wal, found};
+use super::households::{Caller, Denied, empty_wal, entries, found};
 use super::{Storage, connect, make_self_contained, without_waiting};
 use crate::random;
 use crate::sessions::{self, Token};
@@ -84,11 +84,7 @@ impl Storage {
         let Some(password) = password.filter(|_| right) else {
             return Err(Denied::WrongNameOrPassword);
         };
-        let (household, member) = transaction.query_row(
-            "SELECT household_id, id FROM member WHERE account_id = ?1",
-            [password.account],
-            |row| Ok((Id::from_bytes(row.get(0)?), Id::from_bytes(row.get(1)?))),
-        )?;
+        let (household, member) = member_of(&transaction, password.account)?;
         let token = Token::random().map_err(Denied::Failed)?;
         insert_session(&transaction, password.account, &token, &asked.device, now)?;
         transaction.commit()?;
@@ -102,37 +98,16 @@ impl Storage {
 
     /// Begins the household of a new server, with the account of its first manager, and
     /// signs them in: all of it, or nothing. The caller has checked the setup code.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "its address comes with the setup code")
-    )]
+    ///
+    /// The same sent again, by a device that did not get the answer, only signs in.
     pub fn set_up(&self, asked: &SetUp, now: i64) -> Result<Token, Denied> {
         let mut connection = self.connection();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if is_set_up(&transaction)? {
-            return Err(Denied::AlreadySetUp);
-        }
-        if !is_settled(&asked.user_name) {
-            return Err(Denied::Broken);
-        }
-        let roster = asked.check(now)?;
-        let login = Login {
-            user_name: &asked.user_name,
-            work: &asked.work,
-            proof: &asked.proof,
-            password_lock: &asked.password_lock,
-            recovery_lock: &asked.recovery_lock,
+        let account = if is_set_up(&transaction)? {
+            set_up_with(&transaction, asked)?.ok_or(Denied::AlreadySetUp)?
+        } else {
+            begin(&transaction, asked, now)?
         };
-        let account = insert_account(&transaction, &login, now)?;
-        let records = [&asked.settings, &asked.profile];
-        found(
-            &transaction,
-            &roster,
-            &asked.founding,
-            records,
-            account,
-            now,
-        )?;
         let token = Token::random().map_err(Denied::Failed)?;
         insert_session(&transaction, account, &token, &asked.device, now)?;
         transaction.commit()?;
@@ -198,6 +173,49 @@ fn is_set_up(connection: &Connection) -> rusqlite::Result<bool> {
     connection.query_row("SELECT EXISTS (SELECT 1 FROM account)", [], |row| {
         row.get(0)
     })
+}
+
+/// Stores a first household with its account.
+fn begin(transaction: &Transaction<'_>, asked: &SetUp, now: i64) -> Result<AccountId, Denied> {
+    if !is_settled(&asked.user_name) {
+        return Err(Denied::Broken);
+    }
+    let roster = asked.check(now)?;
+    let login = Login {
+        user_name: &asked.user_name,
+        work: &asked.work,
+        proof: &asked.proof,
+        password_lock: &asked.password_lock,
+        recovery_lock: &asked.recovery_lock,
+    };
+    let account = insert_account(transaction, &login, now)?;
+    let records = [&asked.settings, &asked.profile];
+    found(transaction, &roster, &asked.founding, records, account, now)?;
+    Ok(account)
+}
+
+/// The account that was made with this very message, if there is one: its password is
+/// the same, and it is that of the founder, with this founding.
+fn set_up_with(transaction: &Transaction<'_>, asked: &SetUp) -> Result<Option<AccountId>, Denied> {
+    let password = password_of(transaction, &asked.user_name)?;
+    let sent = check_value(&asked.proof);
+    let Some(password) = password.filter(|one| crypto::is_same(&one.check_value, &sent)) else {
+        return Ok(None);
+    };
+    let (household, member) = member_of(transaction, password.account)?;
+    let founding = &asked.founding.entry;
+    let same =
+        entries(transaction, household)?.first() == Some(founding) && founding.read()?.by == member;
+    Ok(same.then_some(password.account))
+}
+
+/// Whose account this is, and in which household.
+fn member_of(transaction: &Transaction<'_>, account: AccountId) -> rusqlite::Result<(Id, Id)> {
+    transaction.query_row(
+        "SELECT household_id, id FROM member WHERE account_id = ?1",
+        [account],
+        |row| Ok((Id::from_bytes(row.get(0)?), Id::from_bytes(row.get(1)?))),
+    )
 }
 
 /// Writes the day on which a session is used. Tells whether it did: if the database is

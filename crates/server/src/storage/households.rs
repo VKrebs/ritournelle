@@ -388,7 +388,10 @@ fn give_account(
     )
 }
 
-fn entries(transaction: &Transaction<'_>, household: Id) -> Result<Vec<SignedEntry>, Denied> {
+pub(super) fn entries(
+    transaction: &Transaction<'_>,
+    household: Id,
+) -> Result<Vec<SignedEntry>, Denied> {
     let rows = transaction
         .prepare(
             "SELECT content, signature, second FROM roster_entry

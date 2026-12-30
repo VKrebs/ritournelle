@@ -42,6 +42,7 @@ fn the_program_backs_up_through_a_pipe() {
     assert!(restore.stdout.is_empty(), "{restore:?}");
     let said = text(&restore.stderr);
     assert!(said.contains("ritournelle serve"), "{said}");
+    assert!(said.contains("has to sign in again"), "{said}");
     assert_eq!(Server::start(&new).get("/api/health").0, 200);
     drop(server);
 }

@@ -18,6 +18,7 @@ use ritournelle_core::{Id, Refusal};
 use serde_json::json;
 use tracing::error;
 
+use crate::first_start::{self, FirstStart};
 use crate::sign_in::{self, Attempts};
 use crate::storage::households::{self, Caller, Denied};
 use crate::storage::{Clock, Storage};
@@ -38,6 +39,10 @@ const MOST_BODY: usize = 256 * 1024;
 /// with less than 600 bytes.
 const SMALL_BODY: usize = 1024;
 
+/// The most for a new household: its founding with about 8 kB, and two records of 8 KiB
+/// each, as the first ones hold little.
+const SET_UP_BODY: usize = 32 * 1024;
+
 /// How long someone whom the server does not know may take to send a body.
 const BODY_TIME: Duration = Duration::from_secs(10);
 
@@ -50,6 +55,7 @@ pub struct Server {
     pub identify: Identify,
     clock: Clock,
     pub attempts: Attempts,
+    pub first_start: FirstStart,
 }
 
 /// What a request asks.
@@ -151,6 +157,18 @@ pub const OPEN_ADDRESSES: &[Address<OpenHandler>] = &[
         SMALL_BODY,
         sign_in::work,
     ),
+    address(
+        MethodFilter::POST,
+        "/api/setup/code",
+        SMALL_BODY,
+        first_start::check_code,
+    ),
+    address(
+        MethodFilter::POST,
+        "/api/setup",
+        SET_UP_BODY,
+        first_start::set_up,
+    ),
 ];
 
 /// The routes of `ADDRESSES` and `OPEN_ADDRESSES`.
@@ -158,12 +176,14 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
     storage: Arc<Storage>,
     identify: Identify,
     clock: Clock,
+    first_start: FirstStart,
 ) -> Router<S> {
     let server = Arc::new(Server {
         storage,
         identify,
         clock,
         attempts: Attempts::default(),
+        first_start,
     });
     let mut router = Router::new();
     for address in ADDRESSES {
@@ -278,6 +298,8 @@ pub enum Refused {
     BadRequest,
     TooLarge,
     TooSlow,
+    /// This is not the setup code.
+    WrongCode,
     /// So many seconds until this user name can be tried again.
     Wait(i64),
     Unavailable,
@@ -302,6 +324,7 @@ impl Refused {
             Self::BadRequest => (StatusCode::BAD_REQUEST, "bad_request"),
             Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
             Self::TooSlow => (StatusCode::REQUEST_TIMEOUT, "too_slow"),
+            Self::WrongCode => (StatusCode::FORBIDDEN, "wrong_code"),
             Self::Wait(seconds) => {
                 let answer = web::json(StatusCode::TOO_MANY_REQUESTS, r#"{"error":"wait"}"#);
                 return ([(header::RETRY_AFTER, seconds.to_string())], answer).into_response();
@@ -433,7 +456,7 @@ pub fn read<T: Message>(asked: &Asked) -> Result<T, Refused> {
     Ok(T::from_bytes(&asked.body)?)
 }
 
-fn done() -> Response {
+pub fn done() -> Response {
     StatusCode::NO_CONTENT.into_response()
 }
 

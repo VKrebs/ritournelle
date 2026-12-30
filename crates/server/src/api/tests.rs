@@ -41,6 +41,8 @@ const RECORD: &str = "/api/household/record";
 const OLDER_KEYS: &str = "/api/household/older-keys";
 pub const SESSION: &str = "/api/session";
 pub const WORK: &str = "/api/session/work";
+pub const SETUP_CODE_CHECK: &str = "/api/setup/code";
+pub const SET_UP: &str = "/api/setup";
 pub const PASSWORD_LOCK: &str = "/api/account/password-lock";
 
 /// One time for all servers of these tests: it stays the moment at which it was first
@@ -60,7 +62,20 @@ pub fn serve(data: (TempDir, Storage)) -> Server {
     serve_at(data, stopped)
 }
 
-pub fn serve_at((folder, storage): (TempDir, Storage), clock: Clock) -> Server {
+pub fn serve_at(data: (TempDir, Storage), clock: Clock) -> Server {
+    serve_with(data, clock, FirstStart::default())
+}
+
+/// A server that nobody has set up, which said `devices::SETUP_CODE`.
+pub fn serve_new(data: (TempDir, Storage)) -> Server {
+    serve_with(data, stopped, FirstStart::with(devices::SETUP_CODE))
+}
+
+fn serve_with(
+    (folder, storage): (TempDir, Storage),
+    clock: Clock,
+    first_start: FirstStart,
+) -> Server {
     let storage = Arc::new(storage);
     let router = web::router_with(
         storage.clone(),
@@ -68,6 +83,7 @@ pub fn serve_at((folder, storage): (TempDir, Storage), clock: Clock) -> Server {
         "https://example.org/",
         sessions::identify,
         clock,
+        first_start,
     );
     Server {
         router,
@@ -474,6 +490,8 @@ fn every_address_is_for_members_or_open_on_purpose() {
         (Method::GET, SESSION),
         (Method::POST, SESSION),
         (Method::POST, WORK),
+        (Method::POST, SETUP_CODE_CHECK),
+        (Method::POST, SET_UP),
     ];
     assert_eq!(open, on_purpose);
 
@@ -489,7 +507,7 @@ fn every_address_is_for_members_or_open_on_purpose() {
             &[
                 r#".route("/api/health",get(health))"#,
                 r#".route("/api/about",get(about_this_server))"#,
-                ".merge(api::routes(storage.clone(),identify,clock))",
+                ".merge(api::routes(storage.clone(),identify,clock,first_start))",
                 ".fallback(other)",
             ][..],
         ),
@@ -512,12 +530,13 @@ fn every_address_is_for_members_or_open_on_purpose() {
         assert_adds_nothing(&rest);
     }
     for source in [
+        include_str!("../first_start.rs"),
         include_str!("../sessions.rs"),
         include_str!("../sign_in.rs"),
         include_str!("../protection.rs"),
     ] {
         let source = without_spaces(source);
-        assert_adds_nothing(source.split("modtests{").next().unwrap());
+        assert_adds_nothing(source.split("#[cfg(test)]modtests").next().unwrap());
     }
 }
 
@@ -559,7 +578,12 @@ async fn no_address_answers_without_a_caller() {
 #[tokio::test]
 async fn the_running_program_takes_only_the_cookie_of_a_session() {
     let server = server();
-    let router = web::router(server.storage.clone(), |_| None, "https://example.org/");
+    let router = web::router(
+        server.storage.clone(),
+        |_| None,
+        "https://example.org/",
+        FirstStart::default(),
+    );
     let stranger = Device {
         member: UNKNOWN,
         ..ada()
@@ -845,9 +869,10 @@ fn no_secret_is_in_the_data_folder_or_the_log() {
 
     let secrets = runtime.block_on(async {
         // Whoever signs in, with a real password on a new server too.
-        let new = serve(devices::empty());
+        let new = serve_new(devices::empty());
         let set_up = devices::DRAFT.message(devices::SETUP_CODE, &devices::device_of("ada"));
-        new.storage.set_up(&set_up, stopped()).unwrap();
+        let asked = request(None, Method::POST, SET_UP, &set_up.to_bytes());
+        assert_eq!(send(&new.router, asked).await.0, StatusCode::NO_CONTENT);
         let sent = SignIn {
             proof: set_up.proof,
             ..devices::sign_in_as("ada", "")
@@ -1487,7 +1512,14 @@ fn a_database_that_makes_wait_does_not_hold_up_other_requests() {
     for identify in [sessions::identify as Identify, always_ada] {
         let server = server();
         let storage = server.storage.clone();
-        let router = web::router_with(storage, |_| None, "https://example.org/", identify, stopped);
+        let router = web::router_with(
+            storage,
+            |_| None,
+            "https://example.org/",
+            identify,
+            stopped,
+            FirstStart::default(),
+        );
 
         let busy = server.storage.hold_database();
         let member = router.clone();
@@ -1557,6 +1589,7 @@ async fn a_handler_that_crashes_is_answered_as_elsewhere() {
         identify: sessions::identify,
         clock: stopped,
         attempts: Attempts::default(),
+        first_start: FirstStart::default(),
     });
     let route = move |params: Params, request: axum::extract::Request| {
         answer(a_member_asks(shared.clone(), crash, params, request))

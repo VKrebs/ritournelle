@@ -4,6 +4,8 @@ use std::time::Instant;
 
 use ritournelle_core::Role;
 use ritournelle_core::record::SealedRecord;
+use ritournelle_core::roster::SignedEntry;
+use ritournelle_core::wire::Submitted;
 
 use super::*;
 use crate::devices::{
@@ -390,6 +392,43 @@ fn a_server_is_set_up_once() {
 
     assert!(matches!(answer, Err(Denied::AlreadySetUp)), "{answer:?}");
     assert!(all(&storage) == before);
+}
+
+/// A set-up sent again opens a session. Another member of the household knows its
+/// founding too, but did not send it.
+#[test]
+fn only_the_founder_sends_a_set_up_again() {
+    let (_folder, storage) = only_a();
+    let founding = storage
+        .everything(&ada().caller())
+        .unwrap()
+        .entries
+        .remove(0);
+    let sends = |name: &str, founding: &SignedEntry| {
+        let mut sent = message();
+        let SignIn {
+            user_name, proof, ..
+        } = sign_in_as(name, name);
+        (sent.user_name, sent.proof) = (user_name, proof);
+        sent.founding.entry = founding.clone();
+        storage.set_up(&sent, now())
+    };
+
+    storage
+        .caller_of(&sends("ada").unwrap(), now())
+        .unwrap()
+        .unwrap();
+
+    // Made anew by the founder, it is not the one that is stored.
+    let anew = Submitted::found(id(A), id(ADA), ada().secret, &mut devices::rng());
+    let anew = anew.unwrap().2.entry;
+    for (name, founding) in [("sam", &founding), ("nobody", &founding), ("ada", &anew)] {
+        let answer = sends(name, founding);
+        assert!(
+            matches!(answer, Err(Denied::AlreadySetUp)),
+            "{name}: {answer:?}"
+        );
+    }
 }
 
 #[test]

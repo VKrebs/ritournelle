@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,7 @@ pub struct Server {
     pub address: SocketAddr,
     child: Child,
     log: Option<JoinHandle<String>>,
+    code: Receiver<String>,
 }
 
 impl Server {
@@ -73,6 +74,7 @@ impl Server {
             .unwrap();
         let errors = child.stderr.take().unwrap();
         let (found, address) = mpsc::channel();
+        let (said, code) = mpsc::channel();
         // Reads until the program ends, so that it never waits for a reader.
         let log = thread::spawn(move || {
             let mut log = String::new();
@@ -80,6 +82,9 @@ impl Server {
                 // The time and the level come first.
                 if let Some((_, address)) = line.split_once("Listening on http://") {
                     let _ = found.send(address.parse::<SocketAddr>());
+                }
+                if let Some(code) = code_in(&line) {
+                    let _ = said.send(code.to_owned());
                 }
                 log.push_str(&line);
                 log.push('\n');
@@ -90,6 +95,7 @@ impl Server {
             address: SocketAddr::from(([0, 0, 0, 0], 0)),
             child,
             log: Some(log),
+            code,
         };
         server.address = address
             .recv_timeout(PATIENCE)
@@ -100,17 +106,36 @@ impl Server {
 
     /// The status, the headers with their names in lower case, and the body.
     pub fn get(&self, path: &str) -> (u16, Vec<(String, String)>, String) {
+        let (status, headers, body) = self.ask("GET", path, &[], b"");
+        (status, headers, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// The same for any request, as the page of the app makes it.
+    pub fn ask(
+        &self,
+        method: &str,
+        path: &str,
+        more: &[(&str, &str)],
+        body: &[u8],
+    ) -> (u16, Vec<(String, String)>, Vec<u8>) {
+        let mut head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+             Sec-Fetch-Site: same-origin\r\nContent-Type: application/octet-stream\r\n\
+             Content-Length: {}\r\n",
+            body.len()
+        );
+        for (name, value) in more {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
         let mut stream = TcpStream::connect(self.address).unwrap();
         stream.set_read_timeout(Some(PATIENCE)).unwrap();
-        write!(
-            stream,
-            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-        )
-        .unwrap();
+        let sent = [head.as_bytes(), b"\r\n", body].concat();
+        stream.write_all(&sent).unwrap();
         let mut answer = Vec::new();
         stream.read_to_end(&mut answer).unwrap();
-        let answer = String::from_utf8_lossy(&answer);
-        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        let end = answer.windows(4).position(|four| four == b"\r\n\r\n");
+        let (head, body) = answer.split_at(end.unwrap());
+        let head = String::from_utf8(head.to_vec()).unwrap();
         let mut lines = head.lines();
         let status = lines.next().unwrap().split(' ').nth(1).unwrap();
         let headers = lines
@@ -119,7 +144,13 @@ impl Server {
                 (name.to_lowercase(), value.trim().to_owned())
             })
             .collect();
-        (status.parse().unwrap(), headers, body.to_owned())
+        (status.parse().unwrap(), headers, body[4..].to_vec())
+    }
+
+    /// The setup code that a new server says, once it did.
+    pub fn setup_code(&self) -> String {
+        let code = self.code.recv_timeout(PATIENCE);
+        code.expect("the server did not say a setup code")
     }
 
     /// Asks the server to stop, and gives its exit code and everything it logged.
@@ -147,6 +178,20 @@ impl Drop for Server {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// The setup code, if this line says it.
+pub fn code_in(line: &str) -> Option<&str> {
+    let code = line.strip_prefix("    ")?;
+    let groups: Vec<_> = code.split('-').collect();
+    let sound = |group: &&str| group.len() == 4 && group.bytes().all(|b| b.is_ascii_alphanumeric());
+    (groups.len() == 4 && groups.iter().all(sound)).then_some(code)
+}
+
+/// The cookie that a browser sends from now on.
+pub fn cookie_in(headers: &[(String, String)]) -> &str {
+    let given = headers.iter().find(|(name, _)| name == "set-cookie");
+    given.unwrap().1.split_once(';').unwrap().0
 }
 
 /// Waits for a program to end, and fails the test rather than waiting forever.

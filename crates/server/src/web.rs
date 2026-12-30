@@ -25,6 +25,7 @@ use tokio::runtime::Builder;
 use tracing::{info, warn};
 
 use crate::api::{self, Identify};
+use crate::first_start::{self, FirstStart};
 use crate::storage::{Clock, Storage, now};
 use crate::{log, protection, sessions};
 
@@ -106,8 +107,8 @@ struct App {
 }
 
 /// The router of the program.
-pub fn router(storage: Arc<Storage>, page: Page, source: &str) -> Router {
-    router_with(storage, page, source, sessions::identify, now)
+pub fn router(storage: Arc<Storage>, page: Page, source: &str, first_start: FirstStart) -> Router {
+    router_with(storage, page, source, sessions::identify, now, first_start)
 }
 
 /// The same, with a way to say who asks, and a clock.
@@ -117,12 +118,13 @@ pub fn router_with(
     source: &str,
     identify: Identify,
     clock: Clock,
+    first_start: FirstStart,
 ) -> Router {
     let about = about_answer(source).into();
     let routes = Router::new()
         .route("/api/health", get(health))
         .route("/api/about", get(about_this_server))
-        .merge(api::routes(storage.clone(), identify, clock))
+        .merge(api::routes(storage.clone(), identify, clock, first_start))
         .fallback(other)
         .with_state(App {
             storage,
@@ -173,9 +175,14 @@ async fn run(listen: SocketAddr, storage: Storage, source: &str) -> Result<()> {
         .await
         .with_context(cannot_listen)?;
     let address = listener.local_addr().with_context(cannot_listen)?;
+    let (first_start, code) = FirstStart::begin(&storage)?;
     announce(embedded, address);
+    if let Some(code) = &code {
+        first_start::say(code);
+    }
+    drop(code);
     let storage = Arc::new(storage);
-    let app = router(storage.clone(), embedded, source);
+    let app = router(storage.clone(), embedded, source, first_start);
     tokio::select! {
         () = answer(listener, app, stop, HEADER_TIME) => {}
         () = clear_the_past_regularly(storage) => {}
@@ -424,7 +431,12 @@ mod tests {
     fn app(page: Page) -> (Router, Arc<Storage>, TempDir) {
         let folder = tempfile::tempdir().unwrap();
         let storage = Arc::new(Storage::open(folder.path()).unwrap());
-        let router = router(storage.clone(), page, "https://example.org/source");
+        let router = router(
+            storage.clone(),
+            page,
+            "https://example.org/source",
+            FirstStart::default(),
+        );
         (router, storage, folder)
     }
 
@@ -643,7 +655,7 @@ mod tests {
         let storage = Arc::new(Storage::open(folder.path()).unwrap());
         // Characters that would end or change a JSON text if written as they are.
         let named = source(Some(r#"https://example.org/a"b?c=\d"#.into())).unwrap();
-        let router = router(storage, fake_page, &named);
+        let router = router(storage, fake_page, &named, FirstStart::default());
 
         let (status, headers, body) = get(&router, "/api/about").await;
 
