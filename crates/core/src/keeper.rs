@@ -5,15 +5,17 @@
 //! `wasm` hands it to the browser, where the keeper (`web/src/keeper`) calls it.
 
 use rand_core::CryptoRng;
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::crypto::Unreadable;
 use crate::device::{DeviceName, Kept, NotADeviceName, NotSetUp, Seen, SetUpDraft, set_up};
+use crate::form::{self, NotRead};
 use crate::household::{Household, Rejected};
 use crate::record::{Profile, Settings, Slot, Unread};
 use crate::roster::Refused;
 use crate::unlock::{
-    self, Means, NotAUserName, Proof, RecoveryCode, UnlockKey, UserName, WeakWork, Work,
+    self, Means, NotAUserName, Place, Proof, RecoveryCode, UnlockKey, UserName, WeakWork, Work,
     from_password,
 };
 use crate::wire::{
@@ -248,6 +250,41 @@ impl Attempt {
 /// Opens what the server gives for what the device kept. Gives what the page shows, and
 /// what the device keeps from now on. If it fails, what was kept stays as it is.
 pub fn open(kept: &[u8], everything: &[u8]) -> Result<(Shown, Zeroizing<Vec<u8>>), Fault> {
+    let (opened, kept) = checked(kept, everything)?;
+    Ok((Shown::new(opened, kept.bundle.member), kept.to_bytes()))
+}
+
+/// The same for a device that just got the keys (`Attempt::unlock`). It may have been in
+/// this household before, and then it has what it `knew` when its keys went: a list that
+/// lacks this is refused. After a backup was restored, a person can decide to
+/// `accept_older` all the same.
+///
+/// Nobody can accept a list that lacks what the keys themselves came with. The server has
+/// both from one moment, so no backup explains it.
+pub fn open_new(
+    unlocked: &[u8],
+    everything: &[u8],
+    knew: Option<&[u8]>,
+    accept_older: bool,
+) -> Result<(Shown, Zeroizing<Vec<u8>>), Fault> {
+    let knew = match knew.map(|bytes| form::read::<Known>(KNOWN_FORMAT, bytes)) {
+        // What is spoilt is worth nothing, and must not keep anyone out.
+        None | Some(Err(NotRead::Broken)) => None,
+        Some(Err(NotRead::TooNew)) => return Err(Fault::TooNew),
+        Some(Ok(knew)) => Some(knew),
+    };
+    let (opened, kept) = checked(unlocked, everything).map_err(|why| match why {
+        Fault::OutOfStep if accept_older => Fault::Damaged,
+        other => other,
+    })?;
+    let same_household = knew.filter(|knew| knew.anchor == kept.bundle.anchor.0);
+    if same_household.is_some_and(|knew| !opened.roster.holds(&knew.since)) && !accept_older {
+        return Err(Fault::OutOfStep);
+    }
+    Ok((Shown::new(opened, kept.bundle.member), kept.to_bytes()))
+}
+
+fn checked(kept: &[u8], everything: &[u8]) -> Result<(Opened, Kept), Fault> {
     let kept = Kept::from_bytes(kept)?;
     let everything = Everything::from_bytes(everything)?;
     // Told apart from a list that is damaged further on.
@@ -255,8 +292,29 @@ pub fn open(kept: &[u8], everything: &[u8]) -> Result<(Shown, Zeroizing<Vec<u8>>
     if begins.is_some_and(|founding| founding != kept.bundle.anchor.0) {
         return Err(Fault::OtherHousehold);
     }
-    let (opened, kept) = kept.open(&everything).map_err(|(why, _)| why)?;
-    Ok((Shown::new(opened, kept.bundle.member), kept.to_bytes()))
+    Ok(kept.open(&everything).map_err(|(why, _)| why)?)
+}
+
+/// What stays on a device whose keys are gone: which household it was in, and how far the
+/// list went. Two fingerprints and a number, which open and tell nothing.
+///
+/// The form is kept on devices: never change it, but give it the next number.
+#[derive(Serialize, Deserialize)]
+struct Known {
+    anchor: [u8; 32],
+    since: Place,
+}
+
+const KNOWN_FORMAT: u8 = 1;
+
+/// What of `kept` outlives it, for `open_new`.
+pub fn known(kept: &[u8]) -> Result<Vec<u8>, Fault> {
+    let bundle = Kept::from_bytes(kept)?.bundle;
+    let known = Known {
+        anchor: bundle.anchor.0,
+        since: bundle.since,
+    };
+    Ok(form::write(KNOWN_FORMAT, &known))
 }
 
 /// A household as a page shows it: no keys, and nothing that names one.

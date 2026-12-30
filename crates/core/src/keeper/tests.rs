@@ -166,6 +166,65 @@ fn a_password_locks_again_once_the_list_has_gone_on() {
 }
 
 #[test]
+fn what_a_device_knew_outlives_its_keys() {
+    let unlock = || ATTEMPT.unlock(&signed_in(set_up(&HOME).password_lock));
+    let fresh = unlock().unwrap();
+    let (first, later) = (everything(&HOME).to_bytes(), with_kim().to_bytes());
+    let known = known(&open(&fresh, &later).unwrap().1).unwrap();
+    let signs_in = |given: &[u8], known: Option<&[u8]>, accept_older| {
+        let opened = open_new(&fresh, given, known, accept_older);
+        opened.map(|(_, kept)| super::known(&kept).unwrap())
+    };
+
+    // The keys were locked before Kim came, so they do not tell what is missing.
+    assert!(signs_in(&first, None, false).is_ok());
+    let refused = signs_in(&first, Some(&known), false);
+    assert_eq!(refused, Err(Fault::OutOfStep));
+    assert_eq!(signs_in(&later, Some(&known), false), Ok(known.clone()));
+
+    // Someone decided that it is right, and this is what the device knows from now on.
+    let older = signs_in(&first, Some(&known), true).unwrap();
+    assert_ne!(older, known);
+    assert!(signs_in(&first, Some(&older), false).is_ok());
+    assert!(signs_in(&later, Some(&older), false).is_ok());
+}
+
+#[test]
+fn what_a_device_knew_of_another_household_does_not_count() {
+    let fresh = ATTEMPT.unlock(&signed_in(set_up(&HOME).password_lock));
+    let (fresh, given) = (fresh.unwrap(), everything(&HOME).to_bytes());
+    let with = |known: &[u8]| fault(open_new(&fresh, &given, Some(known), false));
+
+    let elsewhere = known(&found(&mut other_random()).kept()).unwrap();
+    assert_eq!(with(&elsewhere), None);
+    // Nor does what is spoilt, as nobody could sign in here any more.
+    assert_eq!(with(&elsewhere[..9]), None);
+    assert_eq!(with(&[]), None);
+    let newer = [&[2][..], &elsewhere[1..]].concat();
+    assert_eq!(with(&newer), Some(Fault::TooNew));
+}
+
+#[test]
+fn nobody_can_accept_a_list_that_lacks_what_came_with_the_keys() {
+    // An honest server that was restored has the keys and the list of one moment.
+    let (_, later) = open(&HOME.kept(), &with_kim().to_bytes()).unwrap();
+    let given = everything(&HOME).to_bytes();
+    let refused = |accept_older| fault(open_new(&later, &given, None, accept_older));
+
+    assert_eq!(refused(false), Some(Fault::OutOfStep));
+    assert_eq!(refused(true), Some(Fault::Damaged));
+}
+
+#[test]
+fn what_a_device_knows_holds_no_secret_and_has_a_form_that_never_changes() {
+    let bundle = Kept::from_bytes(&HOME.kept()).ok().unwrap().bundle;
+    let (founding, place) = (bundle.anchor.0, bundle.since.fingerprint);
+
+    let expected = [&[1][..], &founding, &[1], &place].concat();
+    assert_eq!(known(&HOME.kept()), Ok(expected));
+}
+
+#[test]
 fn a_lock_of_another_password_does_not_open() {
     let mut lock = set_up(&HOME).password_lock;
     lock[100] ^= 1;

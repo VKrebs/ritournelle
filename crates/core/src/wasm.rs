@@ -113,6 +113,24 @@ pub fn open(kept: Vec<u8>, everything: &[u8]) -> Answer<Opened> {
 }
 
 #[wasm_bindgen]
+pub fn open_new(
+    unlocked: Vec<u8>,
+    everything: &[u8],
+    knew: Option<Vec<u8>>,
+    accept_older: bool,
+) -> Answer<Opened> {
+    let unlocked = Zeroizing::new(unlocked);
+    let opened = keeper::open_new(&unlocked, everything, knew.as_deref(), accept_older);
+    let (shown, kept) = opened.map_err(Fault::code)?;
+    Ok(Opened { shown, kept })
+}
+
+#[wasm_bindgen]
+pub fn known(kept: Vec<u8>) -> Answer<Vec<u8>> {
+    keeper::known(&Zeroizing::new(kept)).map_err(Fault::code)
+}
+
+#[wasm_bindgen]
 impl Opened {
     pub fn kept(&self) -> Vec<u8> {
         self.kept.to_vec()
