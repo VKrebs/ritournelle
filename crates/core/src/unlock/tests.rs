@@ -307,7 +307,11 @@ fn user_names_have_one_form() {
         "7",
         "_sam_",
         "ольга",
-        "علی\u{200c}رضا",
+        "علیرضا",
+        // Another letter may carry the dot, as in no language that people know, and
+        // so may an i with a mark below.
+        "q\u{307}",
+        "ị\u{307}lker",
         "नेहा",
         // Its own small letter, at the end of a word too.
         "οδυσσεύς",
@@ -336,6 +340,15 @@ fn user_names_have_one_form() {
         "_-_",
         "★",
         "\u{301}",
+        // What the settled form has no more: the i without a dot or with a second one,
+        // and what nobody sees.
+        "ılker",
+        "i\u{307}lker",
+        "علی\u{200c}رضا",
+        "sa\u{200d}m",
+        "sam\u{fe0f}",
+        "葛\u{e0100}城",
+        "ᠠᠨ\u{180b}ᠠ",
         // What misleads.
         "sa\u{202e}m",
         "sa\u{200b}m",

@@ -91,9 +91,9 @@ impl Seen {
         self.0.get(&slot).map_or(0, |seen| seen.version)
     }
 
-    /// Remembers a record. Only for one that fits what is known, and that a
-    /// member answers for who might write in it when they did: anyone could otherwise
-    /// make up a number so high that the device would never take the right record again.
+    /// Remembers a record. Only for one that fits what is known, and that a member
+    /// answers for who might write in it when they did: anyone could otherwise make up a
+    /// number so high that the device would never take the right record again.
     ///
     /// With the server's help, such a member can still do just that, also one who is a
     /// former manager by now, as nobody can tell when they signed.

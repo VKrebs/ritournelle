@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use crate::Id;
 use crate::crypto::{self, Secret, Unreadable};
 use crate::keys::MemberSecret;
-use crate::names::misleads;
+use crate::names::{joins_or_shapes, misleads};
 
 const SALT_PURPOSE: &str = "ritournelle/v1/password-salt";
 // Two purposes for one password, so that neither value leads to the other.
@@ -84,10 +84,21 @@ pub struct Bundle {
 /// What someone types to say who they are, in the one form that it has: it goes into
 /// the salt of their password, so another spelling would not open.
 ///
-/// Of that form, small letters are checked here. Which characters are the same
-/// (NFKC) takes tables that a browser has already, and that would make the program
-/// for browsers larger: the page brings the name to that form before `parse`, and
-/// the server checks it.
+/// This is how what someone typed is brought to that form, on every side:
+///
+/// 1. NFKC.
+/// 2. Small letters.
+/// 3. `ı` becomes `i`, U+0307 (a dot above) right after an `i` goes, and both joiners
+///    (U+200C and U+200D) and every character that picks a shape go
+///    (`joins_or_shapes`).
+/// 4. NFKC again.
+///
+/// A Turkish keyboard or phone writes `I` and `i` in ways that would otherwise be
+/// other names, and nobody sees the joiners.
+///
+/// The page does all of it. `parse` refuses what steps 2 and 3 leave nowhere. NFKC
+/// takes tables that a browser has already, and that would make its program larger: so
+/// only the server checks that too.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct UserName(String);
 
@@ -145,13 +156,16 @@ impl UserName {
     /// ASCII only `.`, `_` and `-`, and at least one letter or digit.
     pub fn parse(text: &str) -> Result<Self, NotAUserName> {
         let unfit = |character: char| {
-            character.is_whitespace()
+            character == 'ı'
+                || character.is_whitespace()
+                || joins_or_shapes(character)
                 || misleads(character)
                 || character.is_ascii_punctuation() && !"._-".contains(character)
         };
         let sound = text.chars().count() <= LONGEST_USER_NAME
             && text.contains(char::is_alphanumeric)
             && !text.contains(unfit)
+            && !text.contains("i\u{307}")
             // One by one, as `str::to_lowercase` would add 3 kB to the browser's program.
             && text.chars().all(|c| c.to_lowercase().eq([c]));
         sound.then(|| Self(text.to_owned())).ok_or(NotAUserName)
@@ -204,8 +218,13 @@ impl Work {
         }
     }
 
-    /// Whether a device does it for a password. So the server takes no other either.
-    pub(crate) fn check(&self) -> Result<(), WeakWork> {
+    /// Whether it is as much as `new` asks for today. With another, the server would take
+    /// a password from an app that was changed, or is older or newer than itself.
+    pub(crate) fn is_for_a_new_lock(&self) -> bool {
+        (self.memory_kib, self.passes) == (LEAST_MEMORY_KIB, LEAST_PASSES)
+    }
+
+    fn check(&self) -> Result<(), WeakWork> {
         if self.memory_kib < LEAST_MEMORY_KIB || self.passes < LEAST_PASSES {
             return Err(WeakWork::TooLittle);
         }
@@ -486,6 +505,12 @@ pub fn lock(bundle: &Bundle, means: Means, key: &UnlockKey, rng: &mut impl Crypt
     let content = bundle.to_bytes();
     let about = about(bundle.household, bundle.member, means);
     crypto::seal(&key.0, LOCK_PURPOSE, &about, &content, rng)
+}
+
+/// Whether this has the format and the length of what `lock` gives. More the server
+/// cannot see.
+pub fn looks_like_a_lock(locked: &[u8]) -> bool {
+    locked.len() == LOCK && locked.first() == Some(&crypto::FORMAT)
 }
 
 /// Opens what `lock` made. `household` and `member` are what the server says

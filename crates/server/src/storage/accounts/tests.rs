@@ -306,6 +306,9 @@ fn a_lock_of_other_keys_is_not_taken() {
             "{length}: {answer:?}"
         );
     }
+    let mut of_another_format = lock_of("new", "password");
+    of_another_format[0] = 9;
+    assert!(matches!(replace(of_another_format), Err(Denied::Broken)));
     assert_eq!(locks(), before);
 
     let new = lock_of("new", "password");

@@ -106,10 +106,12 @@ pub fn proof_of(user_name: &str) -> Proof {
     postcard::from_bytes(&fingerprint("test/proof", user_name.as_bytes())).unwrap()
 }
 
-/// What stands for the keys of someone, locked by a `means`. Nothing opens it.
+/// What stands for the keys of someone, locked by a `means`. It looks like a lock, and
+/// nothing opens it.
 pub fn lock_of(user_name: &str, means: &str) -> Vec<u8> {
     let bytes = fingerprint(means, user_name.as_bytes());
-    bytes.into_iter().cycle().take(173).collect()
+    let rest = bytes.into_iter().cycle().take(172);
+    std::iter::once(1).chain(rest).collect()
 }
 
 /// The name of the device on which someone is signed in from the start.

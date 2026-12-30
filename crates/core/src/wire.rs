@@ -18,7 +18,7 @@ use crate::household::Household;
 use crate::keys::{self, HouseholdKey, KeyRing, MemberSecret, Older, Public};
 use crate::record::{Given, SealedRecord, Slot};
 use crate::roster::{Refused, Roster, RosterChange, SignedEntry};
-use crate::unlock::{self, Anchor, Place, Proof, UserName, Work};
+use crate::unlock::{Anchor, Place, Proof, UserName, Work, looks_like_a_lock};
 use crate::{Id, Refusal};
 
 /// The number that every message begins with. A message that changes takes the
@@ -37,6 +37,9 @@ const MOST_HOLDERS: usize = 200;
 /// How far the clocks of a device and of the server may be apart, in seconds,
 /// before the server refuses what the device made of the time.
 const CLOCKS_DIFFER: i64 = 3600;
+
+/// The most characters of a setup code as it is typed, with room for any spaces.
+const LONGEST_CODE: usize = 64;
 
 /// All that a member's device needs, as the server has it. Nothing in it is to be
 /// believed before `open` has checked it.
@@ -143,6 +146,8 @@ impl fmt::Debug for SetUp {
 /// Something that is sent as a whole. The order and the types of its fields are
 /// its form.
 pub trait Message: Serialize + DeserializeOwned {
+    /// Plain bytes, which nobody wipes. Those of `SignIn` and `SetUp` hold the proof of
+    /// a password: only to send them, and never to log or keep.
     fn to_bytes(&self) -> Vec<u8> {
         form::write(FORMAT, self)
     }
@@ -408,7 +413,11 @@ impl PasswordLock {
     /// Whether the server can take it. What it holds, and whether the password still
     /// opens it, only the device can tell.
     pub fn check(&self) -> Result<(), Refused> {
-        check_lock(&self.lock)
+        if looks_like_a_lock(&self.lock) {
+            Ok(())
+        } else {
+            Err(Refused::Broken)
+        }
     }
 }
 
@@ -419,7 +428,8 @@ impl SetUp {
     /// in its form (NFKC); the rest of that form was checked when this was read.
     ///
     /// What is sealed only the devices can check: the settings, the name of the manager,
-    /// and whether the locks open.
+    /// and whether the locks open. Nor can it tell whose founding this is: whoever has the
+    /// setup code can send one that someone else signed, which is then of no use to them.
     pub fn check(&self, now: i64) -> Result<Roster, Refused> {
         let founding = &self.founding.entry;
         let roster = Roster::begun_with(founding)?;
@@ -427,21 +437,15 @@ impl SetUp {
         let manager = founding.read()?.by;
         check_first(&self.settings, Slot::Household, &roster)?;
         check_first(&self.profile, Slot::Member(manager), &roster)?;
-        check_lock(&self.password_lock)?;
-        check_lock(&self.recovery_lock)?;
-        if self.work.check().is_err() {
-            return Err(Refused::Broken);
+        let sound = looks_like_a_lock(&self.password_lock)
+            && looks_like_a_lock(&self.recovery_lock)
+            && self.work.is_for_a_new_lock()
+            && self.code.chars().count() <= LONGEST_CODE;
+        if sound {
+            Ok(roster)
+        } else {
+            Err(Refused::Broken)
         }
-        Ok(roster)
-    }
-}
-
-/// Whether this can be a lock of a member's keys.
-fn check_lock(lock: &[u8]) -> Result<(), Refused> {
-    if lock.len() == unlock::LOCK {
-        Ok(())
-    } else {
-        Err(Refused::Broken)
     }
 }
 

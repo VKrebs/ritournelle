@@ -56,7 +56,7 @@ fn is_a_mark(character: char) -> bool {
 
 /// What nobody sees, but emoji and some scripts need between or after other
 /// characters.
-fn joins_or_shapes(character: char) -> bool {
+pub(crate) fn joins_or_shapes(character: char) -> bool {
     joins(character) || picks_a_shape(character)
 }
 

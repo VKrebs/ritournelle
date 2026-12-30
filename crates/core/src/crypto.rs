@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 
 /// The number that every stored form begins with. It is also part of what is
 /// sealed and signed.
-const FORMAT: u8 = 1;
+pub(crate) const FORMAT: u8 = 1;
 
 /// The bytes of the random number that XChaCha20-Poly1305 uses once.
 const NONCE: usize = 24;

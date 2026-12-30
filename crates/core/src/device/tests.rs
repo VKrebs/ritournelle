@@ -716,8 +716,17 @@ fn a_set_up_that_lacks_something_is_refused() {
             s.work.memory_kib -= 1
         }),
         ("too few passes", Refused::Broken, &|s| s.work.passes -= 1),
-        ("too much memory", Refused::Broken, &|s| {
-            s.work.memory_kib = 262_145
+        // A device would do these, but none asks for them today.
+        ("more memory", Refused::Broken, &|s| s.work.memory_kib += 1),
+        ("more passes", Refused::Broken, &|s| s.work.passes += 1),
+        ("a password lock in another form", Refused::Broken, &|s| {
+            s.password_lock[0] += 1;
+        }),
+        ("a recovery lock in another form", Refused::Broken, &|s| {
+            s.recovery_lock[0] = 0;
+        }),
+        ("a code that is too long", Refused::Broken, &|s| {
+            s.code = "é".repeat(65);
         }),
         ("no entry", Refused::Broken, &|s| {
             s.founding.entry.entry.clear()
@@ -774,6 +783,9 @@ fn a_set_up_that_lacks_something_is_refused() {
             s.profile.key = 2
         }),
     ];
+    let mut longest = message_of(&HOME);
+    longest.code = "é".repeat(64);
+    assert!(longest.check(NOW).is_ok());
     for (what, why, change) in cases {
         let mut wrong = message_of(&HOME);
         change(&mut wrong);

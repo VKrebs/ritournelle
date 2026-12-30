@@ -581,11 +581,8 @@ fn stored_forms_still_open() {
     assert_eq!(verified, Ok(()));
 
     // What is made again from the same secrets must be what was stored.
-    assert_eq!(digest(&locked(CONTENT)), STORED_LOCKED);
-    assert_eq!(
-        digest(signer.sign(PURPOSE, CONTENT).as_bytes()),
-        STORED_SIGNATURE
-    );
+    assert!(locked(CONTENT) == lock);
+    assert!(signer.sign(PURPOSE, CONTENT).as_bytes() == signature);
     assert_eq!(digest(signer.public().as_bytes()), STORED_SIGNING_PUBLIC);
     assert_eq!(digest(with.public().as_bytes()), STORED_RECEIVING_PUBLIC);
     assert_eq!(hex(secret(1).derive(PURPOSE).expose()), STORED_DERIVED);
@@ -597,8 +594,6 @@ fn stored_forms_still_open() {
 }
 
 const STORED_SEALED: &str = "01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4d29c65cebaa6fe5f0bbad41836e56cbeea60084caf7da802527db68caa8512b5d";
-const STORED_LOCKED: &str = "f116b2fab5d4c11f570ba6703058329117f825f1d4de92eaee44772656c7e436";
-const STORED_SIGNATURE: &str = "1a99e34d4e05a70aa2434b7c91f7fa253b580d96f864225a390c3ba9cbf9cee8";
 const STORED_SIGNING_PUBLIC: &str =
     "85156bee8660b273d70a2be1dbf8edaa44777d2bdb027915ffdd7b90e2ecff40";
 const STORED_RECEIVING_PUBLIC: &str =
