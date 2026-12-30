@@ -1504,6 +1504,24 @@ fn older_keys_by(storage: &Storage) -> Vec<String> {
     rows(storage, query)
 }
 
+/// Two devices of Ada see at the same moment that there is something to mend. Both are
+/// honest, so the second is told to look again, and then has nothing to do.
+#[test]
+fn of_two_devices_that_mend_at_once_one_is_out_of_date() {
+    let (_folder, storage) = only_a();
+    sam_spoils(&storage, Spoils::Older);
+    let look = || ada().looks(&storage).opened.mend(&mut rng()).unwrap();
+    let (first, second) = (look(), look());
+
+    storage.mend(&ada().caller(), &first).unwrap();
+    let before = all(&storage);
+    let refused = storage.mend(&ada().caller(), &second);
+
+    assert!(out_of_date(&refused.unwrap_err()));
+    assert!(all(&storage) == before);
+    assert!(!ada().mends(&storage));
+}
+
 #[test]
 fn each_member_sends_an_older_key_once() {
     let (_folder, storage) = only_a();
@@ -1518,7 +1536,7 @@ fn each_member_sends_an_older_key_once() {
     // Sam brought key 2, and sealed key 1 with it.
     assert_eq!(older_keys_by(&storage), [format!("1 2 {}", id(SAM))]);
     let answer = storage.mend(&sam, &with(1));
-    assert!(broken(&answer.unwrap_err()));
+    assert!(out_of_date(&answer.unwrap_err()));
 
     storage.mend(&ada, &with(1)).unwrap();
     let both = [id(ADA), id(SAM)].map(|by| format!("1 2 {by}"));
@@ -1528,7 +1546,7 @@ fn each_member_sends_an_older_key_once() {
     // The same again, for a device that did not get the answer, and another one.
     storage.mend(&ada, &with(1)).unwrap();
     let answer = storage.mend(&ada, &with(2));
-    assert!(broken(&answer.unwrap_err()));
+    assert!(out_of_date(&answer.unwrap_err()));
     assert!(all(&storage) == before);
 
     // Also after another key came, and who sent it is gone.

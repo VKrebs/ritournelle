@@ -150,8 +150,9 @@ impl Storage {
             return Ok(());
         }
         mended.check(&roster)?;
+        // Another device of this member was first, which is no fault of this one.
         if there.iter().any(Option::is_some) {
-            return Err(Denied::Broken);
+            return Err(Denied::OutOfDate);
         }
         for older in &mended.older {
             insert_older_key(&transaction, caller.household, caller.member, older)?;
