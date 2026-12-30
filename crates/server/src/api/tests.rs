@@ -3,7 +3,7 @@
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{LazyLock, mpsc};
 use std::task::{Context, Poll};
 use std::thread;
 use std::time::Duration;
@@ -27,6 +27,7 @@ use crate::devices::{
     self, A, ADA, B, BO, CLEO, DEE, Device, KIM, LINK, Look, NEW, OPEN, SAM, THEIRS, UNKNOWN, ada,
     alone, forge, id, keys_of, link_of, new_keys_of, sam,
 };
+use crate::storage::now;
 use crate::{log, web};
 
 /// Where the tests say who asks, as `household:member`.
@@ -44,6 +45,13 @@ fn by_header(_: &Storage, headers: &HeaderMap) -> Option<Caller> {
     })
 }
 
+/// One time for all servers of these tests: it stays the moment at which it was first
+/// asked for. Two servers are compared by all that they store.
+fn stopped() -> i64 {
+    static STOPPED: LazyLock<i64> = LazyLock::new(now);
+    *STOPPED
+}
+
 struct Server {
     router: Router,
     storage: Arc<Storage>,
@@ -52,7 +60,13 @@ struct Server {
 
 fn serve((folder, storage): (TempDir, Storage)) -> Server {
     let storage = Arc::new(storage);
-    let router = web::router_with(storage.clone(), |_| None, "https://example.org/", by_header);
+    let router = web::router_with(
+        storage.clone(),
+        |_| None,
+        "https://example.org/",
+        by_header,
+        stopped,
+    );
     Server {
         router,
         storage,
@@ -447,7 +461,7 @@ fn web_adds_no_address_beside_health_and_about() {
     for named in [
         r#".route("/api/health",get(health))"#,
         r#".route("/api/about",get(about_this_server))"#,
-        ".merge(api::routes(storage.clone(),identify))",
+        ".merge(api::routes(storage.clone(),identify,clock))",
         ".fallback(other)",
     ] {
         assert!(rest.contains(named), "{named}");
@@ -1180,7 +1194,7 @@ fn a_database_that_makes_wait_does_not_hold_up_other_requests() {
     for identify in [by_header_after_the_database as Identify, by_header] {
         let server = server();
         let storage = server.storage.clone();
-        let router = web::router_with(storage, |_| None, "https://example.org/", identify);
+        let router = web::router_with(storage, |_| None, "https://example.org/", identify, stopped);
 
         let busy = server.storage.hold_database();
         let member = router.clone();
@@ -1248,7 +1262,7 @@ async fn a_handler_that_crashes_is_answered_as_elsewhere() {
     let storage = server.storage.clone();
     let route = move |params: Result<RawPathParams, RawPathParamsRejection>,
                       request: axum::extract::Request| {
-        answer(storage.clone(), by_header, crash, params, request)
+        answer(storage.clone(), by_header, stopped, crash, params, request)
     };
     let router = log::requests(Router::new().route("/crash", get(route)));
 

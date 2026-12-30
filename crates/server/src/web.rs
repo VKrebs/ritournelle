@@ -25,7 +25,7 @@ use tokio::runtime::Builder;
 use tracing::{info, warn};
 
 use crate::api::{self, Identify};
-use crate::storage::{Storage, now};
+use crate::storage::{Clock, Storage, now};
 use crate::{log, protection};
 
 /// How long requests in progress may take once the server was asked to stop.
@@ -107,16 +107,22 @@ struct App {
 
 /// The router of the program, which accepts no caller yet.
 pub fn router(storage: Arc<Storage>, page: Page, source: &str) -> Router {
-    router_with(storage, page, source, api::nobody)
+    router_with(storage, page, source, api::nobody, now)
 }
 
-/// The same, with a way to say who asks.
-pub fn router_with(storage: Arc<Storage>, page: Page, source: &str, identify: Identify) -> Router {
+/// The same, with a way to say who asks, and a clock.
+pub fn router_with(
+    storage: Arc<Storage>,
+    page: Page,
+    source: &str,
+    identify: Identify,
+    clock: Clock,
+) -> Router {
     let about = about_answer(source).into();
     let routes = Router::new()
         .route("/api/health", get(health))
         .route("/api/about", get(about_this_server))
-        .merge(api::routes(storage.clone(), identify))
+        .merge(api::routes(storage.clone(), identify, clock))
         .fallback(other)
         .with_state(App {
             storage,

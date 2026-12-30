@@ -18,7 +18,7 @@ use serde_json::json;
 use tracing::error;
 
 use crate::storage::households::{self, Caller, Denied};
-use crate::storage::{Storage, now};
+use crate::storage::{Clock, Storage};
 use crate::web;
 
 /// Says who sends a request with these headers, or that nobody is signed in.
@@ -44,6 +44,8 @@ struct Asked {
     named: Id,
     headers: HeaderMap,
     body: Bytes,
+    /// When it came.
+    now: i64,
 }
 
 /// Answers one address. It may wait for the database.
@@ -82,6 +84,7 @@ pub const ADDRESSES: &[Address] = &[
 pub fn routes<S: Clone + Send + Sync + 'static>(
     storage: Arc<Storage>,
     identify: Identify,
+    clock: Clock,
 ) -> Router<S> {
     ADDRESSES
         .iter()
@@ -89,7 +92,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
             let (storage, handler) = (storage.clone(), address.handler);
             let route = move |params: Result<RawPathParams, RawPathParamsRejection>,
                               request: Request| {
-                answer(storage.clone(), identify, handler, params, request)
+                answer(storage.clone(), identify, clock, handler, params, request)
             };
             router.route(address.path, on(address.method, route))
         })
@@ -99,11 +102,12 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
 async fn answer(
     storage: Arc<Storage>,
     identify: Identify,
+    clock: Clock,
     handler: Handler,
     params: Result<RawPathParams, RawPathParamsRejection>,
     request: Request,
 ) -> Response {
-    let mut response = handle(storage, identify, handler, params, request)
+    let mut response = handle(storage, identify, clock, handler, params, request)
         .await
         .unwrap_or_else(Refused::answer);
     // What is said to one member is kept by nothing on the way.
@@ -116,6 +120,7 @@ async fn answer(
 async fn handle(
     storage: Arc<Storage>,
     identify: Identify,
+    clock: Clock,
     handler: Handler,
     params: Result<RawPathParams, RawPathParamsRejection>,
     request: Request,
@@ -135,6 +140,7 @@ async fn handle(
         named: named(params),
         headers,
         body,
+        now: clock(),
     };
     waiting(move || handler(&storage, &caller, &asked)).await?
 }
@@ -247,7 +253,7 @@ fn household(storage: &Storage, caller: &Caller, _: &Asked) -> Result<Response, 
 /// A signed change of the list of members, with what comes with it.
 fn change(storage: &Storage, caller: &Caller, asked: &Asked) -> Result<Response, Refused> {
     let submitted: Submitted = read(asked)?;
-    storage.change(caller, &submitted, now())?;
+    storage.change(caller, &submitted, asked.now)?;
     Ok(done())
 }
 

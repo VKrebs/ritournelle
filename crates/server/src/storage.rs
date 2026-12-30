@@ -327,7 +327,11 @@ fn beside(file: &Path, end: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// In whole seconds since 1970.
+/// Tells the time, in whole seconds since 1970. Tests have one of their own, so that
+/// what they compare does not depend on when it was made.
+pub type Clock = fn() -> i64;
+
+/// The clock of the machine.
 pub fn now() -> i64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.unwrap_or_default().as_secs() as i64
