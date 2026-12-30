@@ -552,9 +552,9 @@ fn insert_entry(
 }
 
 /// Makes `member` and `invitation` say what the list says, after any change of
-/// it. The locks of whoever goes, and their account with all that lets them in, go too. Of the open
-/// invitations in the list, only those that have not expired at `now` are there.
-/// Tells whether anything was deleted.
+/// it. The locks of whoever goes, and their account with all that lets them in, go
+/// with them. Of the open invitations in the list, only those that have not expired at
+/// `now` are there. Tells whether anything was deleted.
 fn follow(transaction: &Transaction<'_>, roster: &Roster, now: i64) -> rusqlite::Result<bool> {
     let household = roster.household();
     let mut open = roster.invitations();
