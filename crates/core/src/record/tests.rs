@@ -1404,11 +1404,20 @@ fn content_cut_or_made_up_is_left_out() {
     // As many parts as a number can say, and no parts.
     let many = vec![1, 0xff, 0xff, 0xff, 0xff, 0x0f];
     let all = cuts.chain([longer, many]).chain(random);
+    let read = |record: &SealedRecord| record.read(&home.roster, ring(2), Given::Together);
     for bytes in all.collect::<Vec<_>>() {
-        home.stores(sealed_bytes(&fill(&bytes)));
-        assert!(home.ignores(home.record_of(SAM)), "{} bytes", bytes.len());
-        assert_eq!(home.name_of(SAM), None);
+        let reading = read(&sealed_bytes(&fill(&bytes)));
+        assert!(reading.parts.is_empty(), "{} bytes", bytes.len());
+        assert!(reading.fault().is_some(), "{} bytes", bytes.len());
     }
+    // What is whole is taken, or the above would say nothing.
+    assert_eq!(read(&sealed_bytes(&fill(&parts))).parts.len(), 1);
+
+    // The same as a household shows it.
+    let cut = sealed_bytes(&fill(&parts[..parts.len() - 1]));
+    assert!(home.ignores(&cut));
+    home.stores(cut);
+    assert_eq!(home.name_of(SAM), None);
 }
 
 #[test]
