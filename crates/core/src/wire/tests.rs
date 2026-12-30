@@ -342,6 +342,10 @@ const PROOF: [u8; 32] = [9; 32];
 
 const PASSWORD_LOCK: [u8; 3] = [1, 1, 12];
 
+fn check_code_bytes() -> Vec<u8> {
+    [&[1][..], &text("ABCD-EFGH")].concat()
+}
+
 fn ask_work_bytes() -> Vec<u8> {
     [&[1][..], &text("léa")].concat()
 }
@@ -407,6 +411,10 @@ fn messages_for_signing_in_have_a_form_that_never_changes() {
     assert_eq!(password_lock.to_bytes(), PASSWORD_LOCK);
     assert_eq!(PasswordLock::from_bytes(&PASSWORD_LOCK), Ok(password_lock));
 
+    let check = CheckCode::from_bytes(&check_code_bytes()).unwrap();
+    assert_eq!(check.code, "ABCD-EFGH");
+    assert_eq!(check.to_bytes(), check_code_bytes());
+
     let (_, _, founding, _) = samples();
     let set_up = SetUp::from_bytes(&set_up_bytes()).unwrap();
     assert_eq!(set_up.code, "ABCD-EFGH");
@@ -435,6 +443,8 @@ fn a_message_for_sign_in_is_never_printed() {
     assert_eq!(format!("{sign_in:?}"), "SignIn");
     // It holds the setup code too.
     assert_eq!(format!("{set_up:#?}"), "SetUp");
+    let check = CheckCode::from_bytes(&check_code_bytes()).unwrap();
+    assert_eq!(format!("{check:?}"), "CheckCode");
 }
 
 #[test]
@@ -499,6 +509,7 @@ fn a_message_is_refused_in_any_other_form() {
     refuses::<SignedIn>(&signed_in_bytes());
     refuses::<SetUp>(&set_up_bytes());
     refuses::<PasswordLock>(&PASSWORD_LOCK);
+    refuses::<CheckCode>(&check_code_bytes());
     // A number written longer than needed.
     let longer = SealedRecord::from_bytes(&[1, 0, 0x82, 0, 3, 1, 8]);
     assert_eq!(longer, Err(Refused::Broken));

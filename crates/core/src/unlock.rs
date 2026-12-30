@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use zeroize::Zeroizing;
 
 use crate::Id;
+use crate::code;
 use crate::crypto::{self, Secret, Unreadable};
 use crate::keys::MemberSecret;
 use crate::names::{joins_or_shapes, misleads};
@@ -39,9 +40,6 @@ pub(crate) const CONTENT: usize = 16 + 16 + 32 + 32 + 4 + 32;
 
 /// The length of what `lock` gives.
 pub const LOCK: usize = crypto::sealed_length(CONTENT);
-
-/// The characters of a recovery code, 5 bits each: no I, L, O or U.
-const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// The characters that hold the 128 random bits, and 2 bits that are zero.
 const DATA: usize = 26;
@@ -388,59 +386,17 @@ impl RecoveryCode {
 /// 28 characters in 7 groups of 4. Wiping the text is up to the caller.
 impl fmt::Display for RecoveryCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (place, symbol) in symbols(&self.0).iter().enumerate() {
-            if place > 0 && place.is_multiple_of(4) {
-                f.write_str("-")?;
-            }
-            write!(f, "{}", char::from(ALPHABET[usize::from(*symbol)]))?;
-        }
-        Ok(())
+        code::write(symbols(&self.0).as_slice(), f)
     }
 }
 
 impl FromStr for RecoveryCode {
     type Err = NotARecoveryCode;
 
-    /// Letters of either case, with any spaces, line ends and dashes anywhere, as
-    /// pasted or changed by a keyboard. The letters
-    /// that a code never holds are read as the digits they look like: O as 0,
-    /// I and L as 1.
+    /// As `code::read` takes it, if the check fits. Wiping the text is up to the caller.
     fn from_str(text: &str) -> Result<Self, NotARecoveryCode> {
-        let mut typed = Zeroizing::new([0; SYMBOLS]);
-        let mut count = 0;
-        for character in text.chars().filter(|c| !separates(*c)) {
-            let place = typed.get_mut(count).ok_or(NotARecoveryCode)?;
-            *place = value(character)?;
-            count += 1;
-        }
-        if count != SYMBOLS {
-            return Err(NotARecoveryCode);
-        }
-        from_symbols(&typed)
+        from_symbols(&*code::read(text).ok_or(NotARecoveryCode)?)
     }
-}
-
-/// What may stand between the characters of a code: whitespace, a hyphen, one
-/// that does not break, an en or em dash, or a minus.
-fn separates(character: char) -> bool {
-    character.is_whitespace()
-        || matches!(
-            character,
-            '-' | '\u{2010}' | '\u{2011}' | '\u{2013}' | '\u{2014}' | '\u{2212}'
-        )
-}
-
-fn value(character: char) -> Result<u8, NotARecoveryCode> {
-    let character = match character.to_ascii_uppercase() {
-        'O' => '0',
-        'I' | 'L' => '1',
-        other => other,
-    };
-    (0..32)
-        .zip(ALPHABET)
-        .find(|(_, letter)| char::from(**letter) == character)
-        .map(|(value, _)| value)
-        .ok_or(NotARecoveryCode)
 }
 
 /// The value of each character of a code: the bits from the highest on, 5 at a

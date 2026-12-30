@@ -109,6 +109,13 @@ pub struct PasswordLock {
     pub lock: Vec<u8>,
 }
 
+/// Asks whether this is the setup code, before anyone fills in the rest.
+#[derive(Serialize, Deserialize)]
+pub struct CheckCode {
+    /// As it was typed.
+    pub code: String,
+}
+
 /// Everything that begins a household, with the account of its first manager. It is
 /// stored as a whole, or not at all. `device::set_up` makes it.
 #[derive(Serialize, Deserialize)]
@@ -129,11 +136,17 @@ pub struct SetUp {
     pub device: DeviceName,
 }
 
-// Both hold the proof of a password, and one the setup code. So nothing of them can
+// They hold the proof of a password, the setup code, or both. So nothing of them can
 // come into a log, not even by mistake.
 impl fmt::Debug for SignIn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("SignIn")
+    }
+}
+
+impl fmt::Debug for CheckCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CheckCode")
     }
 }
 
@@ -169,6 +182,7 @@ impl Message for SignIn {}
 impl Message for SignedIn {}
 impl Message for SetUp {}
 impl Message for PasswordLock {}
+impl Message for CheckCode {}
 
 /// What a device knows once it has checked everything.
 #[derive(Debug)]
