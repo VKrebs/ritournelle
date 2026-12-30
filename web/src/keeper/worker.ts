@@ -233,8 +233,9 @@ async function sendSetUp(ready: NonNullable<typeof founding>): Promise<void> {
     if (failure === "already_set_up") {
       return signInToOwn(ready, error);
     }
-    // Who has to wait hears nothing about what was sent before.
-    ready.sent = failure === "unreachable" || (failure === "wait" && sentBefore);
+    // Only a server without a household asks for its code. Any other refusal is about this message
+    // alone, and says nothing of what was sent before.
+    ready.sent = failure === "unreachable" || (failure !== "wrong_code" && sentBefore);
     throw error;
   }
 }

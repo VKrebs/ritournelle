@@ -934,11 +934,17 @@ test("what was sent to set up the server is not replaced before its fate is know
   });
   expect(await keeper.setUp()).toEqual(failed("unreachable"));
   expect(await keeper.prepare(input)).toEqual(failed("set_up_unknown"));
-  // A wait says nothing of what was sent before.
-  const wait = answerWith(429, "application/json", '{"error":"wait"}');
-  newServer.put(instead(to("POST", "/api/setup"), wait));
-  expect(await keeper.setUp()).toEqual({ failure: "wait", seconds: 30 });
-  expect(await keeper.prepare(input)).toEqual(failed("set_up_unknown"));
+  // Most refusals say nothing of what was sent before.
+  for (const [status, word, expected] of [
+    [429, "wait", { failure: "wait", seconds: 30 }],
+    [400, "bad_request", failed("failed")],
+    [403, "wrong_origin", failed("wrong_origin")],
+  ] as const) {
+    const answer = answerWith(status, "application/json", JSON.stringify({ error: word }));
+    newServer.put(instead(to("POST", "/api/setup"), answer));
+    expect(await keeper.setUp()).toEqual(expected);
+    expect(await keeper.prepare(input)).toEqual(failed("set_up_unknown"));
+  }
 
   newServer.put((_, forward) => forward());
   expect(seen(await keeper.setUp())).toEqual(home);
