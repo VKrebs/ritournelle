@@ -468,6 +468,7 @@ test("a password locks the keys again once the list has gone on", async ({
   context,
   server,
   stranger,
+  browser,
 }) => {
   const page = await openKeeper(context, server);
   let before: Answer | undefined;
@@ -485,19 +486,24 @@ test("a password locks the keys again once the list has gone on", async ({
   const broken = answerWith(503, "application/json", '{"error":"unavailable"}');
   server.put(instead(to("PUT", "/api/account/password-lock"), broken));
   expect(await keeper.signIn(userName, password)).toHaveProperty("name", home.name);
-  expect(locks()).toHaveLength(1);
+  // It is sent once they are in, and the next step waits for it.
+  await expect.poll(locks).toHaveLength(1);
   server.put((_, forward) => forward());
   expect(await keeper.signIn(userName, password)).toHaveProperty("name", home.name);
-  expect(locks()).toHaveLength(2);
+  await expect.poll(locks).toHaveLength(2);
   expect(await keeper.signIn(userName, password)).toHaveProperty("name", home.name);
+  expect(await keeper.open()).toHaveProperty("name", home.name);
   expect(locks()).toHaveLength(2);
 
   // From now on a new device is not shown the list from before either.
   server.put(instead(asksHousehold, before ?? null));
-  expect(await keeper.signIn(userName, password)).toEqual(failed("out_of_step"));
-  expect(await keeper.state()).toBe("signedOut");
+  const later = await newStranger(browser);
+  const next = keeperOf(await openKeeper(later, server));
+  expect(await next.signIn(userName, password)).toEqual(failed("out_of_step"));
+  expect(await next.state()).toBe("signedOut");
   // No session is left behind without keys.
-  expect(await stranger.cookies()).toEqual([]);
+  expect(await later.cookies()).toEqual([]);
+  await later.close();
 });
 
 test("a lock that does not open is no wrong password", async ({ server, stranger }) => {
