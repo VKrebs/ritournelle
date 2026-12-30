@@ -75,6 +75,10 @@ A text is in the [ICU message format](https://unicode-org.github.io/icu/userguid
 
 In `fr.json`, the space inside « » and before `:` is `\u00a0`, and before `;`, `!` and `?` it is `\u202f`, written like that so that it can be seen: a line does not break there, and the checks refuse an ordinary space.
 
+What the app says when something fails is in one table, `web/src/failures.ts`, with a text for each `Failure` of `web/src/keeper/messages.ts`. TypeScript refuses a failure without one.
+
+What people wrote themselves, such as the name of a household, is in no language file. Its element is marked with `data-written`, and a member's name with `data-member` too, which may be handwritten.
+
 The name of the product, "Ritournelle", is not translated: it is `productName` in `web/src/product.ts`.
 
 `useText()` gives a `Text`, not just a string. A component whose property people read or hear asks for that type, as in `label: Text`, so that a plain string cannot be passed to it. A component that looks the text up itself asks for its name, a `TextName`, as in `<Page title="today.title">`.
@@ -87,7 +91,7 @@ This part is for someone who speaks the language. You do not need to program or 
 
 What to expect:
 
-- There are about 50 short texts, some 250 words in all.
+- There are about 110 texts, most of them one sentence, some 1200 words in all.
 - Other people read your translation before it is accepted. They may ask for changes.
 - Only languages written from left to right can be added for now. The checks refuse a language written from right to left, such as Arabic or Hebrew: the screens cannot show it yet.
 
@@ -252,15 +256,17 @@ A building block used by several screens goes in `web/src/parts`: `Name.tsx`, wi
 
     import styles from "./Name.module.css";
 
-Then `className={styles.title}` uses the class `.title` of that file. A property that people read or hear is a `Text` or a `TextName`, as in [How to add a text](#how-to-add-a-text). `Page`, `Button`, `Link`, `StandaloneLink` and `Notice` are there already. A `Link` leads to an address of the app; a link that stands alone, not in a sentence, is a `StandaloneLink`, also to another site.
+Then `className={styles.title}` uses the class `.title` of that file. A property that people read or hear is a `Text` or a `TextName`, as in [How to add a text](#how-to-add-a-text). `Page`, `Button`, `Link`, `StandaloneLink`, `Notice`, `Offer` (a sentence with its button), `Form`, `Field` and `PasswordField` are there already. A `Link` leads to an address of the app; a link that stands alone, not in a sentence, is a `StandaloneLink`, also to another site.
 
 ## How to add a screen
 
 1. Add its title to the language files.
 2. Write `web/src/screens/Name.tsx`, which draws a `<Page title="…">`, with a module beside it only if it needs a look of its own.
-3. Add its address and title to `web/src/screen-list.ts`, with `area: true` to put it in the navigation, then its component to `web/src/screens.ts`.
+3. Add its address and title to `web/src/screen-list.ts`, with `area: true` to put it in the navigation, or `open: true` if people may see it who are not signed in, then its component to `web/src/screens.ts`.
 
 The look checks read that list, so the new screen is checked without anything else to do.
+
+The browser tests start signed in to a household that they share, through the `test` of `web/e2e/signed-in.ts`. A test that signs in or out, or changes what the server says, takes the one of `web/e2e/households.ts`, which has a server of its own. A test of a failure that no honest server gives puts its answers in the place of the keeper: `web/e2e/fake-keeper.ts`.
 
 ## The service worker
 
