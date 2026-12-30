@@ -58,6 +58,7 @@ test("only our server's own words sign a device out", async () => {
     ["the API of a proxy", json(401, '{"message":"Unauthorized"}'), "unreachable"],
     ["something that is no JSON", json(401, "not_signed_in"), "unreachable"],
     ["nothing", json(401, "null"), "unreachable"],
+    ["a word that is none", json(401, '{"error":["not_signed_in"]}'), "unreachable"],
     ["no answer", new TypeError("Failed to fetch"), "unreachable"],
     ["none in time", new DOMException("Too late.", "TimeoutError"), "unreachable"],
   ];
@@ -96,6 +97,9 @@ test("the server says how long to wait", async () => {
     [{}, 30],
     [{ "retry-after": "Wed, 30 Dec 2026 12:00:00 GMT" }, 30],
     [{ "retry-after": "-5" }, 30],
+    // Nobody is sent away for a year.
+    [{ "retry-after": "31536000" }, 30],
+    [{ "retry-after": "9".repeat(400) }, 30],
   ] as const) {
     answers(json(429, '{"error":"wait"}', after));
     const asks = askBytes("POST", "/api/session", new Uint8Array());
@@ -149,4 +153,54 @@ test("answers are read, and requests go only to our server as it wants them", as
     answers(json(200, JSON.stringify({ state })));
     assert.equal(await askState(), state);
   }
+});
+
+test("a server that says nothing is given up after a while", async (t) => {
+  const waits: number[] = [];
+  t.mock.method(AbortSignal, "timeout", (milliseconds: number) => {
+    waits.push(milliseconds);
+    return AbortSignal.abort(new DOMException("Too late.", "TimeoutError"));
+  });
+  // As a browser does: nothing comes until the signal does.
+  globalThis.fetch = (_, options) =>
+    new Promise((_, reject) => {
+      const { signal } = options as { signal: AbortSignal };
+      if (signal.aborted) {
+        reject(signal.reason);
+      }
+    });
+  assert.deepEqual(await failureOf(askBytes("GET", "/api/household")), ["unreachable", null]);
+  assert.deepEqual(await failureOf(tell("DELETE", "/api/session", undefined, 5_000)), [
+    "unreachable",
+    null,
+  ]);
+  assert.deepEqual(waits, [30_000, 5_000]);
+});
+
+test("an answer without an end is given up", async () => {
+  let [sent, ended] = [0, false];
+  // It does end, so that a failure of this test does not take all of the memory.
+  const endless = (type: string) =>
+    new Response(
+      new ReadableStream({
+        pull: (stream) => {
+          sent += 1024 * 1024;
+          stream.enqueue(new Uint8Array(1024 * 1024));
+          if (sent >= 64 * 1024 * 1024) {
+            stream.close();
+          }
+        },
+        cancel: () => {
+          ended = true;
+        },
+      }),
+      { headers: { "content-type": type } },
+    );
+  answers(endless("application/octet-stream"));
+  assert.deepEqual(await failureOf(askBytes("GET", "/api/household")), ["damaged", null]);
+  assert.ok(ended && sent < 40 * 1024 * 1024, `${sent}`);
+  [sent, ended] = [0, false];
+  answers(endless("application/json"));
+  assert.deepEqual(await failureOf(askState()), ["unreachable", null]);
+  assert.ok(ended);
 });

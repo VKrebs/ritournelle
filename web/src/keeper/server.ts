@@ -3,7 +3,14 @@
 import { Failed, type Failure } from "./messages.ts";
 
 /** Longer than this, and the server counts as not reached. A phone may be slow, but answers. */
-const patience = 30_000;
+export const patience = 30_000;
+
+/**
+ * No answer is longer, in bytes, or it could take all the memory of the device. The longest is the
+ * household with its whole list of members. A change of it takes up to 10 kB, and the server takes
+ * about 1,000 in a year: enough for some years at that limit, and for ever for a home.
+ */
+const longest = 32 * 1024 * 1024;
 
 /** The longest that the server lets someone wait: `PAUSE` in `crates/server/src/sign_in.rs`. */
 const longestWait = 30;
@@ -25,7 +32,12 @@ const meanings: Record<string, Failure> = {
 };
 
 /** An answer of the kind that is wanted, or why there is none. */
-async function ask(method: string, address: string, body?: Uint8Array): Promise<Response> {
+async function ask(
+  method: string,
+  address: string,
+  body?: Uint8Array,
+  within = patience,
+): Promise<Response> {
   const response = await fetch(address, {
     method,
     body: body as BodyInit | undefined,
@@ -34,7 +46,7 @@ async function ask(method: string, address: string, body?: Uint8Array): Promise<
     // Our server sends nobody elsewhere.
     redirect: "error",
     cache: "no-store",
-    signal: AbortSignal.timeout(patience),
+    signal: AbortSignal.timeout(within),
   }).catch(notReached);
   if (!response.ok) {
     throw await refusal(response);
@@ -53,7 +65,8 @@ async function refusal(response: Response): Promise<Failed> {
     typeof said === "object" &&
     said !== null &&
     Object.keys(said).join() === "error" &&
-    "error" in said;
+    "error" in said &&
+    typeof said.error === "string";
   if (!ours || response.status >= 500) {
     return new Failed("unreachable");
   }
@@ -62,18 +75,47 @@ async function refusal(response: Response): Promise<Failed> {
     return new Failed(failure);
   }
   const seconds = response.headers.get("retry-after") ?? "";
-  return new Failed(failure, /^\d+$/.test(seconds) ? Number(seconds) : longestWait);
+  return new Failed(
+    failure,
+    /^\d+$/.test(seconds) ? Math.min(Number(seconds), longestWait) : longestWait,
+  );
 }
 
 const isOfType = (response: Response, type: string) =>
   (response.headers.get("content-type") ?? "").split(";")[0]?.trim() === type;
+
+/** What an answer holds, or `null` if it is longer than any of ours. */
+async function content(response: Response): Promise<Uint8Array | null> {
+  const parts: Uint8Array[] = [];
+  let length = 0;
+  const reader = response.body?.getReader();
+  for (let part = await reader?.read(); part?.value !== undefined; part = await reader?.read()) {
+    length += part.value.length;
+    if (length > longest) {
+      await reader?.cancel();
+      return null;
+    }
+    parts.push(part.value);
+  }
+  const all = new Uint8Array(length);
+  let at = 0;
+  for (const part of parts) {
+    all.set(part, at);
+    at += part.length;
+  }
+  return all;
+}
 
 /** `undefined` for what is no JSON. */
 async function json(response: Response): Promise<unknown> {
   if (!isOfType(response, "application/json")) {
     return undefined;
   }
-  return response.json().catch(() => undefined);
+  try {
+    return JSON.parse(new TextDecoder().decode((await content(response)) ?? undefined));
+  } catch {
+    return undefined;
+  }
 }
 
 /** Asks for a message. */
@@ -86,12 +128,21 @@ export async function askBytes(
   if (!isOfType(response, "application/octet-stream")) {
     return notReached();
   }
-  return new Uint8Array(await response.arrayBuffer().catch(notReached));
+  const bytes = await content(response).catch(notReached);
+  if (bytes === null) {
+    throw new Failed("damaged");
+  }
+  return bytes;
 }
 
 /** Tells the server something that it answers with nothing but that it is done. */
-export async function tell(method: string, address: string, body?: Uint8Array): Promise<void> {
-  const { status } = await ask(method, address, body);
+export async function tell(
+  method: string,
+  address: string,
+  body?: Uint8Array,
+  within?: number,
+): Promise<void> {
+  const { status } = await ask(method, address, body, within);
   if (status !== 204) {
     notReached();
   }
