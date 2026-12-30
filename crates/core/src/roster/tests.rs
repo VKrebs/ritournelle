@@ -2,9 +2,10 @@
 
 use std::sync::LazyLock;
 
+use super::entry::{FORMAT, SECOND_PURPOSE, SIGN_PURPOSE};
 use super::*;
 use crate::crypto::test_random::NotRandom;
-use crate::crypto::{ReceivingPublic, Signing, SigningPublic};
+use crate::crypto::{ReceivingPublic, Signature, Signing, SigningPublic};
 use crate::keys::KeyRing;
 use rand_core::Rng;
 

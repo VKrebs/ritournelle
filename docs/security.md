@@ -117,7 +117,7 @@ They learn everything in the table of what the server knows, except network addr
 | They cannot | Because | Check |
 |---|---|---|
 | Read names, absences or settings | They are sealed with a key that the server never gets, and an absence does not show in the size | `no_name_is_ever_in_the_data_folder_or_the_log`, `records_of_the_same_step_have_the_same_size` |
-| Use an open invitation | The server has only a public key made from the link's secret | `Invite` in `roster.rs`, `nobody_joins_without_the_link` |
+| Use an open invitation | The server has only a public key made from the link's secret | `Invite` in `roster/entry.rs`, `nobody_joins_without_the_link` |
 | Find deleted locks in the data folder | What is deleted is overwritten in the files. If a backup is running just then, the server tries again every hour. A disk, or snapshots of it, may keep older versions | `a_cancelled_or_expired_link_leaves_no_lock_behind`, `what_could_not_be_cleared_is_cleared_later` |
 | Open a backup made with a passphrase, if they cannot guess it | It is encrypted in the age format, and each guess costs 128 MiB of memory | `a_protected_backup_shows_nothing_without_its_passphrase` |
 
@@ -219,7 +219,7 @@ Every sealed, locked or signed form, and every message about a household, begins
 
 | Stored form | Sealed or signed | Size | File |
 |---|---|---|---|
-| Change of the list of members | Signed by its author; joining and renewing keys need a second signature | Depends on the change | `roster.rs` |
+| Change of the list of members | Signed by its author; joining and renewing keys need a second signature | Depends on the change | `roster/entry.rs` |
 | Record of the household or of a member | Sealed; each part inside is signed by who wrote it | 8 to 32 KiB, in steps of 8 | `record.rs` |
 | Household key, locked for one member or link | Locked | 1169 bytes | `keys.rs` |
 | Older household key | Sealed with a later one | 73 bytes | `keys.rs` |

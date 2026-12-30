@@ -280,7 +280,7 @@ What a household writes is sealed on a member's device. The server keeps it with
 
 - **The signed list alone decides who may do what.** The tables `member` and `invitation` follow it and are never asked about a right.
 - **A change of the list is made in one place,** `Submitted::make` in `making.rs`, with the new household key, the locks and the record that it needs. The devices in the server's tests use it too.
-- **A change that closes something is never refused for a limit:** a removal, a cancelled invitation, a role taken away. `counted` in `roster.rs` says which changes are counted: renewals of keys for their author alone, so that nobody keeps another from shutting out a lost device, and the rest for the household.
+- **A change that closes something is never refused for a limit:** a removal, a cancelled invitation, a role taken away. `counted` in `roster/entry.rs` says which changes are counted: renewals of keys for their author alone, so that nobody keeps another from shutting out a lost device, and the rest for the household.
 - **An address for members stands in `ADDRESSES`** in `crates/server/src/api.rs`. Add its lines to `places` in `crates/server/src/api/tests.rs`: the isolation test then gives it every identifier of another household, in the path and in the body.
 - **A device uses nothing that the server gives before `Everything::open` has checked it.** What is wrong is refused or left out, even if the server accepted it.
 
