@@ -222,24 +222,7 @@ test("the password and the recovery code are in no request", async ({
   const secret = kept.subarray(kept.length - 100, kept.length - 68);
   const plain = recoveryCode.replaceAll("-", "");
   const texts = [password, "a wrong password, sent by mistake", recoveryCode, plain];
-  const secrets = [
-    secret,
-    readCode(plain),
-    ...texts.flatMap((text) =>
-      ["NFC", "NFD"].flatMap((form) => {
-        const written = text.normalize(form);
-        return [written, written.toLowerCase(), written.toUpperCase()].flatMap((text) => [
-          Buffer.from(text, "utf8"),
-          Buffer.from(text, "utf16le"),
-          Buffer.from(text, "utf16le").swap16(),
-          Buffer.from(encodeURIComponent(text)),
-          Buffer.from(new URLSearchParams({ "": text }).toString().slice(1)),
-          Buffer.from(JSON.stringify(text).slice(1, -1)),
-        ]);
-      }),
-    ),
-  ];
-  const needles = secrets.flatMap(written);
+  const needles = [...[secret, readCode(plain)].flatMap(written), ...secretsOf(texts)];
   const sent = newServer.asked.map(({ method, path, headers, body }) =>
     Buffer.concat([Buffer.from(`${method} ${path}\n${JSON.stringify(headers)}\n`), body]),
   );
@@ -251,6 +234,26 @@ test("the password and the recovery code are in no request", async ({
     expect(sent.filter((request) => request.includes(needle))).toEqual([]);
   }
 });
+
+/** These texts in every way in which something could have written them. */
+function secretsOf(texts: string[]): Buffer[] {
+  const spelled = texts.flatMap((text) =>
+    ["NFC", "NFD"].flatMap((form) => {
+      const written = text.normalize(form);
+      return [written, written.toLowerCase(), written.toUpperCase()];
+    }),
+  );
+  return spelled
+    .flatMap((text) => [
+      Buffer.from(text, "utf8"),
+      Buffer.from(text, "utf16le"),
+      Buffer.from(text, "utf16le").swap16(),
+      Buffer.from(encodeURIComponent(text)),
+      Buffer.from(new URLSearchParams({ "": text }).toString().slice(1)),
+      Buffer.from(JSON.stringify(text).slice(1, -1)),
+    ])
+    .flatMap(written);
+}
 
 /** The 16 bytes of a recovery code. */
 function readCode(code: string): Buffer {
@@ -854,4 +857,416 @@ test("a keeper whose files are not there says so, and tries again", async ({
   expect(await keeper.state()).toEqual(failed("not_loaded"));
   await page.unroute("**/worker-*.js");
   expect(await keeper.state()).toBe("signedIn");
+});
+
+/** Every wait of the worker is a hundred times shorter, so that a test sees its end. */
+const impatient = `
+  const whole = AbortSignal.timeout.bind(AbortSignal);
+  AbortSignal.timeout = (milliseconds) => whole(milliseconds / 100);`;
+
+/** Lets one request of a kind through to the server, but holds its answer until `release`. */
+function holdAnswer(server: Server, which: (asked: Asked) => boolean) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let reached = false;
+  server.put(async (asked, forward) => {
+    const answer = await forward();
+    if (which(asked) && !reached) {
+      reached = true;
+      await held;
+    }
+    return answer;
+  });
+  return { release, isReached: () => expect.poll(() => reached).toBe(true) };
+}
+
+const aMoment = () => new Promise((resolve) => setTimeout(resolve, 300));
+const count = (server: Server, call: string) => server.calls().filter((one) => one === call).length;
+
+test("nobody is said to be signed out while the browser keeps their keys", async ({
+  context,
+  server,
+}) => {
+  server.beforeWorker(
+    "IDBObjectStore.prototype.delete = () => { throw new DOMException('Refused.'); };",
+  );
+  const page = await openKeeper(context, server);
+  const keeper = keeperOf(page);
+  expect(await keeper.signOut()).toEqual(failed("not_deleted"));
+  // Their session is over all the same.
+  expect(await context.cookies()).toEqual([]);
+  expect(await keptBytes(page)).not.toBeNull();
+  expect(await keeper.state()).toBe("signedIn");
+  expect(await keeper.seemsSignedIn()).toBe(true);
+  expect(await keeper.open()).toEqual(failed("not_deleted"));
+  // And nobody else signs in over them.
+  expect(await keeper.signIn(userName, password)).toEqual(failed("not_deleted"));
+  expect(count(server, "POST /api/session")).toBe(0);
+});
+
+test("a storage that cannot be read is not an empty one", async ({ context, server }) => {
+  server.beforeWorker(
+    "IDBObjectStore.prototype.get = () => { throw new DOMException('Refused.'); };",
+  );
+  const keeper = keeperOf(await openKeeper(context, server));
+  expect(await keeper.open()).toEqual(failed("failed"));
+  // Someone may be signed in here, so signing out is what helps.
+  expect(await keeper.state()).toBe("signedIn");
+});
+
+test("what was sent to set up the server is not replaced before its fate is known", async ({
+  newServer,
+  stranger,
+}) => {
+  const { page, keeper } = await prepared(stranger, newServer);
+  const input = { ...lilas, code: await newServer.code() };
+  // As long as nothing was sent, someone can go back and change something.
+  expect(await keeper.prepare(input)).toHaveProperty("recoveryCode");
+  // A refusal says that the server did not take it.
+  const wrong = answerWith(403, "application/json", '{"error":"wrong_code"}');
+  newServer.put(instead(to("POST", "/api/setup"), wrong));
+  expect(await keeper.setUp()).toEqual(failed("wrong_code"));
+  expect(await keeper.prepare(input)).toHaveProperty("recoveryCode");
+
+  newServer.put(async (_, forward) => {
+    await forward();
+    return null;
+  });
+  expect(await keeper.setUp()).toEqual(failed("unreachable"));
+  expect(await keeper.prepare(input)).toEqual(failed("set_up_unknown"));
+  // A wait says nothing of what was sent before.
+  const wait = answerWith(429, "application/json", '{"error":"wait"}');
+  newServer.put(instead(to("POST", "/api/setup"), wait));
+  expect(await keeper.setUp()).toEqual({ failure: "wait", seconds: 30 });
+  expect(await keeper.prepare(input)).toEqual(failed("set_up_unknown"));
+
+  newServer.put((_, forward) => forward());
+  expect(seen(await keeper.setUp())).toEqual(home);
+  expect(await keptBytes(page)).not.toBeNull();
+});
+
+test("the second answer about a set-up that was sent before is told as it is", async ({
+  newServer,
+  stranger,
+}) => {
+  const { keeper } = await prepared(stranger, newServer);
+  const json = "application/json";
+  const taken = answerWith(409, json, '{"error":"already_set_up"}');
+  for (const [second, expected] of [
+    [answerWith(503, json, '{"error":"unavailable"}'), failed("unreachable")],
+    [answerWith(429, json, '{"error":"wait"}'), { failure: "wait", seconds: 30 }],
+  ] as const) {
+    newServer.put(async (asked, forward) => {
+      if (to("POST", "/api/setup")(asked)) {
+        return taken;
+      }
+      return to("POST", "/api/session")(asked) ? second : forward();
+    });
+    expect(await keeper.setUp()).toEqual(expected);
+    // It may be this very household.
+    expect(await keeper.prepare({ ...lilas, code: "" })).toEqual(failed("set_up_unknown"));
+  }
+  // The password opens nothing there: it is the household of someone else.
+  const wrong = answerWith(401, json, '{"error":"wrong_name_or_password"}');
+  newServer.put(async (asked) => (to("POST", "/api/setup")(asked) ? taken : wrong));
+  expect(await keeper.setUp()).toEqual(failed("already_set_up"));
+  expect(await keeper.prepare({ ...lilas, code: "" })).toHaveProperty("recoveryCode");
+});
+
+test("nobody waits for ever for the shared rules", async ({ context, server }) => {
+  server.beforeWorker(impatient);
+  const page = await context.newPage();
+  // Never answered.
+  await page.route("**/*.wasm", () => {});
+  await page.goto(`${server.url}/keeper-page/`);
+  const keeper = keeperOf(page);
+  expect(await keeper.open()).toEqual(failed("not_loaded"));
+  await page.unroute("**/*.wasm");
+  expect(seen(await keeper.open())).toEqual(home);
+});
+
+test("who is here, and signing out, do not wait for the shared rules", async ({
+  context,
+  server,
+}) => {
+  const page = await context.newPage();
+  await page.route("**/*.wasm", () => {});
+  await page.goto(`${server.url}/keeper-page/`);
+  const keeper = keeperOf(page);
+  // This one waits.
+  const opening = keeper.open();
+  expect(await keeper.state()).toBe("signedIn");
+  expect(await keeper.signOut()).toBeUndefined();
+  expect(await keeper.state()).toBe("signedOut");
+  await page.close();
+  await opening.catch(() => {});
+});
+
+test("nobody waits for ever for a worker that does not come", async ({ context, server }) => {
+  const page = await context.newPage();
+  await page.clock.install();
+  await page.route("**/worker-*.js", () => {});
+  await page.goto(`${server.url}/keeper-page/`);
+  const waits = keeperOf(page).state();
+  await aMoment();
+  await page.clock.fastForward(31_000);
+  expect(await waits).toEqual(failed("not_loaded"));
+});
+
+test("a tab that does not answer holds nobody up for ever", async ({ context, server }) => {
+  const silent = await openKeeper(context, server);
+  // As one that the system put to sleep in the middle of something.
+  await silent.evaluate(() => {
+    navigator.locks.request("ritournelle", () => new Promise(() => {}));
+  });
+  server.beforeWorker(impatient);
+  const page = await openKeeper(context, server);
+  const keeper = keeperOf(page);
+  expect(await keeper.state()).toBe("signedIn");
+  expect(await keeper.open()).toEqual(failed("other_tab"));
+  expect(await keeper.signIn(userName, password)).toEqual(failed("other_tab"));
+  expect(await keeper.signOut()).toBeUndefined();
+  expect(await keptBytes(page)).toBeNull();
+  expect(await keeper.state()).toEqual(failed("other_tab"));
+  await silent.close();
+  expect(await keeper.state()).toBe("signedOut");
+});
+
+test("a tab that wakes up after a sign-out does not bring the keys back", async ({
+  context,
+  server,
+}) => {
+  const [first, second] = [await openKeeper(context, server), await openKeeper(context, server)];
+  const answer = holdAnswer(server, asksHousehold);
+  const opening = keeperOf(first).open();
+  await answer.isReached();
+  // It waits a few seconds for the other tab, and no longer.
+  expect(await keeperOf(second).signOut()).toBeUndefined();
+  expect(await keptBytes(second)).toBeNull();
+  answer.release();
+  expect(await opening).toEqual(failed("signed_out"));
+  expect(await keptBytes(second)).toBeNull();
+  expect(await keeperOf(first).state()).toBe("signedOut");
+  expect(await keeperOf(first).seemsSignedIn()).toBe(false);
+});
+
+test("a sign-out ends what another tab has begun, also a sign-in or a set-up", async ({
+  server,
+  newServer,
+  stranger,
+}) => {
+  const [first, second] = [await openKeeper(stranger, server), await openKeeper(stranger, server)];
+  let answer = holdAnswer(server, asksHousehold);
+  const entering = keeperOf(first).signIn(userName, password);
+  await answer.isReached();
+  expect(await keeperOf(second).signOut()).toBeUndefined();
+  answer.release();
+  // The session was not refused by the browser: someone ended it.
+  expect(await entering).toEqual(failed("signed_out"));
+  expect(await keptBytes(second)).toBeNull();
+  expect(await stranger.cookies()).toEqual([]);
+
+  const { page, keeper } = await prepared(stranger, newServer);
+  const other = await openKeeper(stranger, newServer);
+  answer = holdAnswer(newServer, to("POST", "/api/setup"));
+  const founding = keeper.setUp();
+  await answer.isReached();
+  expect(await keeperOf(other).signOut()).toBeUndefined();
+  answer.release();
+  expect(await founding).toEqual(failed("signed_out"));
+  expect(await keptBytes(page)).toBeNull();
+  expect(await stranger.cookies()).toEqual([]);
+  // The household is there, and sent again it lets its founder in.
+  expect(seen(await keeper.setUp())).toEqual(home);
+});
+
+test("signing out waits for what another tab has begun", async ({ context, server }) => {
+  const [first, second] = [await openKeeper(context, server), await openKeeper(context, server)];
+  const answer = holdAnswer(server, asksHousehold);
+  const opening = keeperOf(first).open();
+  await answer.isReached();
+  const leaving = keeperOf(second).signOut();
+  await aMoment();
+  expect(count(server, "DELETE /api/session")).toBe(0);
+  answer.release();
+  expect(seen(await opening)).toEqual(home);
+  expect(await leaving).toBeUndefined();
+  expect(await keptBytes(second)).toBeNull();
+});
+
+test("signing in waits for what another tab has begun", async ({ context, server }) => {
+  const [first, second] = [await openKeeper(context, server), await openKeeper(context, server)];
+  const earlier = (await context.cookies())[0]?.value;
+  const answer = holdAnswer(server, asksHousehold);
+  const opening = keeperOf(first).open();
+  await answer.isReached();
+  const entering = keeperOf(second).signIn(userName, password);
+  // Longer than the work of the password takes.
+  await expect.poll(() => count(server, "POST /api/session/work")).toBe(1);
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  expect(count(server, "DELETE /api/session")).toBe(0);
+  answer.release();
+  expect(seen(await opening)).toEqual(home);
+  expect(seen(await entering)).toEqual(home);
+  expect((await context.cookies())[0]?.value).not.toBe(earlier);
+  expect(seen(await keeperOf(first).open())).toEqual(home);
+});
+
+test("setting up waits for what another tab has begun", async ({ newServer, stranger }) => {
+  const { page, keeper } = await prepared(stranger, newServer);
+  // The keys of a household that this server had before, in another tab.
+  const other = await openKeeper(stranger, newServer);
+  await keeperOf(other).open();
+  await changeKept(other, [1, 2, 3]);
+  const answer = holdAnswer(newServer, asksHousehold);
+  const opening = keeperOf(other).open();
+  await answer.isReached();
+  const founding = keeper.setUp();
+  await aMoment();
+  expect(count(newServer, "POST /api/setup")).toBe(0);
+  answer.release();
+  // The late answer takes away those keys, and not the new ones.
+  expect(await opening).toEqual(failed("signed_out"));
+  expect(seen(await founding)).toEqual(home);
+  expect(await keptBytes(page)).not.toBeNull();
+  expect(await keeper.state()).toBe("signedIn");
+});
+
+test("who asks while another tab signs in hears how that ended", async ({ server, stranger }) => {
+  const [first, second] = [await openKeeper(stranger, server), await openKeeper(stranger, server)];
+  const answer = holdAnswer(server, asksHousehold);
+  const entering = keeperOf(first).signIn(userName, password);
+  await answer.isReached();
+  const state = keeperOf(second).state();
+  await aMoment();
+  answer.release();
+  expect(seen(await entering)).toEqual(home);
+  expect(await state).toBe("signedIn");
+});
+
+test("what a device knew of the list outlives a sign-out", async ({ context, server }) => {
+  const page = await openKeeper(context, server);
+  const keeper = keeperOf(page);
+  let older: Answer | undefined;
+  server.put(async (asked, forward) => {
+    const answer = await forward();
+    older ??= asksHousehold(asked) ? answer : undefined;
+    return answer;
+  });
+  await keeper.open();
+  await addMember(page, "Hugo");
+  await keeper.open();
+  expect(await keeper.signOut()).toBeUndefined();
+
+  // The locked keys do not know of Hugo, but this device does.
+  server.put(instead(asksHousehold, older ?? null));
+  for (let times = 0; times < 2; times += 1) {
+    expect(await keeper.signIn(userName, password)).toEqual(failed("out_of_step"));
+    expect(await keptBytes(page)).toBeNull();
+    expect(await context.cookies()).toEqual([]);
+  }
+  // Someone knows that a backup was restored, and from now on this is what the device knows.
+  const accepted = await keeper.signIn(userName, password, { acceptOlder: true });
+  expect(seen(accepted)).toEqual(home);
+  expect(seen(await keeper.open())).toEqual(home);
+  await keeper.signOut();
+  expect(seen(await keeper.signIn(userName, password))).toEqual(home);
+});
+
+test("locking the keys again holds up nobody", async ({ context, server, stranger }) => {
+  await addMember(await openKeeper(context, server), "Hugo");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  server.put(async (asked, forward) => {
+    if (asked.method === "PUT") {
+      await held;
+    }
+    return forward();
+  });
+  const keeper = keeperOf(await openKeeper(stranger, server));
+  expect(await keeper.signIn(userName, password)).toHaveProperty("name", home.name);
+  await expect.poll(() => count(server, "PUT /api/account/password-lock")).toBe(1);
+  // Its answer could bring back a cookie, so whatever comes next waits for it.
+  const opening = keeper.open();
+  await aMoment();
+  expect(count(server, "GET /api/household")).toBe(2);
+  release();
+  expect(await opening).toHaveProperty("name", home.name);
+});
+
+test("no session is left behind if the household cannot be had", async ({ server, stranger }) => {
+  const page = await openKeeper(stranger, server);
+  const broken = answerWith(503, "application/json", '{"error":"unavailable"}');
+  server.put(instead(asksHousehold, broken));
+  expect(await keeperOf(page).signIn(userName, password)).toEqual(failed("unreachable"));
+  expect(await stranger.cookies()).toEqual([]);
+  expect(await keptBytes(page)).toBeNull();
+});
+
+test("the browser keeps neither the password nor the recovery code", async ({
+  newServer,
+  stranger,
+}) => {
+  const page = await openKeeper(stranger, newServer);
+  const keeper = keeperOf(page);
+  const { recoveryCode } = (await keeper.prepare({
+    ...lilas,
+    code: await newServer.code(),
+  })) as { recoveryCode: string };
+  expect(seen(await keeper.setUp())).toEqual(home);
+  await keeper.signIn(userName, password);
+
+  const kept = Buffer.from(
+    await page.evaluate(async () => {
+      const parts: Uint8Array[] = [];
+      const text = new TextEncoder();
+      const add = (value: unknown) => {
+        if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+          parts.push(new Uint8Array(value instanceof ArrayBuffer ? value : value.buffer));
+        } else {
+          parts.push(text.encode(JSON.stringify(value) ?? ""));
+        }
+      };
+      add(document.cookie);
+      add({ ...localStorage });
+      add({ ...sessionStorage });
+      const request = <T>(asked: IDBRequest<T>) =>
+        new Promise<T>((resolve, reject) => {
+          asked.onsuccess = () => resolve(asked.result);
+          asked.onerror = () => reject(asked.error);
+        });
+      for (const { name } of await indexedDB.databases()) {
+        const database = await request(indexedDB.open(name ?? ""));
+        for (const store of database.objectStoreNames) {
+          const objects = database.transaction(store).objectStore(store);
+          const [keys, values] = [objects.getAllKeys(), objects.getAll()];
+          for (const value of [await request(keys), await request(values)].flat()) {
+            add(value);
+          }
+        }
+        database.close();
+      }
+      for (const name of await caches.keys()) {
+        const cache = await caches.open(name);
+        for (const one of await cache.keys()) {
+          add(one.url);
+          add(await (await cache.match(one))?.arrayBuffer());
+        }
+      }
+      const all = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
+      let at = 0;
+      for (const part of parts) {
+        all.set(part, at);
+        at += part.length;
+      }
+      return [...all];
+    }),
+  );
+  // The search does find what is there: the mark, and the keys.
+  expect(kept.includes(Buffer.from("ritournelle.signedIn"))).toBe(true);
+  expect(kept.includes(Buffer.from((await keptBytes(page)) ?? []))).toBe(true);
+  for (const needle of secretsOf([password, recoveryCode, recoveryCode.replaceAll("-", "")])) {
+    expect(kept.includes(needle)).toBe(false);
+  }
+  expect(kept.includes(readCode(recoveryCode.replaceAll("-", "")))).toBe(false);
 });

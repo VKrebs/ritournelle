@@ -31,6 +31,9 @@ export {
 
 type Waiting = { resolve(result: unknown): void; reject(failed: Failed): void };
 
+/** How long the browser may take to begin the worker, as for any other file. */
+const patience = 30_000;
+
 type Helper = {
   ask(step: keyof Steps, input?: unknown): Promise<unknown>;
   /** Settles once the worker has all of its files, or did not get them. */
@@ -65,6 +68,7 @@ function begin(): Helper {
 
   /** Nothing comes from this worker any more. The next step begins another. */
   const end = (failure: Failure) => {
+    window.clearTimeout(late);
     if (helper === mine) {
       helper = undefined;
     }
@@ -76,6 +80,7 @@ function begin(): Helper {
     }
     waiting.clear();
   };
+  const late = window.setTimeout(() => end("not_loaded"), patience);
 
   const settle = (id: number) => {
     const one = waiting.get(id);
@@ -87,13 +92,18 @@ function begin(): Helper {
     switch (data.kind) {
       case "begun":
         begun = true;
+        window.clearTimeout(late);
         // The worker holds this lock as long as it runs. So we get it when the worker is gone,
         // which nothing else says if the browser ended it.
-        navigator.locks.request(name, { signal: over.signal }, () => end("failed")).catch(() => {});
+        navigator.locks
+          ?.request(name, { signal: over.signal }, () => end("failed"))
+          .catch(() => {});
         break;
       case "loaded":
-        begun = true;
         setLoaded();
+        break;
+      case "here":
+        setMark(data.signedIn);
         break;
       case "done":
         settle(data.id)?.resolve(data.result);
@@ -127,16 +137,10 @@ const ask = <Step extends keyof Steps>(step: Step, input?: Parameters<Steps[Step
 
 /** The name of the mark in `device.ts` that someone is signed in here. */
 const mark = "signedIn";
+/** Only for what a worker says, of this tab or another: only they know. */
 const setMark = (signedIn: boolean) => keep(mark, signedIn ? "yes" : null);
 
 const readers = new Set<() => void>();
-
-/** After a step that shows the household, someone is signed in. */
-async function shows(asks: Promise<Household>): Promise<Household> {
-  const household = await asks;
-  setMark(true);
-  return household;
-}
 
 /** Hears from the workers of every tab, also from its own. */
 function followTabs(): void {
@@ -162,30 +166,41 @@ export const keeper = {
    */
   seemsSignedIn: (): boolean => kept(mark) !== null,
 
-  /** Who is here. It fails only if nobody is signed in and the server does not answer. */
-  async state(): Promise<State> {
-    const state = await ask("state");
-    setMark(state === "signedIn");
-    return state;
-  },
+  /**
+   * Who is here. If nobody is signed in, it fails when the server does not answer, or another tab.
+   */
+  state: (): Promise<State> => ask("state"),
 
   /** Whether this is the setup code. A household that is prepared takes it for its own. */
   checkCode: (code: string): Promise<void> => ask("checkCode", code),
 
-  /** Makes a household that no server knows yet. It takes as long as a password does. */
+  /**
+   * Makes a household that no server knows yet. It takes as long as a password does. What was made
+   * before goes, unless the server may have it: then it fails with `set_up_unknown`.
+   */
   prepare: (input: SetUpInput): Promise<{ recoveryCode: string }> => ask("prepare", input),
 
   /** Sets up the server with what was prepared. After a failure, ask again: it sends the same. */
-  setUp: (): Promise<Household> => shows(ask("setUp")),
+  setUp: (): Promise<Household> => ask("setUp"),
 
-  /** Signs in. Whoever was signed in on this browser is signed out first. */
-  signIn: (userName: string, password: string): Promise<Household> =>
-    shows(ask("signIn", { userName, password })),
+  /**
+   * Signs in. Whoever was signed in on this browser is signed out first. If the server lacks changes
+   * that this device has seen, it fails with `out_of_step`. Only for a person who knows that a
+   * backup was restored, `acceptOlder` goes on all the same.
+   */
+  signIn: (
+    userName: string,
+    password: string,
+    { acceptOlder = false }: { acceptOlder?: boolean } = {},
+  ): Promise<Household> => ask("signIn", { userName, password, acceptOlder }),
 
   /** The household of whoever is signed in, as the server has it now. */
-  open: (): Promise<Household> => shows(ask("open")),
+  open: (): Promise<Household> => ask("open"),
 
-  /** Removes the keys from this device. It does so too if it fails with `session_left`. */
+  /**
+   * Removes the keys from this device, also if another tab does not answer. It does so too if it
+   * fails with `session_left`, but perhaps not with `not_deleted`.
+   */
   signOut: (): Promise<void> => ask("signOut"),
 
   /**

@@ -5,7 +5,9 @@
  * Why something was not done, with what it means for the person, and what helps.
  *
  * None of them takes the keys from the device but `signed_out`. So whoever cannot open their
- * household can always try again, or sign out and in again.
+ * household can always try again, or sign out and in again. That does not help after
+ * `out_of_step`, as the device remembers how far it knew the household (`acceptOlder` does), nor
+ * after `other_household`: then this server does not have the household of this device.
  */
 export const failures = [
   // What someone typed.
@@ -27,17 +29,21 @@ export const failures = [
   // Where someone stands.
   /** Nobody is signed in here: never, not any more, or since the session ended. Sign in. */
   "signed_out",
-  /** This server has a household already, and it is not the one just made. Sign in to it. */
+  /** This server has a household by now. After `setUp`, it is not the one that was sent: the
+   *  password that was chosen does not open it. Sign in, or ask whoever set it up. */
   "already_set_up",
-  /** Nothing is ready to be set up, as the worker stopped since. If `state` says that someone is
-   *  signed in, the household is there already. If not, prepare it again: that gives another
-   *  recovery code. */
+  /** Nothing is ready to be set up, as the worker stopped since. Only if `state` is `new`, prepare
+   *  it again, which gives another recovery code. Otherwise the server took what was sent: sign in
+   *  with the password that was chosen. The recovery code that was written down is the right one. */
   "not_prepared",
+  /** The server may have taken the household that was sent before, so nothing else is prepared in
+   *  its place. Send it again first, with `setUp`. */
+  "set_up_unknown",
   /** This device has forgotten everything, as asked. But the server was not reached, so it counts
    *  the session until someone signs in here again, or 90 days are over. */
   "session_left",
-  /** The person signed out, but the browser did not delete the keys. Clear the data of this site
-   *  in its settings. */
+  /** The session is over, but the browser did not delete the keys, or does not say whether it did.
+   *  Clear the data of this site in its settings. Nobody else can sign in here before. */
   "not_deleted",
 
   // The way to the server.
@@ -55,10 +61,12 @@ export const failures = [
   "wrong_origin",
 
   // What the server gave. Nothing of it is shown, and nothing on the device is changed.
-  /** The household of the server is not the one that this device knows. */
+  /** The household of the server is not the one that this device knows. The server was set up anew,
+   *  or it is dishonest. */
   "other_household",
   /** The server lacks changes that this device has seen. A backup was restored, or the server is
-   *  dishonest: the two look the same. */
+   *  dishonest: the two look the same. Whoever knows that it was a backup can sign out, and in
+   *  again with `acceptOlder`. */
   "out_of_step",
   /** The password was right, but the member's keys do not open with it: the server's copy is
    *  damaged, or it is dishonest. */
@@ -79,6 +87,8 @@ export const failures = [
   "too_little_memory",
   /** A part of the app could not be loaded. Load the page again. */
   "not_loaded",
+  /** Another tab of the app holds things up and does not answer. Close it, and try again. */
+  "other_tab",
   /** Something went wrong here that has no other name, or the worker stopped, which too little
    *  memory can cause. Try again. */
   "failed",
@@ -109,7 +119,10 @@ export function isFailure(word: unknown): word is Failure {
   return failures.some((failure) => failure === word);
 }
 
-/** `new`: this server has no household yet. */
+/**
+ * `new`: this server has no household yet. `signedIn` is also said if the browser does not let its
+ * storage be read: keys may be in it. Then `open` fails, and signing out is what helps.
+ */
 export type State = "new" | "signedOut" | "signedIn";
 
 /**
@@ -182,7 +195,7 @@ export type Steps = {
   checkCode(code: string): Promise<void>;
   prepare(input: SetUpInput): Promise<{ recoveryCode: string }>;
   setUp(): Promise<Household>;
-  signIn(input: { userName: string; password: string }): Promise<Household>;
+  signIn(input: { userName: string; password: string; acceptOlder: boolean }): Promise<Household>;
   open(): Promise<Household>;
   signOut(): Promise<void>;
 };
@@ -194,6 +207,8 @@ export type Told =
   | { kind: "begun" }
   /** It has all the files that it needs, or could not get them. */
   | { kind: "loaded" }
+  /** Whether someone is signed in here, whenever the worker learns it. */
+  | { kind: "here"; signedIn: boolean }
   | { kind: "done"; id: number; result: unknown }
   | { kind: "failed"; id: number; failure: Failure; seconds: number | null }
   /**

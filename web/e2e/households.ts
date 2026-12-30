@@ -274,7 +274,8 @@ export function keeperOf(page: Page) {
     checkCode: (code: string) => ask<undefined>("checkCode", code),
     prepare: (input: SetUpInput) => ask<{ recoveryCode: string }>("prepare", input),
     setUp: () => ask<Household>("setUp"),
-    signIn: (userName: string, password: string) => ask<Household>("signIn", userName, password),
+    signIn: (userName: string, password: string, options?: { acceptOlder: boolean }) =>
+      ask<Household>("signIn", userName, password, options),
     open: () => ask<Household>("open"),
     signOut: () => ask<undefined>("signOut"),
   };

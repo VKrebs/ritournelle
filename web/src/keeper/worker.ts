@@ -4,7 +4,7 @@
 //
 // It does one thing at a time. Whatever changes who is signed in, or what is kept, also waits for
 // the other tabs: so nothing newer is written over, and no late answer of the server brings back
-// the cookie of an earlier session.
+// the cookie of an earlier session. But nothing waits for ever, and signing out hardly at all.
 import { type Core, loadCore } from "../core.ts";
 import { deviceName } from "./device-name.ts";
 import { settledPassword, settledUserName } from "./form.ts";
@@ -21,39 +21,54 @@ import {
   type Told,
   type UnreadReason,
 } from "./messages.ts";
-import { askBytes, askState, tell } from "./server.ts";
+import { askBytes, askState, patience, tell } from "./server.ts";
 import * as store from "./store.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
+type Founding = InstanceType<Core["Founding"]>;
+type Attempt = InstanceType<Core["Attempt"]>;
+
 /** A household that is ready to be set up. */
 let founding:
   | {
-      made: InstanceType<Core["Founding"]>;
+      made: Founding;
       code: string;
-      /** Whether the server has taken it. */
-      taken: boolean;
+      /** Whether it was sent, and the server did not say that it is not there. */
+      sent: boolean;
+      /** Whether this device keeps its keys, as the server said that it is there. */
+      kept: boolean;
     }
   | undefined;
+
+/** The most that a step waits for the other tabs: a little more than the longest of theirs. */
+const longestStep = 4 * patience + 10_000;
+/** The same for signing out, which goes on then all the same. */
+const soon = 3_000;
+/** How long it may take to end a session that is of no use, after a failure. */
+const tidying = 5_000;
 
 const device = deviceName(navigator.userAgent);
 const tabs = new BroadcastChannel(channelName);
 tabs.onmessage = ({ data }: MessageEvent<Change>) => {
   if (data === "signedOut") {
-    store.trustStorage();
+    store.signedOutElsewhere();
   }
 };
 
 const steps: Steps = {
   async state() {
-    // What this device keeps says who is signed in here, whether or not the server answers.
-    if ((await store.read()) !== null) {
+    // Without waiting for anyone, if there is no doubt.
+    if (await hasKeys()) {
+      here(true);
       return "signedIn";
     }
     return alone(async () => {
-      if ((await store.read()) !== null) {
+      if (await hasKeys()) {
+        here(true);
         return "signedIn";
       }
+      here(false);
       // A session without the keys is of no use: the password brings both.
       return (await askState()) === "new" ? "new" : "signedOut";
     });
@@ -69,10 +84,13 @@ const steps: Steps = {
 
   async prepare({ code, householdName, timeZone, firstDay, name, userName, password }) {
     const core = await rules();
+    if (founding?.sent) {
+      throw new Failed("set_up_unknown");
+    }
     const [user, secret] = [settledUserName(userName), settledPassword(password)];
     const made = new core.Founding(householdName, timeZone, firstDay, name, user, secret);
     founding?.made.free();
-    founding = { made, code, taken: false };
+    founding = { made, code, sent: false, kept: false };
     return { recoveryCode: made.recovery_code() };
   },
 
@@ -83,19 +101,24 @@ const steps: Steps = {
       throw new Failed("not_prepared");
     }
     return alone(async () => {
-      if (!ready.taken) {
-        await sendSetUp(ready.made, ready.code);
-        ready.taken = true;
+      if (!ready.kept) {
+        const since = await leave();
+        await sendSetUp(ready);
         // Without waiting for what the server gives: this device made all of it.
-        await store.write(ready.made.kept());
+        await keep(core, ready.made.kept(), since).catch(async (error: unknown) => {
+          await endSession(tidying).catch(() => {});
+          throw error;
+        });
+        ready.kept = true;
         tabs.postMessage("signedIn" satisfies Change);
       }
-      const household = await openKept(core).catch((error: unknown) => {
-        if (failureOf(error) === "signed_out") {
+      const household = await openKept(core, cookieRefused).catch((error: unknown) => {
+        const failure = failureOf(error);
+        if (failure === "signed_out" || failure === "cookie_refused") {
           // Then it is sent again, which gives another session.
-          ready.taken = false;
+          ready.kept = false;
         }
-        throw cookieRefused(error);
+        throw error;
       });
       ready.made.free();
       founding = undefined;
@@ -103,16 +126,24 @@ const steps: Steps = {
     });
   },
 
-  async signIn({ userName, password }) {
+  async signIn({ userName, password, acceptOlder }) {
     const core = await rules();
     const user = settledUserName(userName);
     const work = await askBytes("POST", "/api/session/work", core.ask_work(user));
     const attempt = new core.Attempt(user, settledPassword(password), work);
-    try {
-      return await alone(() => signInWith(core, attempt));
-    } finally {
-      attempt.free();
-    }
+    return new Promise((resolve, reject) => {
+      alone(async () => {
+        const { household, lock } = await signInWith(core, attempt, acceptOlder);
+        // The person is in. The other steps wait for the rest, as its answer could bring back a
+        // cookie.
+        resolve(household);
+        if (lock !== undefined) {
+          await tell("PUT", "/api/account/password-lock", lock).catch(() => {});
+        }
+      })
+        .catch(reject)
+        .finally(() => attempt.free());
+    });
   },
 
   async open() {
@@ -121,21 +152,42 @@ const steps: Steps = {
   },
 
   async signOut() {
-    await alone(async () => {
-      // The person wants the keys gone from this device, whether or not the server hears it.
+    const leaves = async () => {
+      // First, as the person wants the keys gone from this device, whether or not the server
+      // hears it.
+      const left = await forget().then(
+        () => null,
+        (error: unknown) => failed(error),
+      );
       const ended = await endSession().then(
         () => true,
         () => false,
       );
-      if (!(await forget())) {
-        throw new Failed("not_deleted");
+      if (left !== null) {
+        throw left;
       }
       if (!ended) {
         throw new Failed("session_left");
       }
+    };
+    await alone(leaves, soon).catch((error: unknown) => {
+      if (failureOf(error) !== "other_tab") {
+        throw error;
+      }
+      // What that tab does later cannot bring the keys back: see `store.write`.
+      return leaves();
     });
   },
 };
+
+/** Whether someone is signed in here: what this device keeps says so, not the server. */
+async function hasKeys(): Promise<boolean> {
+  // Of a storage that cannot be read, nobody may say that no keys are in it.
+  return store.read().then(
+    ({ kept }) => kept !== null,
+    () => true,
+  );
+}
 
 /** The shared rules, for a page that may use them: only one that nobody on the way can change. */
 async function rules(): Promise<Core> {
@@ -147,75 +199,123 @@ async function rules(): Promise<Core> {
   });
 }
 
-/** Runs this while no other tab does the same. */
-async function alone<T>(run: () => Promise<T>): Promise<T> {
+/**
+ * Runs this while no other tab does the same. If that takes too long, as a tab was put to sleep in
+ * the middle of something, it is not run.
+ */
+async function alone<T>(run: () => Promise<T>, within = longestStep): Promise<T> {
   // Without HTTPS there are no locks, but nobody can sign in then.
-  return navigator.locks === undefined ? run() : navigator.locks.request("ritournelle", run);
+  if (navigator.locks === undefined) {
+    return run();
+  }
+  let begun = false;
+  const signal = AbortSignal.timeout(within);
+  const running = navigator.locks.request("ritournelle", { signal }, () => {
+    begun = true;
+    return run();
+  });
+  return running.catch((error: unknown) => {
+    throw begun ? error : new Failed("other_tab");
+  });
 }
 
-/** Sends the same bytes each time, so that the server knows them if its answer was lost. */
-async function sendSetUp(made: InstanceType<Core["Founding"]>, code: string): Promise<void> {
+/**
+ * Sends a household, the same bytes each time, so that the server knows them if its answer was
+ * lost. From then on it is the only one, until the server says that it did not take it.
+ */
+async function sendSetUp(ready: NonNullable<typeof founding>): Promise<void> {
+  const sentBefore = ready.sent;
+  ready.sent = true;
   try {
-    await tell("POST", "/api/setup", made.message(code, device));
+    await tell("POST", "/api/setup", ready.made.message(ready.code, device));
   } catch (error) {
-    if (failureOf(error) !== "already_set_up") {
-      throw error;
+    const failure = failureOf(error);
+    if (failure === "already_set_up") {
+      return signInToOwn(ready, error);
     }
-    // Perhaps by this very household, if the server started again before we heard its answer: it
-    // has no setup code any more, but then it knows the password.
-    try {
-      await askBytes("POST", "/api/session", made.sign_in(device));
-    } catch (second) {
-      throw failureOf(second) === "wrong" ? error : second;
-    }
+    // Who has to wait hears nothing about what was sent before.
+    ready.sent = failure === "unreachable" || (failure === "wait" && sentBefore);
+    throw error;
   }
 }
 
-async function signInWith(core: Core, attempt: InstanceType<Core["Attempt"]>): Promise<Household> {
+/**
+ * The server is set up already, perhaps with this very household, if it started again before we
+ * heard its answer: it has no setup code any more, but then it knows the password.
+ */
+async function signInToOwn(ready: NonNullable<typeof founding>, refusal: unknown): Promise<void> {
+  try {
+    await askBytes("POST", "/api/session", ready.made.sign_in(device));
+  } catch (error) {
+    if (failureOf(error) === "wrong") {
+      ready.sent = false;
+      throw refusal;
+    }
+    throw error;
+  }
+}
+
+/** Signs in, and gives the household and the member's keys locked again, if that is needed. */
+async function signInWith(core: Core, attempt: Attempt, acceptOlder: boolean) {
   // The server would keep the earlier session for 90 days, as nobody could end it any more.
   await endSession();
-  if ((await store.read()) !== null) {
-    await forget();
-  }
-  const signedIn = await askBytes("POST", "/api/session", attempt.message(device));
+  const since = await leave();
+  const { known: knew } = await store.read();
   try {
+    const signedIn = await askBytes("POST", "/api/session", attempt.message(device));
     const unlocked = attempt.unlock(signedIn);
+    const everything = await askBytes("GET", "/api/household").catch(cookieRefused);
     // Kept only once it has opened everything.
-    const { household, kept } = open(core, unlocked, await askBytes("GET", "/api/household"));
-    await store.write(kept);
+    const opened = core.open_new(unlocked, everything, knew ?? undefined, acceptOlder);
+    const { household, kept } = taken(opened);
+    await keep(core, kept, since);
     tabs.postMessage("signedIn" satisfies Change);
-    await lockAgain(attempt, unlocked, kept);
-    return household;
+    return { household, lock: attempt.lock_again(unlocked, kept) };
   } catch (error) {
     const known = failed(error);
-    if (known.failure !== "unreachable" && known.failure !== "signed_out") {
+    if (known.failure !== "wrong" && known.failure !== "wait") {
       // A session without keys is of no use to anyone but a thief.
-      await endSession().catch(() => {});
+      await endSession(tidying).catch(() => {});
     }
-    throw cookieRefused(known);
+    throw known;
   }
 }
 
-/** So that the next new device takes no list from before now. Whoever signed in is in anyway. */
-async function lockAgain(
-  attempt: InstanceType<Core["Attempt"]>,
-  unlocked: Uint8Array,
-  kept: Uint8Array,
-): Promise<void> {
-  const lock = attempt.lock_again(unlocked, kept);
-  if (lock !== undefined) {
-    await tell("PUT", "/api/account/password-lock", lock).catch(() => {});
+/** Removes the keys of whoever was signed in here before, and gives what `keep` needs. */
+async function leave(): Promise<store.Since> {
+  if (await hasKeys()) {
+    const left = await store.remove();
+    if (left === "keys") {
+      throw new Failed("not_deleted");
+    }
+    gone();
   }
+  return (await store.read()).since;
+}
+
+/** Keeps the keys, unless someone signed out since the step began. */
+async function keep(core: Core, kept: Uint8Array, since: store.Since): Promise<void> {
+  if (!(await store.write({ kept, known: core.known(kept) }, since))) {
+    throw new Failed("signed_out");
+  }
+  here(true);
 }
 
 /** Just after the server opened a session, it can only not know it if the browser lost it. */
-function cookieRefused(error: unknown): unknown {
-  return failureOf(error) === "signed_out" ? new Failed("cookie_refused") : error;
+function cookieRefused(error: unknown): never {
+  throw failureOf(error) === "signed_out" ? new Failed("cookie_refused") : error;
 }
 
-/** Asks for everything, checks it with what is kept, and keeps what is known from now on. */
-async function openKept(core: Core): Promise<Household> {
-  const before = await store.read();
+function asItIs(error: unknown): never {
+  throw error;
+}
+
+/**
+ * Asks for everything, checks it with what is kept, and keeps what is known from now on. If the
+ * server does not answer with it, `refused` says what that means.
+ */
+async function openKept(core: Core, refused = asItIs): Promise<Household> {
+  const { kept: before, since } = await store.read();
   if (before === null) {
     throw new Failed("signed_out");
   }
@@ -224,49 +324,74 @@ async function openKept(core: Core): Promise<Household> {
     if (failureOf(error) === "signed_out") {
       await forget();
     }
-    throw error;
+    return refused(error);
   });
-  const { household, kept } = open(core, before, everything);
-  await store.write(kept);
+  const { household, kept } = taken(core.open(before, everything));
+  await keep(core, kept, since);
   return household;
 }
 
-/** Checks and opens what the server gave. What goes to the page is copied out of it. */
-function open(core: Core, before: Uint8Array, everything: Uint8Array) {
-  const opened = core.open(before, everything);
-  const household: Household = {
-    name: opened.name() ?? null,
-    timeZone: opened.time_zone() ?? null,
-    firstDay: opened.first_day() ?? null,
-    me: opened.me(),
-    members: opened.members().map((member) => ({
-      id: member.id(),
-      name: member.name() ?? null,
-      manager: member.manager(),
-    })),
-    unread: opened.unread().map((unread) => ({
-      of: unread.of() ?? null,
-      why: unread.why() as UnreadReason,
-      by: unread.by() ?? null,
-    })),
-  };
-  return { household, kept: opened.kept() };
+type Opened = ReturnType<Core["open"]>;
+
+/** Copies what was opened out of the shared rules, and lets them forget it. */
+function taken(opened: Opened): { household: Household; kept: Uint8Array } {
+  try {
+    const household: Household = {
+      name: opened.name() ?? null,
+      timeZone: opened.time_zone() ?? null,
+      firstDay: opened.first_day() ?? null,
+      me: opened.me(),
+      members: copies(opened.members(), (member) => ({
+        id: member.id(),
+        name: member.name() ?? null,
+        manager: member.manager(),
+      })),
+      unread: copies(opened.unread(), (unread) => ({
+        of: unread.of() ?? null,
+        why: unread.why() as UnreadReason,
+        by: unread.by() ?? null,
+      })),
+    };
+    return { household, kept: opened.kept() };
+  } finally {
+    opened.free();
+  }
+}
+
+function copies<One extends { free(): void }, Copy>(list: One[], copy: (one: One) => Copy): Copy[] {
+  return list.map((one) => {
+    try {
+      return copy(one);
+    } finally {
+      one.free();
+    }
+  });
 }
 
 /** Ends the session that the browser has, if it has one. */
-async function endSession(): Promise<void> {
-  await tell("DELETE", "/api/session").catch((error: unknown) => {
+async function endSession(within?: number): Promise<void> {
+  await tell("DELETE", "/api/session", undefined, within).catch((error: unknown) => {
     if (failureOf(error) !== "signed_out") {
       throw error;
     }
   });
 }
 
-/** Deletes what is kept, and tells every tab. Says whether nothing is left. */
-async function forget(): Promise<boolean> {
-  const deleted = await store.remove();
+/** Removes the keys, and says so to every tab. It fails if some may still be there. */
+async function forget(): Promise<void> {
+  const left = await store.remove();
+  if (left !== "keys") {
+    gone();
+  }
+  if (left !== "nothing") {
+    throw new Failed("not_deleted");
+  }
+}
+
+/** Tells every tab that this device keeps no keys any more. */
+function gone(): void {
+  here(false);
   tabs.postMessage("signedOut" satisfies Change);
-  return deleted;
 }
 
 /** What went wrong, if it was foreseen. The shared rules say it with a word. */
@@ -281,6 +406,7 @@ function failed(error: unknown): Failed {
 }
 
 const say = (told: Told) => self.postMessage(told);
+const here = (signedIn: boolean) => say({ kind: "here", signedIn });
 
 async function answer({ id, step, input }: Asked): Promise<void> {
   try {
@@ -292,25 +418,36 @@ async function answer({ id, step, input }: Asked): Promise<void> {
   }
 }
 
+/** Nobody knows what state the shared rules are in after a crash, so the page ends this worker. */
+function broken(error: unknown): Promise<never> {
+  // Only the kind of the error, as its text could hold something that nobody may read.
+  say({ kind: "broken", name: error instanceof Error ? error.name : "unknown" });
+  // Whatever waits is not begun.
+  return new Promise(() => {});
+}
+
+/** These wait for nothing that another step does in this tab, nor for the shared rules. */
+const atOnce: (keyof Steps)[] = ["state", "signOut"];
+
 let doing: Promise<void> = Promise.resolve();
 self.onmessage = ({ data }: MessageEvent<Asked>) => {
-  doing = doing
-    .then(() => answer(data))
-    // Nobody knows what state the shared rules are in after a crash. Of the error only the kind
-    // is told, as its text could hold something that nobody may read.
-    .catch((error: unknown) => {
-      say({ kind: "broken", name: error instanceof Error ? error.name : "unknown" });
-      // Whatever waits is not begun: the page ends this worker.
-      return new Promise(() => {});
-    });
+  if (atOnce.includes(data.step)) {
+    answer(data).catch(broken);
+  } else {
+    doing = doing.then(() => answer(data)).catch(broken);
+  }
 };
 
 // The page asks for this lock too, and gets it only if this worker stops: the browser says nothing
 // else about a worker that it ended.
-navigator.locks?.request(self.name, () => {
+if (navigator.locks === undefined) {
   say({ kind: "begun" });
-  return new Promise(() => {});
-});
+} else {
+  navigator.locks.request(self.name, () => {
+    say({ kind: "begun" });
+    return new Promise(() => {});
+  });
+}
 // At once, so that a tab which is left open has all of its build when a newer one takes over. A
 // step that needs them asks for them again.
 loadCore().then(
