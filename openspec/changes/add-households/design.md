@@ -47,7 +47,12 @@ The server stores household content it cannot read. This has to come before the 
 - Keep the checked list. Take a new one only if it goes on from there; otherwise stop and warn.
 - Sign one change for each place in the list. Store it before sending, send the same bytes again after an error, and write another only after seeing a different one in that place. Use a new household key for each attempt.
 - Remember the highest version and key number seen for each record, refuse a lower one, and notice a record that is missing.
-- Bring a new household key before inviting someone, if the newest one does not lead to everything that the device can read.
+- Send what is missing when the newest household key does not lead to everything that the device can read, without asking, and warn before a member goes who may be the last to have it.
+- Stop only for a list that does not go on from the known one. For a record from another list, or one that cannot be read, go on and say whose it is: a single member can cause that.
+- Say that a restored backup looks the same as a dishonest server. Start again from an older list only when a person decides so, with a password or recovery code of that time, after showing which members and changes go or come back.
+- Lock the member's keys again, with the last known entry of the list, whenever the password is typed or the passkey is used.
+- After `wrong_time`, say that the clock of the device or of the server may be wrong. Never take the server's time to decide which links have ended.
+- Show an invitation whose lock the server no longer has as one to make again.
 - On a manager's device, cancel invitations that have expired, without asking: only that brings a new household key.
 - Write nothing before the household, the member's own keys in the list, and the announced household key were checked.
 - Replace what cannot be read only after saying what is lost.
