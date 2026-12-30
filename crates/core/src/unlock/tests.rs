@@ -366,6 +366,33 @@ fn new_work_asks_for_the_least_and_a_new_salt() {
     assert_ne!(first.salt, [0; 16]);
 }
 
+#[test]
+fn work_for_nobody_is_like_new_work_and_stays_the_same() {
+    let work =
+        |name: &str, secret: u8| Work::for_nobody(&user(name), &Secret::from_bytes([secret; 32]));
+    let first = work("sam", 1);
+    let new = Work::new(&mut NotRandom::default());
+
+    assert_eq!(
+        (first.memory_kib, first.passes),
+        (new.memory_kib, new.passes)
+    );
+    assert_eq!(work("sam", 1), first);
+    // Kept: with another salt, a new version of the server would show which names
+    // nobody has.
+    assert_eq!(first.salt, STORED_SALT_FOR_NOBODY);
+    // Of the name, and of a secret that nobody else has.
+    assert_ne!(work("samu", 1).salt, first.salt);
+    assert_ne!(work("sam", 2).salt, first.salt);
+    // What the secret gives for another use is not in it.
+    let other = Secret::from_bytes([1; 32]).derive("sam");
+    assert_ne!(first.salt, other.expose()[..16]);
+}
+
+const STORED_SALT_FOR_NOBODY: [u8; 16] = [
+    84, 137, 91, 38, 240, 28, 211, 158, 153, 119, 105, 154, 218, 9, 18, 55,
+];
+
 fn with(memory_kib: u32, passes: u32) -> Work {
     Work {
         memory_kib,

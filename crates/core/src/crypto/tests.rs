@@ -372,6 +372,20 @@ fn purpose_and_content_cannot_be_shifted_into_each_other() {
 }
 
 #[test]
+fn two_fingerprints_are_the_same_only_with_every_bit() {
+    let one = fingerprint(PURPOSE, CONTENT);
+
+    assert!(is_same(&one, &one.clone()));
+    assert!(!is_same(&one, &fingerprint(OTHER_PURPOSE, CONTENT)));
+    for bit in 0..256 {
+        let mut other = one;
+        other[bit / 8] ^= 1 << (bit % 8);
+        assert!(!is_same(&one, &other), "{bit}");
+        assert!(!is_same(&other, &one), "{bit}");
+    }
+}
+
+#[test]
 fn each_purpose_gets_its_own_key() {
     let secret = secret(1);
     let derived = secret.derive(PURPOSE);

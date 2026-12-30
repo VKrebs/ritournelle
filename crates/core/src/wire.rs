@@ -98,6 +98,14 @@ pub struct SignedIn {
     pub lock: Vec<u8>,
 }
 
+/// The member's keys, locked again with the same password, so that a new device gets a
+/// later place in the list of members with them. Whoever is signed in sends it for
+/// their own password.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordLock {
+    pub lock: Vec<u8>,
+}
+
 /// Everything that begins a household, with the account of its first manager. It is
 /// stored as a whole, or not at all. `device::set_up` makes it.
 #[derive(Serialize, Deserialize)]
@@ -155,6 +163,7 @@ impl Message for Work {}
 impl Message for SignIn {}
 impl Message for SignedIn {}
 impl Message for SetUp {}
+impl Message for PasswordLock {}
 
 /// What a device knows once it has checked everything.
 #[derive(Debug)]
@@ -395,6 +404,14 @@ impl Submitted {
     }
 }
 
+impl PasswordLock {
+    /// Whether the server can take it. What it holds, and whether the password still
+    /// opens it, only the device can tell.
+    pub fn check(&self) -> Result<(), Refused> {
+        check_lock(&self.lock)
+    }
+}
+
 impl SetUp {
     /// Whether this makes a whole household, as far as the server can see, and the list
     /// of its members then. The server asks before it stores anything. It checks by
@@ -410,12 +427,21 @@ impl SetUp {
         let manager = founding.read()?.by;
         check_first(&self.settings, Slot::Household, &roster)?;
         check_first(&self.profile, Slot::Member(manager), &roster)?;
-        let locks = [&self.password_lock, &self.recovery_lock];
-        let sound = locks.iter().all(|lock| lock.len() == unlock::LOCK);
-        if !sound || self.work.check().is_err() {
+        check_lock(&self.password_lock)?;
+        check_lock(&self.recovery_lock)?;
+        if self.work.check().is_err() {
             return Err(Refused::Broken);
         }
         Ok(roster)
+    }
+}
+
+/// Whether this can be a lock of a member's keys.
+fn check_lock(lock: &[u8]) -> Result<(), Refused> {
+    if lock.len() == unlock::LOCK {
+        Ok(())
+    } else {
+        Err(Refused::Broken)
     }
 }
 

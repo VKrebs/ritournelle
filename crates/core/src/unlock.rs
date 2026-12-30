@@ -22,6 +22,8 @@ const PROOF_PURPOSE: &str = "ritournelle/v1/password-proof";
 const PASSWORD_PURPOSE: &str = "ritournelle/v1/password-unlock";
 const PASSKEY_PURPOSE: &str = "ritournelle/v1/passkey-unlock";
 const RECOVERY_PURPOSE: &str = "ritournelle/v1/recovery-unlock";
+#[cfg(any(test, feature = "server"))]
+const NOBODY_PURPOSE: &str = "ritournelle/v1/work-for-nobody";
 const LOCK_PURPOSE: &str = "ritournelle/v1/bundle-lock";
 
 // The least work that a password may take, which new locks ask for, and the
@@ -173,6 +175,28 @@ impl Work {
     pub fn new(rng: &mut impl CryptoRng) -> Self {
         let mut salt = [0; 16];
         rng.fill_bytes(&mut salt);
+        Self::with_salt(salt)
+    }
+
+    /// What the server tells of a user name that nobody has, so that it looks like one
+    /// that someone has: as much work as `new` asks for, and a salt that is the same
+    /// each time. Only who knows the `secret` of the server can tell it from a random
+    /// one. The secret first gives a key for this use alone, and that one the salt, so
+    /// that neither leads back to it.
+    ///
+    /// This holds as long as every account has the work of `new`. If that ever changes,
+    /// the work of an older account shows that someone has its name, until its password
+    /// is set again.
+    #[cfg(any(test, feature = "server"))]
+    pub fn for_nobody(user_name: &UserName, secret: &Secret) -> Self {
+        let named = secret.derive(NOBODY_PURPOSE).derive(user_name.as_str());
+        let mut salt = [0; 16];
+        salt.copy_from_slice(&named.expose()[..16]);
+        Self::with_salt(salt)
+    }
+
+    /// The work that is asked for today.
+    fn with_salt(salt: [u8; 16]) -> Self {
         Self {
             memory_kib: LEAST_MEMORY_KIB,
             passes: LEAST_PASSES,

@@ -40,6 +40,8 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
+# Compares without telling by the time it takes where two values differ.
+subtle = { version = "2", default-features = false }
 tempfile = "3"
 tokio = "1"
 tower = { version = "0.5", features = ["util"] }

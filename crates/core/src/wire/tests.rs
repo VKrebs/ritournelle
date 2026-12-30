@@ -330,6 +330,8 @@ const WORK_FIELDS: [u8; 20] = [
 ];
 const PROOF: [u8; 32] = [9; 32];
 
+const PASSWORD_LOCK: [u8; 3] = [1, 1, 12];
+
 fn ask_work_bytes() -> Vec<u8> {
     [&[1][..], &text("léa")].concat()
 }
@@ -391,6 +393,10 @@ fn messages_for_signing_in_have_a_form_that_never_changes() {
     assert_eq!(signed_in.to_bytes(), signed_in_bytes());
     assert_eq!(SignedIn::from_bytes(&signed_in_bytes()), Ok(signed_in));
 
+    let password_lock = PasswordLock { lock: vec![12] };
+    assert_eq!(password_lock.to_bytes(), PASSWORD_LOCK);
+    assert_eq!(PasswordLock::from_bytes(&PASSWORD_LOCK), Ok(password_lock));
+
     let (_, _, founding, _) = samples();
     let set_up = SetUp::from_bytes(&set_up_bytes()).unwrap();
     assert_eq!(set_up.code, "ABCD-EFGH");
@@ -419,6 +425,19 @@ fn a_message_for_sign_in_is_never_printed() {
     assert_eq!(format!("{sign_in:?}"), "SignIn");
     // It holds the setup code too.
     assert_eq!(format!("{set_up:#?}"), "SetUp");
+}
+
+#[test]
+fn a_new_lock_for_a_password_has_the_length_of_one() {
+    let check = |length| {
+        let lock = vec![1; length];
+        PasswordLock { lock }.check()
+    };
+
+    assert_eq!(check(173), Ok(()));
+    for length in [0, 172, 174, 1169] {
+        assert_eq!(check(length), Err(Refused::Broken), "{length}");
+    }
 }
 
 #[test]
@@ -469,6 +488,7 @@ fn a_message_is_refused_in_any_other_form() {
     refuses::<SignIn>(&sign_in_bytes("sam", "Firefox, Android"));
     refuses::<SignedIn>(&signed_in_bytes());
     refuses::<SetUp>(&set_up_bytes());
+    refuses::<PasswordLock>(&PASSWORD_LOCK);
     // A number written longer than needed.
     let longer = SealedRecord::from_bytes(&[1, 0, 0x82, 0, 3, 1, 8]);
     assert_eq!(longer, Err(Refused::Broken));
