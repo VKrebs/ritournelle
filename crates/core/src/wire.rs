@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::Receiving;
+use crate::form;
 use crate::household::Household;
 use crate::keys::{self, HouseholdKey, KeyRing, MemberSecret, Older, Public};
 use crate::record::{Given, SealedRecord, Slot};
@@ -74,22 +75,12 @@ pub struct Mended {
 /// its form.
 pub trait Message: Serialize + DeserializeOwned {
     fn to_bytes(&self) -> Vec<u8> {
-        postcard::to_extend(self, vec![FORMAT]).expect("plain values always have a form")
+        form::write(FORMAT, self)
     }
 
     /// Reads the form, and checks nothing else.
     fn from_bytes(bytes: &[u8]) -> Result<Self, Refused> {
-        let rest = match bytes {
-            [FORMAT, rest @ ..] => rest,
-            [newer, ..] if *newer > FORMAT => return Err(Refused::TooNew),
-            _ => return Err(Refused::Broken),
-        };
-        let message: Self = postcard::from_bytes(rest).map_err(|_| Refused::Broken)?;
-        // Refuses bytes left over, and a number written longer than needed.
-        if message.to_bytes() != bytes {
-            return Err(Refused::Broken);
-        }
-        Ok(message)
+        Ok(form::read(FORMAT, bytes)?)
     }
 }
 

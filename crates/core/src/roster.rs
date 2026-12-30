@@ -22,6 +22,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{self, Signature};
+use crate::form::{self, NotRead};
 use crate::keys::{HouseholdKey, KeyNotice, LinkSecret, MemberSecret, Public};
 use crate::unlock::{Anchor, Place};
 use crate::{Action, Id, Person, Refusal, Role, may};
@@ -216,6 +217,15 @@ pub struct View<'a> {
 /// server reads what it checked before.
 type CheckSigned = fn(&SignedEntry, &Public, Option<&Public>) -> Result<(), Refused>;
 
+impl From<NotRead> for Refused {
+    fn from(why: NotRead) -> Self {
+        match why {
+            NotRead::TooNew => Self::TooNew,
+            NotRead::Broken => Self::Broken,
+        }
+    }
+}
+
 impl RosterChange {
     /// Whether it brings a new household key: always when someone, or a link, must
     /// not open what comes next, and never otherwise. A link that was cancelled or
@@ -264,23 +274,13 @@ impl RosterChange {
 
 impl Entry {
     fn to_bytes(&self) -> Vec<u8> {
-        postcard::to_extend(self, vec![FORMAT]).expect("plain values always have a form")
+        form::write(FORMAT, self)
     }
 
+    /// Each entry has one form. This also bounds its size, as no field has a length of
+    /// its own choice.
     fn from_bytes(bytes: &[u8]) -> Result<Self, Refused> {
-        let rest = match bytes {
-            [FORMAT, rest @ ..] => rest,
-            [newer, ..] if *newer > FORMAT => return Err(Refused::TooNew),
-            _ => return Err(Refused::Broken),
-        };
-        let entry: Self = postcard::from_bytes(rest).map_err(|_| Refused::Broken)?;
-        // Refuses bytes left over, and a number written longer than needed: each
-        // entry has one form. This also bounds its size, as no field has a length
-        // of its own choice.
-        if entry.to_bytes() != bytes {
-            return Err(Refused::Broken);
-        }
-        Ok(entry)
+        Ok(form::read(FORMAT, bytes)?)
     }
 
     fn sign(&self, with: &MemberSecret, second: Option<&crypto::Signing>) -> SignedEntry {

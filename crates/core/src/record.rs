@@ -33,6 +33,7 @@ use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{self, Signature};
+use crate::form::{self, NotRead};
 use crate::household::Rejected;
 use crate::keys::{HouseholdKey, KeyRing, MemberSecret};
 use crate::roster::{Refused, Roster};
@@ -612,21 +613,14 @@ fn message(
 }
 
 fn to_bytes(value: &impl Serialize) -> Vec<u8> {
-    postcard::to_extend(value, vec![FORMAT]).expect("plain values always have a form")
+    form::write(FORMAT, value)
 }
 
 fn from_bytes<'a, T: Serialize + Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, Unread> {
-    let rest = match bytes {
-        [FORMAT, rest @ ..] => rest,
-        [newer, ..] if *newer > FORMAT => return Err(Unread::TooNew),
-        _ => return Err(Unread::Broken),
-    };
-    let value = postcard::from_bytes(rest).map_err(|_| Unread::Broken)?;
-    // Refuses bytes left over, and a number written longer than needed.
-    if to_bytes(&value) != bytes {
-        return Err(Unread::Broken);
-    }
-    Ok(value)
+    form::read(FORMAT, bytes).map_err(|why| match why {
+        NotRead::TooNew => Unread::TooNew,
+        NotRead::Broken => Unread::Broken,
+    })
 }
 
 /// The bytes that say how long the content is.

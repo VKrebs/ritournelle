@@ -6,6 +6,7 @@ compile_error!("The feature `server` is not for browsers.");
 
 pub mod approval;
 pub mod crypto;
+mod form;
 mod household;
 mod id;
 pub mod keys;
