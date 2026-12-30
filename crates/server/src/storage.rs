@@ -16,8 +16,10 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 use tracing::info;
 
 use crate::advice;
+use steps::STEPS;
 
 pub mod households;
+mod steps;
 
 const DATABASE: &str = "ritournelle.sqlite";
 const LOCK: &str = "ritournelle.lock";
@@ -27,132 +29,6 @@ const APPLICATION_ID: i64 = 0x5269746F;
 
 /// How every SQLite database file begins.
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
-
-/// How the data got its present form, oldest first. A released step is never
-/// edited: new ones are added after it.
-const STEPS: &[&str] = &[
-    "CREATE TABLE server (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        created_at INTEGER NOT NULL
-    ) STRICT;
-    INSERT INTO server (id, created_at) VALUES (1, unixepoch());",
-    // `member` and `invitation` name their household in every key, so that no
-    // row can point into another one.
-    "CREATE TABLE household (
-        id BLOB PRIMARY KEY CHECK (length(id) = 16),
-        created_at INTEGER NOT NULL
-    ) STRICT;
-    CREATE TABLE account (
-        id BLOB PRIMARY KEY CHECK (length(id) = 16),
-        user_name TEXT NOT NULL UNIQUE,
-        created_at INTEGER NOT NULL
-    ) STRICT;
-    CREATE TABLE member (
-        household_id BLOB NOT NULL REFERENCES household (id),
-        id BLOB NOT NULL CHECK (length(id) = 16),
-        account_id BLOB UNIQUE REFERENCES account (id),
-        manager INTEGER NOT NULL CHECK (manager IN (0, 1)),
-        PRIMARY KEY (household_id, id),
-        -- A manager signs in.
-        CHECK (manager = 0 OR account_id IS NOT NULL)
-    ) STRICT;
-    CREATE TABLE invitation (
-        household_id BLOB NOT NULL REFERENCES household (id),
-        id BLOB NOT NULL CHECK (length(id) = 16),
-        member_id BLOB,
-        invited_by BLOB NOT NULL,
-        proof BLOB NOT NULL UNIQUE CHECK (length(proof) = 32),
-        created_at INTEGER NOT NULL,
-        expires_at INTEGER NOT NULL,
-        PRIMARY KEY (household_id, id),
-        FOREIGN KEY (household_id, member_id) REFERENCES member (household_id, id),
-        FOREIGN KEY (household_id, invited_by) REFERENCES member (household_id, id)
-    ) STRICT;",
-    // Until this step nobody could sign in, so no server has a member. If one had,
-    // the first check would fail and leave everything as it was.
-    //
-    // Zeros stand for an identifier that could not be read: nothing has it.
-    "CREATE TABLE nobody (rows INTEGER CHECK (rows = 0)) STRICT;
-    INSERT INTO nobody SELECT count(*) FROM member;
-    INSERT INTO nobody SELECT count(*) FROM invitation;
-    DROP TABLE nobody;
-    DROP TABLE invitation;
-    DROP TABLE member;
-    -- The signed list of members, as it was sent. The two tables after it follow it.
-    CREATE TABLE roster_entry (
-        household_id BLOB NOT NULL REFERENCES household (id)
-            CHECK (household_id <> zeroblob(16)),
-        number INTEGER NOT NULL CHECK (number >= 1),
-        content BLOB NOT NULL,
-        signature BLOB NOT NULL CHECK (length(signature) = 3373),
-        second BLOB CHECK (length(second) = 3373),
-        -- By the clock of this server, for the limits on how fast the list grows.
-        received_at INTEGER NOT NULL,
-        PRIMARY KEY (household_id, number)
-    ) STRICT;
-    CREATE TABLE member (
-        household_id BLOB NOT NULL REFERENCES household (id)
-            CHECK (household_id <> zeroblob(16)),
-        id BLOB NOT NULL CHECK (length(id) = 16 AND id <> zeroblob(16)),
-        account_id BLOB UNIQUE REFERENCES account (id),
-        manager INTEGER NOT NULL CHECK (manager IN (0, 1)),
-        PRIMARY KEY (household_id, id),
-        -- A manager signs in.
-        CHECK (manager = 0 OR account_id IS NOT NULL)
-    ) STRICT;
-    CREATE TABLE invitation (
-        household_id BLOB NOT NULL REFERENCES household (id),
-        id BLOB NOT NULL CHECK (length(id) = 16 AND id <> zeroblob(16)),
-        member_id BLOB,
-        invited_by BLOB NOT NULL,
-        -- As in the list, so that a server which starts can delete what has expired
-        -- without reading the list of every household.
-        expires_at INTEGER NOT NULL,
-        PRIMARY KEY (household_id, id),
-        FOREIGN KEY (household_id, member_id) REFERENCES member (household_id, id),
-        FOREIGN KEY (household_id, invited_by) REFERENCES member (household_id, id)
-    ) STRICT;
-    -- Each household key, locked for a member or an invitation, and gone with them.
-    CREATE TABLE key_lock (
-        household_id BLOB NOT NULL REFERENCES household (id),
-        key_number INTEGER NOT NULL CHECK (key_number >= 1),
-        member_id BLOB,
-        invitation_id BLOB,
-        locked BLOB NOT NULL CHECK (length(locked) = 1169),
-        CHECK ((member_id IS NULL) <> (invitation_id IS NULL)),
-        UNIQUE (household_id, member_id, key_number),
-        UNIQUE (household_id, invitation_id, key_number),
-        FOREIGN KEY (household_id, member_id)
-            REFERENCES member (household_id, id) ON DELETE CASCADE,
-        FOREIGN KEY (household_id, invitation_id)
-            REFERENCES invitation (household_id, id) ON DELETE CASCADE
-    ) STRICT;
-    CREATE TABLE older_key (
-        household_id BLOB NOT NULL REFERENCES household (id)
-            CHECK (household_id <> zeroblob(16)),
-        number INTEGER NOT NULL CHECK (number >= 1),
-        sealed_with INTEGER NOT NULL CHECK (sealed_with > number),
-        -- Who sent it. The server cannot tell a false one, so nobody takes the place of
-        -- another. Not linked to `member`: a right one is needed also when they are gone.
-        sent_by BLOB NOT NULL CHECK (length(sent_by) = 16 AND sent_by <> zeroblob(16)),
-        sealed BLOB NOT NULL CHECK (length(sealed) = 73),
-        PRIMARY KEY (household_id, sealed_with, number, sent_by)
-    ) STRICT;
-    CREATE TABLE record (
-        household_id BLOB NOT NULL REFERENCES household (id)
-            CHECK (household_id <> zeroblob(16)),
-        -- Whose it is: a member's identifier, or no bytes for the household's own.
-        -- Not linked to `member`: the record of a removed one stays, unless they
-        -- are forgotten.
-        slot BLOB NOT NULL
-            CHECK (length(slot) = 0 OR (length(slot) = 16 AND slot <> zeroblob(16))),
-        version INTEGER NOT NULL CHECK (version >= 1),
-        key_number INTEGER NOT NULL CHECK (key_number >= 1),
-        sealed BLOB NOT NULL
-            CHECK (length(sealed) BETWEEN 8192 AND 32768 AND length(sealed) % 8192 = 0),
-        PRIMARY KEY (household_id, slot)
-    ) STRICT;",
-];
 
 /// How the names of temporary files begin and end, and what SQLite adds to the
 /// names of the files that it puts beside a database.
