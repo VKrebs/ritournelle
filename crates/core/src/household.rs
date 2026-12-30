@@ -6,7 +6,7 @@ use std::iter;
 
 use rand_core::CryptoRng;
 
-use crate::keys::{KeyRing, MemberSecret};
+use crate::keys::{HouseholdKey, KeyRing, MemberSecret};
 use crate::record::{Given, Part, Profile, Reading, Said, SealedRecord, Settings, Slot, Unread};
 use crate::roster::Roster;
 use crate::{Action, Id, Refusal, Role, may};
@@ -135,9 +135,7 @@ impl Household {
         if *public != secret.public() {
             return Err(Rejected::WrongKeys);
         }
-        let key = keys.newest();
-        key.check_announced(roster.key())
-            .map_err(|_| Rejected::WrongKeys)?;
+        let key = present_key(roster, keys)?;
         let (slot, said) = change.into_part();
         said.check()?;
         let version = next_version(slot, present).ok_or(Rejected::NoneAfter)?;
@@ -208,6 +206,18 @@ impl Change {
             Self::Profile { of, profile } => (Slot::Member(of), Said::Profile(profile)),
         }
     }
+}
+
+/// The present household key, with which alone something new is sealed or locked. The
+/// keys must have been opened for this list.
+pub(crate) fn present_key<'a>(
+    roster: &Roster,
+    keys: &'a KeyRing,
+) -> Result<&'a HouseholdKey, Rejected> {
+    let present = keys.present();
+    present
+        .filter(|_| keys.present_notice() == roster.key())
+        .ok_or(Rejected::WrongKeys)
 }
 
 /// Everyone in the list, before anything is known about them from records.

@@ -7,7 +7,7 @@
 
 use rand_core::CryptoRng;
 
-use crate::household::{Change, Household, Present, Rejected};
+use crate::household::{Change, Household, Present, Rejected, present_key};
 use crate::keys::{HouseholdKey, KeyRing, LinkSecret, MemberSecret};
 use crate::record::Profile;
 use crate::roster::{Refused, Roster, RosterChange};
@@ -142,6 +142,7 @@ impl Submitted {
         now: i64,
         rng: &mut impl CryptoRng,
     ) -> Result<Self, NotMade> {
+        // Also for a change that is made without the present key.
         if keys.present_notice() != roster.key() {
             return Err(Rejected::WrongKeys.into());
         }
@@ -172,7 +173,7 @@ impl Submitted {
                 None,
             ) => {
                 check_room(&after, now)?;
-                let present = keys.present().ok_or(Rejected::WrongKeys)?;
+                let present = present_key(roster, keys)?;
                 let locked = present.lock_for(household, *invitation, &link.public(), rng);
                 vec![(*invitation, locked.map_err(|_| Refused::Broken)?)]
             }

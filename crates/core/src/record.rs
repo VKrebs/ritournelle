@@ -164,7 +164,9 @@ pub enum Unread {
 }
 
 /// Whether the list of members and the records are of one moment, as in
-/// `Everything`. Then no honest record names a later list.
+/// `Everything`. Then no honest record names a later list. Today they always are:
+/// `Apart` is for `add-offline-sync`, where a device has records that came after its
+/// list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Given {
     Together,
@@ -220,9 +222,9 @@ impl SealedRecord {
         self.check_follows(present, roster)
     }
 
-    /// Whether it can take the place of the record with version `present`. It has to be the next version, so that nobody writes
-    /// over what they have not seen, or uses up the versions, and sealed with the
-    /// household key that the list announces.
+    /// Whether it can take the place of the record with version `present`. It has to
+    /// be the next version, so that nobody writes over what they have not seen, or uses
+    /// up the versions, and sealed with the household key that the list announces.
     pub(crate) fn check_follows(
         &self,
         present: Option<u32>,

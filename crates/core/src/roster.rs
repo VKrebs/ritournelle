@@ -461,15 +461,6 @@ impl Roster {
         self.now().people()
     }
 
-    /// Those who were removed. What they did stays.
-    pub fn former(&self) -> Vec<Id> {
-        let removed = self
-            .members
-            .iter()
-            .filter(|member| member.removed.is_some());
-        removed.map(|member| member.id).collect()
-    }
-
     /// A member as they are now, or as they were just before their removal.
     pub fn last_of(&self, id: Id) -> Option<Person> {
         let member = self.members.iter().find(|member| member.id == id)?;

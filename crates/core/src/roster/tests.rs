@@ -354,7 +354,6 @@ fn a_household_from_its_founding_to_a_removal() {
         person(SAM, Role::Manager, true),
     ];
     assert_eq!(roster.people(), people);
-    assert_eq!(roster.former(), [id(KIM)]);
     assert_eq!(
         roster.public_of(id(ALEX)),
         Some(&secret(ALEX + 10).public())
