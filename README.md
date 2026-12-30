@@ -6,6 +6,8 @@ This folder holds the agreed requirements in [OpenSpec](https://github.com/Fissi
 
 To try it on your own machine with Docker, follow the [hosting guide](docs/hosting.md): installation, HTTPS, backups and upgrades.
 
+[What Ritournelle protects, and what it does not](docs/security.md) says how far you can trust the encryption, and what is not built yet. To report a weakness privately, see [SECURITY.md](SECURITY.md).
+
 ## Build order
 
 Each change builds on the ones before it. Changes 1 and 2 together make the first version worth installing: an app that people can sign in to. Apply and archive them in this order.
