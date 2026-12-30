@@ -13,16 +13,33 @@ ritournelle-core = { path = "crates/core" }
 # Without armor, plugins and the other ways to encrypt: a passphrase is enough.
 age = { version = "0.13", default-features = false }
 anyhow = "1"
+# Encryption. Only `crates/core/src/crypto.rs` names these libraries. Their features that
+# wipe what they work with are on, but wiping inside the libraries is best effort: some,
+# such as blake2 under argon2 and poly1305 under chacha20poly1305, keep theirs off.
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 axum = { version = "0.8", default-features = false }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 clap = { version = "4", features = ["derive"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
 flate2 = "1"
+# Randomness, for the variant of `core` that the browser test loads, and for the tests
+# of `core` and of the server. Neither uses it itself outside of tests.
+getrandom = { version = "0.4", default-features = false, features = ["sys_rng", "wasm_js"] }
+hkdf = "0.13"
+hpke = { version = "0.15", default-features = false, features = ["alloc", "mlkem", "x25519", "chacha"] }
 http-body = "1"
 hyper = "1"
 hyper-util = "0.1"
+# Signatures that resist quantum computers. `alloc` keeps its large keys off the stack.
+ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "zeroize"] }
+# The bytes of what is signed or stored.
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+rand_core = { version = "0.10", default-features = false }
 rust-embed = "8"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
 tempfile = "3"
 tokio = "1"
 tower = { version = "0.5", features = ["util"] }
@@ -31,6 +48,7 @@ tracing = "0.1"
 # Without colours or filters by field, which nothing here needs.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 wasm-bindgen = "=0.2.131"
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -59,4 +77,34 @@ strip = "none"
 [profile.dev.package.scrypt]
 opt-level = 3
 [profile.dev.package.salsa20]
+opt-level = 3
+
+# Passwords are slow to turn into a key too, and Argon2 works with BLAKE2.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
+# Tests sign and lock many times over.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
+# In the browser too, small code would make a password take much longer.
+[profile.wasm.package.argon2]
+opt-level = 3
+[profile.wasm.package.blake2]
+opt-level = 3
+
+# The methods against quantum computers are many times slower unoptimized. Their
+# generic code is compiled into the crate that uses it, so core is optimised too:
+# without that, its tests take minutes. Overflow and debug checks stay on.
+[profile.dev.package.ritournelle-core]
+opt-level = 3
+[profile.dev.package.ml-dsa]
+opt-level = 3
+[profile.dev.package.ml-kem]
+opt-level = 3
+[profile.dev.package.x-wing]
+opt-level = 3
+[profile.dev.package.sha3]
 opt-level = 3

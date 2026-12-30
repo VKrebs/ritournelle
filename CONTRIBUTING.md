@@ -268,8 +268,25 @@ The look checks read that list, so the new screen is checked without anything el
 
 A device keeps each file with the headers that it came with, so the page keeps its security policy. A change of the policy reaches devices only with a new version of the page: a release that changes the server alone does not reach them.
 
+## Who checks what
+
+What a household writes is sealed on a member's device. The server keeps it without being able to read it, and the devices do not believe the server. So each side checks, both with the code of `crates/core`. The messages between them are in `wire.rs`.
+
+| | The server checks | The devices check |
+|---|---|---|
+| The signed list of members | Each new change: its signatures, its author's rights, that it follows the last one, that its sender is its author, that a new invitation ends within 7 days, that no more than 200 get each new key, and how fast the list grows (`LIMITS`) | All of it, from the founding on, each time, and that it goes on from the list they knew. A new device: that it has the last entry which the known one knew |
+| Household keys | That a new key comes with one lock for each member with a login and each open invitation, and with older keys, all of the right length. No lock is kept for an invitation that has expired | That a lock, or an older key, gives the key which the list announces. They use every one that does, lock a new key to no invitation that has expired, and seal older keys again where someone sealed a false one (`Opened::mend`) |
+| Sealed records | Whose record it is, that the sender may write there, its version, its key number and its length | Who signed each part inside, that they were allowed to write it, and that they saw the same list. That none is missing |
+
+- **The signed list alone decides who may do what.** The tables `member` and `invitation` follow it and are never asked about a right.
+- **A change of the list is made in one place,** `Submitted::make` in `making.rs`, with the new household key, the locks and the record that it needs. The devices in the server's tests use it too.
+- **A change that closes something is never refused for a limit:** a removal, a cancelled invitation, a role taken away. `counted` in `roster/entry.rs` says which changes are counted: renewals of keys for their author alone, so that nobody keeps another from shutting out a lost device, and the rest for the household.
+- **An address for members stands in `ADDRESSES`** in `crates/server/src/api.rs`. Add its lines to `places` in `crates/server/src/api/tests.rs`: the isolation test then gives it every identifier of another household, in the path and in the body.
+- **A device uses nothing that the server gives before `Everything::open` has checked it.** What is wrong is refused or left out, even if the server accepted it.
+
 ## Rules of the project
 
 - **Texts only in translation files.** Every text that people see or hear from a screen reader is there, in every language file, never in the code. [How to add a text](#how-to-add-a-text).
 - **Tell the truth on "What this server knows".** A change that lets the server or another company learn something new updates the page "What this server knows" in the same change. Its sentences are listed in `web/src/screens/ServerKnows.tsx`, one text name each.
+- **Keep the promises of [`docs/security.md`](docs/security.md) true.** A change that touches one, a limit, a setting or the name of a test on that page changes the page too, in the same change. Report a weakness as [SECURITY.md](SECURITY.md) says, never in a public issue.
 - **Never edit a released data upgrade.** Servers have already run it. Add a new upgrade instead.

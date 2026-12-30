@@ -1,8 +1,17 @@
 //! Who may do what. The server and the devices ask here before every change.
+//!
+//! These answers are part of format 1 of the signed list of members, and of what
+//! members sign in records: each device judges with them what was written long ago.
+//! So an answer that was given once never changes. A new rule takes a new format
+//! number, and what was written before keeps the old one. `stored/list.bin` in the
+//! tests of `roster` holds every kind of change that is allowed.
+
+use serde::{Deserialize, Serialize};
 
 use crate::Id;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The order is part of the signed list of members: never change it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Role {
     Member,
     Manager,
@@ -44,6 +53,8 @@ pub enum Action {
         of: Id,
     },
     DeleteOwnAccount,
+    /// New keys for oneself, such as after losing a device.
+    RenewKeys,
 }
 
 /// Why an action is refused.
@@ -106,6 +117,12 @@ pub fn may(by: Id, action: &Action, members: &[Person]) -> Result<(), Refusal> {
             }
             Ok(())
         }
+        Action::RenewKeys => {
+            if !caller.login {
+                return Err(Refusal::NoLogin);
+            }
+            Ok(())
+        }
         Action::DeleteOwnAccount => {
             if !caller.login {
                 return Err(Refusal::NoLogin);
@@ -123,7 +140,7 @@ pub fn may(by: Id, action: &Action, members: &[Person]) -> Result<(), Refusal> {
 fn open_to_members(by: Id, action: Action) -> bool {
     match action {
         Action::ChangeProfile { of } | Action::SetAway { of } => of == by,
-        Action::DeleteOwnAccount => true,
+        Action::DeleteOwnAccount | Action::RenewKeys => true,
         _ => false,
     }
 }
@@ -177,7 +194,7 @@ mod tests {
         members
     }
 
-    const KINDS: usize = 10;
+    const KINDS: usize = 11;
 
     /// Without `_`, so that a new action does not compile until it is here. Give
     /// it the next number, raise `KINDS`, and the tests ask for its rows. The
@@ -194,6 +211,7 @@ mod tests {
             ChangeRole { .. } => 7,
             Remove { .. } => 8,
             DeleteOwnAccount => 9,
+            RenewKeys => 10,
         }
     }
 
@@ -238,6 +256,7 @@ mod tests {
             (Remove { of: kim }, no, ok),
             (Remove { of: nobody }, no, unknown),
             (DeleteOwnAccount, ok, Err(LastManager)),
+            (RenewKeys, ok, ok),
         ]
     }
 
@@ -333,11 +352,12 @@ mod tests {
     }
 
     #[test]
-    fn a_member_without_a_login_has_no_account_to_delete() {
-        assert_eq!(
-            may(id(KIM), &DeleteOwnAccount, &household(Role::Member)),
-            Err(NoLogin)
-        );
+    fn a_member_without_a_login_has_no_account_to_delete_and_no_keys_to_renew() {
+        for action in [DeleteOwnAccount, RenewKeys] {
+            let answer = may(id(KIM), &action, &household(Role::Member));
+
+            assert_eq!(answer, Err(NoLogin), "{action:?}");
+        }
     }
 
     #[test]
