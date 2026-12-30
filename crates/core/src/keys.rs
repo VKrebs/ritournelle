@@ -14,6 +14,7 @@
 //! - seal something else in the place of the older keys. So a device uses every
 //!   key that is locked for its member, not the newest alone, and whoever makes
 //!   the next key seals with it as many as it takes to lead to all that they hold.
+//!   Without a new key, they seal these with the present one: `mend`.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -152,6 +153,10 @@ pub struct KeyNotice {
     pub number: u32,
     pub fingerprint: [u8; 32],
 }
+
+/// The most older keys that are sent at once, so that a change always fits into what
+/// the server takes. More are needed only after as many false ones.
+pub const MOST_OLDER: usize = 50;
 
 /// The length of what `HouseholdKey::lock_for` gives.
 pub const LOCK: usize = crypto::locked_length(32);
@@ -376,12 +381,30 @@ impl KeyRing {
             number: self.present.number.checked_add(1)?,
             secret: Secret::random(rng),
         };
-        let ends = self.keys.values().rev();
-        let older = ends
-            .filter(|key| !self.led_to.contains(&key.number))
+        let older = self
+            .ends()
             .map(|key| key.seal_with(&next, household, rng))
             .collect();
         Some((next, older))
+    }
+
+    /// Older keys sealed with the present one, which does not lead to them: with these
+    /// it does. None if it is not here.
+    pub(crate) fn mend(&self, household: Id, rng: &mut impl CryptoRng) -> Vec<Older> {
+        let Some(present) = self.present() else {
+            return Vec::new();
+        };
+        self.ends()
+            .filter(|key| key.number != present.number)
+            .take(MOST_OLDER)
+            .map(|key| key.seal_with(present, household, rng))
+            .collect()
+    }
+
+    /// The keys to which no other one here leads, the newest first.
+    fn ends(&self) -> impl Iterator<Item = &HouseholdKey> {
+        let keys = self.keys.values().rev();
+        keys.filter(|key| !self.led_to.contains(&key.number))
     }
 
     pub fn get(&self, number: u32) -> Option<&HouseholdKey> {

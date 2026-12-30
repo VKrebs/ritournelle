@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use rand_core::CryptoRng;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +62,14 @@ pub struct Submitted {
     pub forget: bool,
 }
 
+/// Older household keys sealed with the present one, which leads to them no more, as
+/// someone sealed something false in their place. Any member with a login sends them,
+/// without a change of the list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mended {
+    pub older: Vec<Older>,
+}
+
 /// Something that is sent as a whole. The order and the types of its fields are
 /// its form.
 pub trait Message: Serialize + DeserializeOwned {
@@ -86,6 +95,7 @@ pub trait Message: Serialize + DeserializeOwned {
 
 impl Message for Everything {}
 impl Message for Submitted {}
+impl Message for Mended {}
 impl Message for SealedRecord {}
 
 /// What a device knows once it has checked everything.
@@ -101,6 +111,32 @@ pub struct Opened {
     /// record and invites nobody. A change that brings a new key ends this.
     pub lacks_present_key: bool,
     pub household: Household,
+}
+
+impl Opened {
+    /// What to send so that whoever has the present key alone reads all that this
+    /// device can read. `None` if they do already, or if the present key is missing
+    /// here.
+    pub fn mend(&self, rng: &mut impl CryptoRng) -> Option<Mended> {
+        let older = self.keys.mend(self.roster.household(), rng);
+        (!older.is_empty()).then_some(Mended { older })
+    }
+}
+
+impl Mended {
+    /// Whether the server can take it, for the present list. It cannot tell whether the
+    /// keys are right: it keeps those of each member, and a device takes the first that
+    /// is.
+    pub fn check(&self, roster: &Roster) -> Result<(), Refused> {
+        let present = roster.key().number;
+        if self.older.is_empty() || self.older.len() > keys::MOST_OLDER {
+            return Err(Refused::Broken);
+        }
+        if self.older.iter().all(|older| older.sealed_with < present) {
+            return Err(Refused::OutOfDate);
+        }
+        check_sealed_with(&self.older, present)
+    }
 }
 
 /// Why a device takes nothing of what the server gave.
@@ -240,18 +276,10 @@ impl Submitted {
     /// there.
     fn check_older(&self, next: Option<u32>) -> Result<(), Refused> {
         let next = next.unwrap_or(1);
-        let mut seen = BTreeSet::new();
-        let sound = self.older.iter().all(|older| {
-            older.sealed_with == next
-                && (1..next).contains(&older.number)
-                && older.has_a_right_size()
-                && seen.insert(older.number)
-        });
-        if sound && self.older.is_empty() == (next == 1) {
-            Ok(())
-        } else {
-            Err(Refused::Broken)
+        if self.older.is_empty() != (next == 1) {
+            return Err(Refused::Broken);
         }
+        check_sealed_with(&self.older, next)
     }
 
     /// One lock for each holder of a new key, or for a new invitation, and no other.
@@ -292,6 +320,18 @@ impl Submitted {
         }
         Ok(())
     }
+}
+
+/// Whether these are keys before number `with`, sealed with it, each once.
+fn check_sealed_with(older: &[Older], with: u32) -> Result<(), Refused> {
+    let mut seen = BTreeSet::new();
+    let sound = older.iter().all(|older| {
+        older.sealed_with == with
+            && (1..with).contains(&older.number)
+            && older.has_a_right_size()
+            && seen.insert(older.number)
+    });
+    if sound { Ok(()) } else { Err(Refused::Broken) }
 }
 
 /// Whether there are not too many who get each new key, with a new invitation.

@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, on};
 use ritournelle_core::record::{SealedRecord, Slot};
 use ritournelle_core::roster;
-use ritournelle_core::wire::{Message, Submitted};
+use ritournelle_core::wire::{Mended, Message, Submitted};
 use ritournelle_core::{Id, Refusal};
 use serde_json::json;
 use tracing::error;
@@ -72,6 +72,7 @@ const fn address(method: MethodFilter, path: &'static str, handler: Handler) -> 
 pub const ADDRESSES: &[Address] = &[
     address(MethodFilter::GET, "/api/household", household),
     address(MethodFilter::POST, "/api/household/changes", change),
+    address(MethodFilter::POST, "/api/household/older-keys", older_keys),
     address(MethodFilter::PUT, "/api/household/record", household_record),
     address(
         MethodFilter::PUT,
@@ -254,6 +255,13 @@ fn household(storage: &Storage, caller: &Caller, _: &Asked) -> Result<Response, 
 fn change(storage: &Storage, caller: &Caller, asked: &Asked) -> Result<Response, Refused> {
     let submitted: Submitted = read(asked)?;
     storage.change(caller, &submitted, asked.now)?;
+    Ok(done())
+}
+
+/// Older household keys, sealed again by a device that can.
+fn older_keys(storage: &Storage, caller: &Caller, asked: &Asked) -> Result<Response, Refused> {
+    let mended: Mended = read(asked)?;
+    storage.mend(caller, &mended)?;
     Ok(done())
 }
 

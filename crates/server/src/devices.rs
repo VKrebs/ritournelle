@@ -160,6 +160,15 @@ impl Device {
         storage.change(&self.caller(), &submitted, now()).unwrap();
     }
 
+    /// Mends what it can, if there is something. Tells whether there was.
+    pub fn mends(&self, storage: &Storage) -> bool {
+        let mended = self.looks(storage).opened.mend(&mut rng());
+        if let Some(mended) = &mended {
+            storage.mend(&self.caller(), mended).unwrap();
+        }
+        mended.is_some()
+    }
+
     /// The same for a record.
     pub fn writes(&self, storage: &Storage, make: impl FnOnce(&Look) -> SealedRecord) {
         let record = make(&self.looks(storage));

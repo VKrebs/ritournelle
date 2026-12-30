@@ -132,8 +132,11 @@ const STEPS: &[&str] = &[
             CHECK (household_id <> zeroblob(16)),
         number INTEGER NOT NULL CHECK (number >= 1),
         sealed_with INTEGER NOT NULL CHECK (sealed_with > number),
+        -- Who sent it. The server cannot tell a false one, so nobody takes the place of
+        -- another. Not linked to `member`: a right one is needed also when they are gone.
+        sent_by BLOB NOT NULL CHECK (length(sent_by) = 16 AND sent_by <> zeroblob(16)),
         sealed BLOB NOT NULL CHECK (length(sealed) = 73),
-        PRIMARY KEY (household_id, sealed_with, number)
+        PRIMARY KEY (household_id, sealed_with, number, sent_by)
     ) STRICT;
     CREATE TABLE record (
         household_id BLOB NOT NULL REFERENCES household (id)

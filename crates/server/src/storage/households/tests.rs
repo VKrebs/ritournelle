@@ -376,7 +376,7 @@ fn the_tables_refuse_what_nothing_can_be() {
         format!("key_lock VALUES (x'{home}', {number}, x'{ada}', NULL, zeroblob({length}))")
     };
     let older = |home: &str, number, with, length| {
-        format!("older_key VALUES (x'{home}', {number}, {with}, zeroblob({length}))")
+        format!("older_key VALUES (x'{home}', {number}, {with}, x'{ada}', zeroblob({length}))")
     };
     let record = |home: &str, slot: &str, version, key, length| {
         format!("record VALUES (x'{home}', x'{slot}', {version}, {key}, zeroblob({length}))")
@@ -414,6 +414,8 @@ fn the_tables_refuse_what_nothing_can_be() {
         lock(10, 1168),
         no_holder,
         two_holders,
+        older(&home, 3, 4, 73).replace(&ada, &zeros),
+        older(&home, 3, 4, 73).replace(&ada, short),
         older(&zeros, 1, 2, 73),
         older(&home, 0, 2, 73),
         older(&home, 3, 3, 73),
@@ -1463,6 +1465,79 @@ fn a_closed_link_opens_nothing_new() {
         assert_eq!(open, 0, "{number}: open in the list");
         assert!(!still_opens(&storage, OPEN, &copy), "{number}");
     }
+}
+
+/// Whoever comes in after Sam's false key becomes a manager and removes everyone who
+/// had the keys of before.
+#[test]
+fn what_someone_spoilt_is_mended_before_the_last_who_could_goes() {
+    let (_folder, storage) = only_a();
+    let ada = ada();
+    sam_spoils(&storage, Spoils::Older);
+    let lee = ada.lets_in(&storage, [LINK, NEW], None, "lee");
+    ada.does(&storage, |look| look.role(NEW, Role::Manager));
+    let names = |look: &Look| [ADA, KIM].map(|member| look.name_of(member).is_some());
+
+    // Sam's app does what it can to come first.
+    let mut false_one = ada.looks(&storage).opened.mend(&mut rng()).unwrap();
+    false_one.older[0].sealed.fill(1);
+    storage.mend(&sam_after(), &false_one).unwrap();
+    assert_eq!(names(&lee.looks(&storage)), [false; 2]);
+    assert!(ada.mends(&storage));
+
+    assert_eq!(names(&lee.looks(&storage)), [true; 2]);
+    assert!(!ada.mends(&storage));
+    lee.does(&storage, |look| look.remove(SAM));
+    lee.does(&storage, |look| look.remove(ADA));
+    assert_eq!(names(&lee.looks(&storage)), [true; 2]);
+}
+
+/// Sam is the same member with his other keys.
+fn sam_after() -> Caller {
+    sam().caller()
+}
+
+/// The older keys that are there: which, sealed with which, and by whom.
+fn older_keys_by(storage: &Storage) -> Vec<String> {
+    let query = "SELECT concat_ws(' ', number, sealed_with, lower(hex(sent_by)))
+                 FROM older_key ORDER BY sealed_with, number, sent_by";
+    rows(storage, query)
+}
+
+#[test]
+fn each_member_sends_an_older_key_once() {
+    let (_folder, storage) = only_a();
+    let (ada, sam) = (ada().caller(), sam().caller());
+    let with = |byte| Mended {
+        older: vec![Older {
+            number: 1,
+            sealed_with: 2,
+            sealed: vec![byte; 73],
+        }],
+    };
+    // Sam brought key 2, and sealed key 1 with it.
+    assert_eq!(older_keys_by(&storage), [format!("1 2 {}", id(SAM))]);
+    let answer = storage.mend(&sam, &with(1));
+    assert!(broken(&answer.unwrap_err()));
+
+    storage.mend(&ada, &with(1)).unwrap();
+    let both = [id(ADA), id(SAM)].map(|by| format!("1 2 {by}"));
+    assert_eq!(older_keys_by(&storage), both);
+
+    let before = all(&storage);
+    // The same again, for a device that did not get the answer, and another one.
+    storage.mend(&ada, &with(1)).unwrap();
+    let answer = storage.mend(&ada, &with(2));
+    assert!(broken(&answer.unwrap_err()));
+    assert!(all(&storage) == before);
+
+    // Also after another key came, and who sent it is gone.
+    crate::devices::ada().does(&storage, |look| look.remove(SAM));
+    storage.mend(&ada, &with(1)).unwrap();
+    let answer = storage.mend(&ada, &with(2));
+    assert!(out_of_date(&answer.unwrap_err()));
+    assert!(older_keys_by(&storage).starts_with(&both));
+    assert!(not_found(&storage.mend(&sam, &with(1)).unwrap_err()));
 }
 
 #[test]

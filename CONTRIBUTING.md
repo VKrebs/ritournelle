@@ -275,7 +275,7 @@ What a household writes is sealed on a member's device. The server keeps it with
 | | The server checks | The devices check |
 |---|---|---|
 | The signed list of members | Each new change: its signatures, its author's rights, that it follows the last one, that its sender is its author, that a new invitation ends within 7 days, that no more than 200 get each new key, and how fast the list grows (`LIMITS`) | All of it, from the founding on, each time, and that it goes on from the list they knew. A new device: that it has the last entry which the known one knew |
-| Household keys | That a new key comes with one lock for each member with a login and each open invitation, and with older keys, all of the right length. No lock is kept for an invitation that has expired | That a lock, or an older key, gives the key which the list announces. They use every one that does, and lock a new key to no invitation that has expired |
+| Household keys | That a new key comes with one lock for each member with a login and each open invitation, and with older keys, all of the right length. No lock is kept for an invitation that has expired | That a lock, or an older key, gives the key which the list announces. They use every one that does, lock a new key to no invitation that has expired, and seal older keys again where someone sealed a false one (`Opened::mend`) |
 | Sealed records | Whose record it is, that the sender may write there, its version, its key number and its length | Who signed each part inside, that they were allowed to write it, and that they saw the same list. That none is missing |
 
 - **The signed list alone decides who may do what.** The tables `member` and `invitation` follow it and are never asked about a right.
@@ -288,4 +288,5 @@ What a household writes is sealed on a member's device. The server keeps it with
 
 - **Texts only in translation files.** Every text that people see or hear from a screen reader is there, in every language file, never in the code. [How to add a text](#how-to-add-a-text).
 - **Tell the truth on "What this server knows".** A change that lets the server or another company learn something new updates the page "What this server knows" in the same change. Its sentences are listed in `web/src/screens/ServerKnows.tsx`, one text name each.
+- **Keep the promises of [`docs/security.md`](docs/security.md) true.** A change that touches one, a limit, a setting or the name of a test on that page changes the page too, in the same change. Report a weakness as [SECURITY.md](SECURITY.md) says, never in a public issue.
 - **Never edit a released data upgrade.** Servers have already run it. Add a new upgrade instead.

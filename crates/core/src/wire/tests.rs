@@ -303,6 +303,12 @@ fn messages_have_a_form_that_never_changes() {
     assert_eq!(Everything::from_bytes(&everything_bytes), Ok(everything));
     assert!(submitted.to_bytes() == submitted_bytes);
     let record = submitted.record.clone().unwrap();
+    let mended = Mended {
+        older: submitted.older.clone(),
+    };
+    let mended_bytes = [1, 1, 1, 0xac, 0x02, 2, 6, 7];
+    assert_eq!(mended.to_bytes(), mended_bytes);
+    assert_eq!(Mended::from_bytes(&mended_bytes), Ok(mended));
     assert_eq!(Submitted::from_bytes(&submitted_bytes), Ok(submitted));
     assert_eq!(record.to_bytes(), [1, 0, 2, 3, 1, 8]);
     assert_eq!(SealedRecord::from_bytes(&[1, 0, 2, 3, 1, 8]), Ok(record));
@@ -323,6 +329,7 @@ fn a_message_is_refused_in_any_other_form() {
 
     refuses::<Everything>(&everything);
     refuses::<Submitted>(&submitted);
+    refuses::<Mended>(&[1, 1, 1, 0xac, 0x02, 2, 6, 7]);
     refuses::<SealedRecord>(&[1, 0, 2, 3, 1, 8]);
     // A number written longer than needed.
     let longer = SealedRecord::from_bytes(&[1, 0, 0x82, 0, 3, 1, 8]);
@@ -543,6 +550,78 @@ fn whoever_comes_in_reads_what_was_there() {
         assert_eq!(opened.keys.missing(), [0; 0]);
         assert_eq!(name_of(&opened, ALEX).as_deref(), Some("Alex"));
     }
+}
+
+/// Sam renews his keys, and seals something false in the place of the key before.
+fn with_a_false_link() -> Stored {
+    let mut home = HOME.clone();
+    let mut spoilt = home.makes(SAM, &renew(SAM));
+    spoilt.older[0].sealed.fill(1);
+    home.takes(spoilt);
+    home
+}
+
+/// What someone reads of the name of Alex who got the newest key alone.
+fn with_the_newest_alone(home: &Stored, member: u8) -> Option<String> {
+    let mut given = home.given_to(member);
+    given.locks.drain(..given.locks.len() - 1);
+    name_of(&opens(&given, member).unwrap(), ALEX)
+}
+
+#[test]
+fn a_device_mends_what_someone_sealed_falsely() {
+    let mut home = with_a_false_link();
+    assert_eq!(with_the_newest_alone(&home, ALEX), None);
+    let mut rng = other_random(&home.roster);
+
+    let mended = home.opens(ALEX).mend(&mut rng).unwrap();
+
+    assert_eq!(mended.check(&home.roster), Ok(()));
+    let pairs = mended.older.iter();
+    let pairs: Vec<_> = pairs.map(|one| (one.number, one.sealed_with)).collect();
+    assert_eq!(pairs, [(2, 3)]);
+    // The false one is still there, and comes first.
+    home.everything.older.extend(mended.older);
+    assert_eq!(with_the_newest_alone(&home, ALEX).as_deref(), Some("Alex"));
+    assert_eq!(home.opens(ALEX).mend(&mut rng), None);
+}
+
+#[test]
+fn a_device_mends_only_what_it_can_and_has_to() {
+    let mut rng = NotRandom::default();
+    assert_eq!(HOME.opens(ALEX).mend(&mut rng), None);
+
+    // The present key is missing here: only a new one helps.
+    let mut home = HOME.clone();
+    let mut spoilt = home.makes(SAM, &renew(SAM));
+    let locks = spoilt.locks.iter_mut();
+    locks.for_each(|(_, locked)| locked.fill(1));
+    spoilt.older[0].sealed.fill(1);
+    home.takes(spoilt);
+    assert_eq!(home.opens(ALEX).mend(&mut rng), None);
+}
+
+#[test]
+fn mended_keys_are_older_ones_sealed_with_the_present_one() {
+    // The present key is number 2.
+    let mended = |older: Vec<Older>| Mended { older }.check(&HOME.roster);
+    assert_eq!(mended(vec![an_older_key(1, 2)]), Ok(()));
+
+    let twice = vec![an_older_key(1, 2); 2];
+    let with_a_later_one = vec![an_older_key(1, 3)];
+    let itself = vec![an_older_key(2, 2)];
+    let zero = vec![an_older_key(0, 2)];
+    let mut longer = vec![an_older_key(1, 2)];
+    longer[0].sealed.push(0);
+    for wrong in [vec![], twice, with_a_later_one, itself, zero, longer] {
+        assert_eq!(mended(wrong), Err(Refused::Broken));
+    }
+    // Another key came meanwhile.
+    let home = with_a_false_link();
+    let late = Mended {
+        older: vec![an_older_key(1, 2)],
+    };
+    assert_eq!(late.check(&home.roster), Err(Refused::OutOfDate));
 }
 
 #[test]

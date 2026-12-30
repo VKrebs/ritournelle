@@ -12,7 +12,7 @@ use ritournelle_core::crypto::Signature;
 use ritournelle_core::keys::Older;
 use ritournelle_core::record::{SealedRecord, Slot};
 use ritournelle_core::roster::{self, Counted, Entry, Roster, RosterChange, SignedEntry};
-use ritournelle_core::wire::{Everything, Submitted};
+use ritournelle_core::wire::{Everything, Mended, Submitted};
 use ritournelle_core::{Id, Refusal, Role};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use tracing::warn;
@@ -127,6 +127,36 @@ impl Storage {
         if deleted {
             empty_wal(&connection);
         }
+        Ok(())
+    }
+
+    /// Takes older household keys that a member sealed again with the present one: all
+    /// of them, or none. They are kept beside those that are there, and each member has
+    /// one place for each.
+    ///
+    /// The server cannot tell whether they are right. The devices take the first that
+    /// is.
+    pub fn mend(&self, caller: &Caller, mended: &Mended) -> Result<(), Denied> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (_, roster) = list_for(&transaction, caller)?;
+        let mut there = Vec::new();
+        for older in &mended.older {
+            there.push(older_key_by(&transaction, caller, older)?);
+        }
+        // Sent again by a device that did not get the answer.
+        let sent = mended.older.iter().map(|older| Some(&older.sealed));
+        if !there.is_empty() && there.iter().map(Option::as_ref).eq(sent) {
+            return Ok(());
+        }
+        mended.check(&roster)?;
+        if there.iter().any(Option::is_some) {
+            return Err(Denied::Broken);
+        }
+        for older in &mended.older {
+            insert_older_key(&transaction, caller.household, caller.member, older)?;
+        }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -272,7 +302,7 @@ fn store(
     let household = roster.household();
     insert_entry(transaction, household, entry.number, &submitted.entry, now)?;
     let deleted = follow(transaction, roster, now)?;
-    insert_keys(transaction, roster, submitted, now)?;
+    insert_keys(transaction, roster, submitted, entry.by, now)?;
     if let Some(record) = &submitted.record {
         put_record(transaction, household, record)?;
     }
@@ -325,7 +355,7 @@ fn older_keys(transaction: &Transaction<'_>, household: Id) -> rusqlite::Result<
     transaction
         .prepare(
             "SELECT number, sealed_with, sealed FROM older_key
-             WHERE household_id = ?1 ORDER BY sealed_with, number",
+             WHERE household_id = ?1 ORDER BY sealed_with, number, sent_by",
         )?
         .query_map([household.as_bytes()], |row| {
             Ok(Older {
@@ -335,6 +365,46 @@ fn older_keys(transaction: &Transaction<'_>, household: Id) -> rusqlite::Result<
             })
         })?
         .collect()
+}
+
+/// What the caller sent before in the place of this one.
+fn older_key_by(
+    transaction: &Transaction<'_>,
+    caller: &Caller,
+    older: &Older,
+) -> rusqlite::Result<Option<Vec<u8>>> {
+    transaction
+        .query_row(
+            "SELECT sealed FROM older_key
+             WHERE household_id = ?1 AND sealed_with = ?2 AND number = ?3 AND sent_by = ?4",
+            (
+                caller.household.as_bytes(),
+                older.sealed_with,
+                older.number,
+                caller.member.as_bytes(),
+            ),
+            |row| row.get(0),
+        )
+        .optional()
+}
+
+fn insert_older_key(
+    transaction: &Transaction<'_>,
+    household: Id,
+    sent_by: Id,
+    older: &Older,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "INSERT INTO older_key (household_id, number, sealed_with, sent_by, sealed)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        (
+            household.as_bytes(),
+            older.number,
+            older.sealed_with,
+            sent_by.as_bytes(),
+            &older.sealed,
+        ),
+    )
 }
 
 fn records(transaction: &Transaction<'_>, household: Id) -> rusqlite::Result<Vec<SealedRecord>> {
@@ -486,9 +556,9 @@ fn insert_keys(
     transaction: &Transaction<'_>,
     roster: &Roster,
     submitted: &Submitted,
+    by: Id,
     now: i64,
 ) -> rusqlite::Result<()> {
-    let household = roster.household();
     let invitations = roster.invitations();
     for (holder, locked) in &submitted.locks {
         let invitation = invitations.iter().find(|one| one.id == *holder);
@@ -497,16 +567,7 @@ fn insert_keys(
         }
     }
     for older in &submitted.older {
-        transaction.execute(
-            "INSERT INTO older_key (household_id, number, sealed_with, sealed)
-             VALUES (?1, ?2, ?3, ?4)",
-            (
-                household.as_bytes(),
-                older.number,
-                older.sealed_with,
-                &older.sealed,
-            ),
-        )?;
+        insert_older_key(transaction, roster.household(), by, older)?;
     }
     Ok(())
 }

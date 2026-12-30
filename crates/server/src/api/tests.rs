@@ -12,7 +12,7 @@ use axum::body::{Body, HttpBody, to_bytes};
 use axum::http::{Method, Request, header};
 use axum::routing::get;
 use http_body::Frame;
-use ritournelle_core::keys::{self, HouseholdKey};
+use ritournelle_core::keys::{self, HouseholdKey, Older};
 use ritournelle_core::record::{Given, Unread};
 use ritournelle_core::roster::{Entry, Refused as ListRefused, RosterChange, SignedEntry};
 use ritournelle_core::wire::{Everything, NotOpened};
@@ -36,6 +36,7 @@ const WHO: &str = "x-test-caller";
 const HOUSEHOLD: &str = "/api/household";
 const CHANGES: &str = "/api/household/changes";
 const RECORD: &str = "/api/household/record";
+const OLDER_KEYS: &str = "/api/household/older-keys";
 
 fn by_header(_: &Storage, headers: &HeaderMap) -> Option<Caller> {
     let (household, member) = headers.get(WHO)?.to_str().ok()?.split_once(':')?;
@@ -213,6 +214,7 @@ fn places(
     };
     match path {
         HOUSEHOLD => vec![("nothing", path.into(), vec![])],
+        OLDER_KEYS => vec![("nothing", path.into(), mended().to_bytes())],
         RECORD => vec![("the body", path.into(), of(x).to_bytes())],
         "/api/members/{member}/record" => vec![
             ("path and body", named(x), of(x).to_bytes()),
@@ -224,6 +226,17 @@ fn places(
             .map(|(place, submitted)| (place, path.into(), submitted.to_bytes()))
             .collect(),
         _ => panic!("{path} is not known to the isolation test"),
+    }
+}
+
+/// An older key as Ada could send it to household A. It names nobody.
+fn mended() -> Mended {
+    Mended {
+        older: vec![Older {
+            number: 1,
+            sealed_with: 2,
+            sealed: vec![0; 73],
+        }],
     }
 }
 
@@ -389,6 +402,7 @@ async fn what_is_done_in_one_household_stays_there() {
         (Method::POST, CHANGES.into(), adas.forget(SAM).to_bytes()),
         (Method::POST, CHANGES.into(), adas.forget(KIM).to_bytes()),
         (Method::POST, CHANGES.into(), adas.renew(new).to_bytes()),
+        (Method::POST, OLDER_KEYS.into(), mended().to_bytes()),
     ];
     for address in ADDRESSES {
         let (path, method) = (
@@ -1002,6 +1016,7 @@ async fn a_body_that_cannot_be_read_is_refused_alike() {
             adas.time_zone("Asia/Tokyo").to_bytes(),
         ),
         (record_of(KIM), Method::PUT, adas.away(KIM, true).to_bytes()),
+        (OLDER_KEYS.to_owned(), Method::POST, mended().to_bytes()),
         (
             record_of(UNKNOWN),
             Method::PUT,
@@ -1100,6 +1115,7 @@ async fn a_body_has_to_say_that_it_is_bytes() {
                 adas.role(SAM, Role::Manager).to_bytes(),
             ),
             (RECORD, Method::PUT, adas.time_zone("Asia/Tokyo").to_bytes()),
+            (OLDER_KEYS, Method::POST, mended().to_bytes()),
             (
                 &record_of(KIM),
                 Method::PUT,
