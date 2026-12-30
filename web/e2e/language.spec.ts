@@ -1,4 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./signed-in.ts";
 
 /** Opens a page that says something in words. */
 async function open(page: Page): Promise<string[]> {

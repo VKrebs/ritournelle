@@ -1,6 +1,7 @@
-// Servers with a household, for the tests about signing in: the real program with a data folder of
-// its own, behind a small proxy that a test can listen to, change or stop. The proxy also has the
-// page through which the tests reach the keeper, under `/keeper-page/`.
+// Servers with a household, for the tests that sign in or out or change what the server says: the
+// real program with a data folder of its own, behind a small proxy that a test can listen to,
+// change or stop. The proxy also has the page through which the tests reach the keeper, under
+// `/keeper-page/`. Tests that change nothing share a server: `signed-in.ts`.
 import { type ChildProcess, spawn } from "node:child_process";
 import {
   cpSync,
@@ -61,9 +62,17 @@ export const answerWith = (status: number, type: string, body: string): Answer =
 
 type Running = { child: ChildProcess; port: number; code: Promise<string> };
 
+/** What the server names as its source. `pages.spec.ts` looks for it, to see that the page asks. */
+export const namedSource = "https://code.example.org/ritournelle";
+
 /** Runs the program with this data folder. A server without a household says a setup code. */
 async function start(data: string): Promise<Running> {
-  const env = { ...process.env, RITOURNELLE_DATA: data, RITOURNELLE_LISTEN: "127.0.0.1:0" };
+  const env = {
+    ...process.env,
+    RITOURNELLE_DATA: data,
+    RITOURNELLE_LISTEN: "127.0.0.1:0",
+    RITOURNELLE_SOURCE: namedSource,
+  };
   const child = spawn(program, ["serve"], { env, stdio: ["ignore", "ignore", "pipe"] });
   // Read to the end, so that the program never waits for a reader.
   const lines = createInterface({ input: child.stderr });
@@ -99,6 +108,22 @@ const types: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
   ".wasm": "application/wasm",
 };
+
+/** The program itself, with a copy of the household, and nothing between it and the browser. */
+export async function serveFounded() {
+  const folder = mkdtempSync(join(tmpdir(), "ritournelle-shared-"));
+  const data = join(folder, "data");
+  cpSync(foundedData, data, { recursive: true });
+  const { child, port } = await start(data);
+  return {
+    // By its name, as the server is reached at an address of this machine only.
+    url: `http://localhost:${port}`,
+    remove: async () => {
+      await stop(child);
+      rmSync(folder, { recursive: true, force: true });
+    },
+  };
+}
 
 /** A server with a copy of this data folder, or a new one. */
 export async function serve(from?: string) {
@@ -277,7 +302,7 @@ export async function found(context: BrowserContext): Promise<void> {
 }
 
 /** The state of a browser that is signed in to a copy of the household at this address. */
-const signedInAt = (url: string) =>
+export const signedInAt = (url: string) =>
   JSON.parse(readFileSync(foundedBrowser, "utf8").replaceAll("{url}", url));
 
 /** A browser that was never here. Without a state of its own, it would get that of the test. */

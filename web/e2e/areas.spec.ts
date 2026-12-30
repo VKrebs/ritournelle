@@ -1,7 +1,8 @@
 // Moving between the areas, with a finger, a mouse or a keyboard.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { screenList } from "../src/screen-list.ts";
 import { coveredAreas } from "./lists.ts";
+import { test } from "./signed-in.ts";
 
 const areas = [
   { path: "/", en: "Today", fr: "Aujourd’hui" },

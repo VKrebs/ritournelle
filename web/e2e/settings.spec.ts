@@ -1,8 +1,9 @@
 // The language of the app, and the country whose dates and numbers one is used to.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
-import { refuseStorage } from "./storage.ts";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./signed-in.ts";
+import { choicesKept, refuseStorage } from "./storage.ts";
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const html = (page: Page) => page.locator("html");
@@ -15,7 +16,6 @@ const area = (page: Page, name: string) =>
 /** The countries of the list, without the first choice, which is none. */
 const countryNames = async (page: Page) =>
   (await country(page).locator("option").allTextContents()).slice(1);
-const storage = (page: Page) => page.evaluate(() => ({ ...localStorage }));
 
 /** A code for each language file, so that a contributed language needs no change here. */
 const languageFiles = readdirSync(join(import.meta.dirname, "..", "src", "languages"))
@@ -116,7 +116,7 @@ test.describe("in a French browser", () => {
 
     await spoken(page, "Same as device").check();
     await expect(heading(page)).toHaveText("Foyer");
-    expect(await storage(page)).toEqual({});
+    expect(await choicesKept(page)).toEqual({});
     await speak(["en-US"]);
     await expect(heading(page)).toHaveText("Household");
     await expect(html(page)).toHaveAttribute("lang", "en");

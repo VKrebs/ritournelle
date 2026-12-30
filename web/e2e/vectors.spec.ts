@@ -2,7 +2,8 @@
 // `cargo xtask check` builds this variant of the shared rules, which is never part of the app.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "./signed-in.ts";
 
 const built = join(import.meta.dirname, "..", "..", "target", "vectors", "pkg");
 

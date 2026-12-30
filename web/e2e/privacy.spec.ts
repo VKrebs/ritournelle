@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { screenList } from "../src/screen-list.ts";
+import { test } from "./signed-in.ts";
 
 /** Opens a screen, and waits until it has asked for what it shows: its heading and typefaces. */
 async function open(page: Page, path: string) {
@@ -8,7 +9,7 @@ async function open(page: Page, path: string) {
   await page.evaluate(() => document.fonts.ready);
 }
 
-test("the page contacts only its own server, and nothing is blocked", async ({ page }) => {
+test("the page contacts only its own server, and nothing is blocked", async ({ page, baseURL }) => {
   const hosts = new Set<string>();
   page.on("request", (request) => hosts.add(new URL(request.url()).host));
   const blocked: string[] = [];
@@ -24,7 +25,7 @@ test("the page contacts only its own server, and nothing is blocked", async ({ p
   const rules = page.waitForResponse("**/*.wasm");
   await page.goto("/about");
   expect((await rules).ok()).toBe(true);
-  expect([...hosts]).toEqual(["localhost:4179"]);
+  expect([...hosts]).toEqual([new URL(baseURL ?? "").host]);
   expect(blocked).toEqual([]);
 });
 
@@ -71,7 +72,7 @@ test("only the file of the chosen language is asked for, and nothing about the c
 test.describe("with the service worker", () => {
   test.use({ serviceWorkers: "allow" });
 
-  test("the worker too contacts only this server", async ({ page, context }) => {
+  test("the worker too contacts only this server", async ({ page, context, baseURL }) => {
     const hosts = new Set<string>();
     let byWorker = 0;
     context.on("request", (request) => {
@@ -94,7 +95,7 @@ test.describe("with the service worker", () => {
       await open(page, path);
     }
     expect(byWorker).toBeGreaterThan(0);
-    expect([...hosts]).toEqual(["localhost:4179"]);
+    expect([...hosts]).toEqual([new URL(baseURL ?? "").host]);
     expect(blocked).toEqual([]);
   });
 });

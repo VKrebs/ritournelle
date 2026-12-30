@@ -1,13 +1,8 @@
 // The two notices: the warning about an address without HTTPS, and how to install on an iPhone.
 import AxeBuilder from "@axe-core/playwright";
-import {
-  type Browser,
-  type BrowserContext,
-  test as base,
-  chromium,
-  expect,
-  type Page,
-} from "@playwright/test";
+import { type Browser, type BrowserContext, chromium, expect, type Page } from "@playwright/test";
+import { test as base } from "./signed-in.ts";
+import { choicesKept } from "./storage.ts";
 
 const words = {
   "en-US": {
@@ -177,9 +172,7 @@ test("an iPhone shows how to install, until told not to", async ({ page, context
   await reopened.goto("/");
   await expect(heading(reopened)).toBeVisible();
   await expect(reopened.getByText(words["en-US"].hint)).toHaveCount(0);
-  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([
-    "ritournelle.install-hint",
-  ]);
+  expect(Object.keys(await choicesKept(page))).toEqual(["ritournelle.install-hint"]);
 });
 
 test("the hint closes also when the browser refuses its storage", async ({ page }) => {

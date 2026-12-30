@@ -1,8 +1,8 @@
 // The two plain pages, linked from Household: About and What this server knows.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { namedSource as named } from "./households.ts";
+import { test } from "./signed-in.ts";
 
-/** What `playwright.config.ts` gives the server as `RITOURNELLE_SOURCE`. */
-const named = "https://code.example.org/ritournelle";
 const project = "https://github.com/VKrebs/ritournelle";
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });

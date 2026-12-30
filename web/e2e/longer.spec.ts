@@ -1,10 +1,11 @@
 // Every screen in a language whose texts are longer than the English ones, on a narrow phone:
 // nothing is cut off, and every text that people see or hear came from a language file.
-import { chromium, expect, type Page, test } from "@playwright/test";
+import { chromium, expect, type Page } from "@playwright/test";
 import english from "../src/languages/en.json" with { type: "json" };
 import { screenList } from "../src/screen-list.ts";
 import { coveredAreas, cutChoices } from "./lists.ts";
 import { longer } from "./longer.ts";
+import { test } from "./signed-in.ts";
 
 const phone = { width: 360, height: 800 };
 const locale = "fr-FR";

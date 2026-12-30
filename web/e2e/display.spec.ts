@@ -1,6 +1,7 @@
 // Blackboard or whiteboard: what the device says, what the member chose, and keeping that.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { screenList } from "../src/screen-list.ts";
+import { test } from "./signed-in.ts";
 
 const blackboard = "rgb(34, 42, 40)";
 const whiteboard = "rgb(255, 255, 255)";

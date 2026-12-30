@@ -1,7 +1,8 @@
 // The look of every screen, on both displays, in both languages, on a phone and a computer.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { screenList } from "../src/screen-list.ts";
+import { test } from "./signed-in.ts";
 
 const hand = "Caveat Variable";
 const plain = "Inter Variable";

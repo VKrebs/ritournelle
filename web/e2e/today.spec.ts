@@ -1,4 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./signed-in.ts";
 
 // The clocks change there on 29 March and 25 October 2026, and its day starts before the one in UTC.
 test.use({ locale: "en-GB", timezoneId: "Europe/Paris" });

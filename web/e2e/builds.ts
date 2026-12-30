@@ -67,7 +67,8 @@ function upgrade(folder: string, build: number): void {
   writeFileSync(join(folder, "service-worker.js"), worker);
 }
 
-export async function serveCopy() {
+/** `household` is the address of a real server, which answers what is asked about the household. */
+export async function serveCopy(household: string) {
   const folder = mkdtempSync(join(tmpdir(), "ritournelle-build-"));
   cpSync(dist, folder, { recursive: true });
   /** Every request that reached the server, with what it was answered. */
@@ -94,6 +95,12 @@ export async function serveCopy() {
     }
     if (path === "/api/about") {
       return answer(200, "application/json", '{"source":"https://code.example.org/build"}');
+    }
+    if (path.startsWith("/api/")) {
+      const { cookie = "" } = request.headers;
+      const real = await fetch(household + path, { method: request.method, headers: { cookie } });
+      const type = real.headers.get("content-type") ?? "";
+      return answer(real.status, type, Buffer.from(await real.arrayBuffer()));
     }
     const login = logins.get(path);
     if (login !== undefined) {
@@ -134,7 +141,7 @@ export async function serveCopy() {
     });
 
   return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    url: `http://localhost:${(server.address() as AddressInfo).port}`,
     requests,
     upgrade: () => upgrade(folder, ++builds),
     /** From now on, this file is answered with an error, as not there, or with other content. */

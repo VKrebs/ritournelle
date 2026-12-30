@@ -1,13 +1,20 @@
 // Installing, opening without waiting for the network, and moving to a newer build.
-import { test as base, chromium, expect, type Page } from "@playwright/test";
+import { chromium, expect, type Page } from "@playwright/test";
 import { screenList } from "../src/screen-list.ts";
 import { serveCopy, textOfBuild } from "./builds.ts";
+import { signedInAt } from "./households.ts";
+import { test as base } from "./signed-in.ts";
 
 const test = base.extend<{ build: Awaited<ReturnType<typeof serveCopy>> }>({
-  build: async ({ browserName: _ }, use) => {
-    const build = await serveCopy();
+  build: async ({ shared }, use) => {
+    const build = await serveCopy(shared);
     await use(build);
     await build.remove();
+  },
+  // On both servers. They have one cookie, as a browser tells no ports apart.
+  storageState: ({ shared, build }, use) => {
+    const [there, here] = [signedInAt(shared), signedInAt(build.url)];
+    return use({ ...there, origins: [...there.origins, ...here.origins] });
   },
 });
 
@@ -473,7 +480,9 @@ test("an address of a proxy reaches the server", async ({ page, context, build }
   await page.goto(`${build.url}/cdn-cgi/access/authorized?code=1`);
   await expect(heading(page)).toHaveText("Calendar");
   expect(page.url()).toBe(`${build.url}/calendar`);
-  expect(await context.cookies()).toMatchObject([{ name: "session", value: "new" }]);
+  expect(await context.cookies()).toContainEqual(
+    expect.objectContaining({ name: "session", value: "new" }),
+  );
 });
 
 /** The addresses of the files that are kept on the device. */
