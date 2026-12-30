@@ -370,6 +370,9 @@ impl KeyRing {
     /// false in its place. So whoever gets the new key reads all that the caller
     /// can read, whatever was done before.
     ///
+    /// At most `MOST_OLDER`, the newest first. The rest comes with `mend`, or with the
+    /// key after this one: the caller still has them.
+    ///
     /// The present key itself may be missing here. `None` if there is no number
     /// left.
     pub(crate) fn next(
@@ -383,6 +386,7 @@ impl KeyRing {
         };
         let older = self
             .ends()
+            .take(MOST_OLDER)
             .map(|key| key.seal_with(&next, household, rng))
             .collect();
         Some((next, older))

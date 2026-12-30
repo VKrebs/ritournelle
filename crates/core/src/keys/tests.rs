@@ -369,6 +369,53 @@ fn false_links_are_mended_by_whoever_makes_the_next_key() {
     assert_eq!(missing(&keys, &older, &notices(&keys)), [0; 0]);
 }
 
+/// Sixty keys, and nothing that leads from one to another. A change must still fit into
+/// what the server takes.
+#[test]
+fn what_does_not_fit_into_one_change_comes_with_the_next() {
+    let mut rng = NotRandom::default();
+    let (mut keys, _) = keys(60, &mut rng);
+    let all: Vec<u32> = (1..=60).collect();
+    let mut older = Vec::new();
+    let mut brings = |own: &[u32], older: &mut Vec<Older>| {
+        let (next, with) = ring_of(own, &keys, older)
+            .next(id(HOUSEHOLD), &mut rng)
+            .unwrap();
+        let numbers: Vec<u32> = with.iter().map(|one| one.number).collect();
+        keys.push(next);
+        older.extend(with);
+        numbers
+    };
+
+    let first = brings(&all, &mut older);
+    assert_eq!(first, (11..=60).rev().collect::<Vec<_>>());
+    let with_61: Vec<u32> = (1..=61).collect();
+    let second = brings(&with_61, &mut older);
+    assert_eq!(second, [&[61][..], &first_ten()].concat());
+
+    assert_eq!(missing(&keys, &older, &notices(&keys)), [0; 0]);
+}
+
+fn first_ten() -> Vec<u32> {
+    (1..=10).rev().collect()
+}
+
+/// The same without a new key, by who has them.
+#[test]
+fn what_does_not_fit_is_mended_in_several_steps() {
+    let mut rng = NotRandom::default();
+    let (keys, _) = keys(61, &mut rng);
+    let all: Vec<u32> = (1..=61).collect();
+    let mut older = Vec::new();
+    for expected in [50, 10, 0] {
+        let mended = ring_of(&all, &keys, &older).mend(id(HOUSEHOLD), &mut rng);
+        assert_eq!(mended.len(), expected);
+        older.extend(mended);
+    }
+
+    assert_eq!(missing(&keys, &older, &notices(&keys)), [0; 0]);
+}
+
 #[test]
 fn a_ring_takes_every_key_that_is_right_and_no_other() {
     let mut rng = NotRandom::default();

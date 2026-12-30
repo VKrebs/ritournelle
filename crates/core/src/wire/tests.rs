@@ -625,6 +625,17 @@ fn mended_keys_are_older_ones_sealed_with_the_present_one() {
 }
 
 #[test]
+fn at_most_50_older_keys_are_sent_at_once() {
+    let sent = |count| {
+        let older: Vec<Older> = (1..=count).map(|n| an_older_key(n, 60)).collect();
+        check_sealed_with(&older, 60)
+    };
+
+    assert_eq!(sent(50), Ok(()));
+    assert_eq!(sent(51), Err(Refused::Broken));
+}
+
+#[test]
 fn who_lacks_the_present_key_makes_a_new_one_before_anything_else() {
     let mut home = HOME.clone();
     let mut spoilt = home.makes(SAM, &renew(SAM));

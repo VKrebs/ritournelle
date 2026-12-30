@@ -129,7 +129,7 @@ impl Mended {
     /// is.
     pub fn check(&self, roster: &Roster) -> Result<(), Refused> {
         let present = roster.key().number;
-        if self.older.is_empty() || self.older.len() > keys::MOST_OLDER {
+        if self.older.is_empty() {
             return Err(Refused::Broken);
         }
         if self.older.iter().all(|older| older.sealed_with < present) {
@@ -322,7 +322,8 @@ impl Submitted {
     }
 }
 
-/// Whether these are keys before number `with`, sealed with it, each once.
+/// Whether these are keys before number `with`, sealed with it, each once and not too
+/// many.
 fn check_sealed_with(older: &[Older], with: u32) -> Result<(), Refused> {
     let mut seen = BTreeSet::new();
     let sound = older.iter().all(|older| {
@@ -331,7 +332,11 @@ fn check_sealed_with(older: &[Older], with: u32) -> Result<(), Refused> {
             && older.has_a_right_size()
             && seen.insert(older.number)
     });
-    if sound { Ok(()) } else { Err(Refused::Broken) }
+    if sound && older.len() <= keys::MOST_OLDER {
+        Ok(())
+    } else {
+        Err(Refused::Broken)
+    }
 }
 
 /// Whether there are not too many who get each new key, with a new invitation.
