@@ -665,7 +665,7 @@ fn a_part_is_judged_by_the_list_of_its_time() {
         assert_eq!(home.takes(&record), number == 5, "as of {number}");
         if number > 6 {
             // Sam signed it, so there is more to it than a damaged record.
-            assert_eq!(home.fault_of(&record), Some(Unread::OtherList));
+            assert_eq!(home.fault_of(&record), Some(from_another_list(SAM)));
         }
     }
 }
@@ -993,6 +993,11 @@ fn a_record_that_nobody_answers_for_is_listed() {
     assert_eq!(faults(&resealed(&[newer])), [(kind, Unread::TooNew)]);
 }
 
+/// This member signed something as of another list.
+fn from_another_list(member: u8) -> Unread {
+    Unread::OtherList(Some(id(member)))
+}
+
 /// Two people, whom a dishonest server keeps on two lists that are equally long.
 /// Each is right in itself.
 fn on_two_lists() -> [Home; 2] {
@@ -1016,11 +1021,11 @@ fn a_part_from_another_list_is_told_apart() {
         let mut ignored = ignored.filter(|(slot, _)| *slot == slot_of(SAM));
         ignored.next().map(|(_, why)| why)
     };
-    assert_eq!(told(&of_alex), Some(Unread::OtherList));
+    assert_eq!(told(&of_alex), Some(from_another_list(SAM)));
     assert_eq!(told(&of_sam), None);
     // Nor is it written over without a word.
     let kept = of_alex.try_write(ALEX, away(SAM, true));
-    assert_eq!(kept, Err(Rejected::Unread(Unread::OtherList)));
+    assert_eq!(kept, Err(Rejected::Unread(from_another_list(SAM))));
 
     // Only from its author: anyone could say the rest.
     let mut unsigned = of_sam.parts(slot_of(SAM));
@@ -1133,8 +1138,8 @@ fn a_record_newer_than_the_list_is_not_written_over_without_a_word() {
     // A key that the list does not announce says as much, though nothing inside can be
     // checked: an honest server takes no such record.
     for (mut home, why) in [
-        (same_key, Unread::OtherList),
-        (other_key, Unread::OtherList),
+        (same_key, from_another_list(SAM)),
+        (other_key, Unread::OtherList(None)),
     ] {
         home.makes(SAM, name(SAM, "Samuel"));
         home.roster = old_list.clone();
@@ -1166,12 +1171,12 @@ fn the_reason_that_can_be_put_right_is_told_first() {
     assert_eq!(told(&[g.clone(), b.clone()]), Some(Unread::Broken));
     assert_eq!(told(&[b.clone(), n.clone(), g]), Some(Unread::TooNew));
     let all = [b, n, o];
-    assert_eq!(told(&all), Some(Unread::OtherList));
+    assert_eq!(told(&all), Some(from_another_list(SAM)));
     // The same when it is about writing.
     let mut home = home.clone();
     home.stores(sealed(slot_of(SAM), 2, 2, &all));
     let kept = home.try_write(SAM, name(SAM, "Lou"));
-    assert_eq!(kept, Err(Rejected::Unread(Unread::OtherList)));
+    assert_eq!(kept, Err(Rejected::Unread(from_another_list(SAM))));
 }
 
 #[test]

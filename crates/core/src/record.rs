@@ -136,10 +136,15 @@ pub(crate) struct Reading {
 /// right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unread {
-    /// Its author signed it as of another list of members than the one here. Either a
-    /// dishonest server shows people different lists, or the author's app says
-    /// something false. Members should compare what they see.
-    OtherList,
+    /// The member named here signed a part of it as of another list of members than the
+    /// one here. Either a dishonest server shows people different lists, or that
+    /// member's app says something false: a member can cause this alone. So a page
+    /// names them, for the others to compare what they see, and does not stop for it.
+    ///
+    /// Without a name, the record itself says that it is sealed with a key which the
+    /// list does not announce. No honest server takes such a one, and no member can
+    /// cause it alone.
+    OtherList(Option<Id>),
     /// This device does not have the household key that seals it.
     MissingKey,
     /// It names a later list of members than the one here, which was not given with
@@ -260,7 +265,7 @@ impl SealedRecord {
                     _ if !newer => why,
                     Given::Apart => Unread::OlderList,
                     // An honest server takes a record only with the key of its list.
-                    Given::Together => Unread::OtherList,
+                    Given::Together => Unread::OtherList(None),
                 };
                 reading.faults.push((None, why));
                 return reading;
@@ -326,7 +331,7 @@ impl SealedRecord {
             crypto::verify(&public.sign, SIGN_PURPOSE, &message, &part.signature).is_ok()
         });
         if signed && part.roster.number > 0 {
-            Unread::OtherList
+            Unread::OtherList(Some(part.by))
         } else {
             Unread::Broken
         }

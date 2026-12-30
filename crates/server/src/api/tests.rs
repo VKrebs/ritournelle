@@ -653,8 +653,8 @@ async fn devices_ignore_what_a_tampered_server_accepted() {
         assert!(!look.member(ADA).away);
         // Sam's app wrote them as of a list in which he is a manager.
         let ignored = [
-            (Slot::Household, Unread::OtherList),
-            (Slot::Member(id(ADA)), Unread::OtherList),
+            (Slot::Household, Unread::OtherList(Some(id(SAM)))),
+            (Slot::Member(id(ADA)), Unread::OtherList(Some(id(SAM)))),
         ];
         assert_eq!(household.ignored, ignored);
         // Nothing else is hidden.
