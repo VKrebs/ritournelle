@@ -1266,6 +1266,50 @@ const PAGES: &[(&[(&str, &str)], bool)] = &[
         ],
         false,
     ),
+    // Some proxies name the port that everybody leaves out.
+    (
+        &[
+            ("origin", "https://chores.example"),
+            ("host", "chores.example:443"),
+        ],
+        true,
+    ),
+    (
+        &[
+            ("origin", "http://192.168.1.10"),
+            ("host", "192.168.1.10:80"),
+        ],
+        true,
+    ),
+    (&[("origin", "http://[::1]"), ("host", "[::1]:80")], true),
+    (
+        &[
+            ("origin", "https://chores.example"),
+            ("host", "chores.example:80"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "http://chores.example"),
+            ("host", "chores.example:443"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "https://chores.example"),
+            ("host", "chores.example:4430"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "https://chores.example:8443"),
+            ("host", "chores.example:443"),
+        ],
+        false,
+    ),
     (&[("origin", "null"), ("host", "null")], false),
     (
         &[("origin", "chores.example"), ("host", "chores.example")],

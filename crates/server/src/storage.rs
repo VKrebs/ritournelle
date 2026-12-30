@@ -1041,7 +1041,10 @@ fn without_waiting<T>(
 
 fn configure(connection: &Connection) -> Result<()> {
     connection.pragma_update(None, "journal_mode", "WAL")?;
-    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    // Each change is on the disk before anyone hears of it. Devices remember which
+    // records and changes they saw: if a power cut took one back, they would call the
+    // server dishonest.
+    connection.pragma_update(None, "synchronous", "FULL")?;
     connection.pragma_update(None, "foreign_keys", true)?;
     connection.pragma_update(None, "secure_delete", true)?;
     Ok(())
@@ -1631,6 +1634,18 @@ mod tests {
             .unwrap();
         upgrade(&mut connection, &[orphaning], 3).unwrap_err();
         assert_eq!(number(&connection, "PRAGMA foreign_keys"), 1);
+    }
+
+    /// With `NORMAL`, a power cut could take back what was answered already.
+    #[test]
+    fn what_is_answered_is_safe_on_the_disk() {
+        let folder = tempfile::tempdir().unwrap();
+
+        let storage = Storage::open(folder.path()).unwrap();
+
+        // 2 is FULL.
+        let connection = storage.connection.lock().unwrap();
+        assert_eq!(number(&connection, "PRAGMA synchronous"), 2);
     }
 
     #[test]

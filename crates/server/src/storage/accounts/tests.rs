@@ -230,9 +230,28 @@ fn only_the_day_of_use_is_kept() {
     assert_eq!(changes(), before);
     // Not even whether two devices are used together.
     assert_eq!(days(&storage)[1].1, made);
-    // The clock was wrong, and was put right.
-    assert!(uses(noon(1)).first_use_today);
-    assert_eq!(days(&storage)[0], (made, made + 1));
+    // The clock is behind for a while: the day never goes back.
+    assert!(!uses(noon(1)).first_use_today);
+    assert_eq!(days(&storage)[0], (made, made + 3));
+}
+
+/// A machine without a battery may start in 1970, until it hears the time.
+#[test]
+fn a_clock_that_was_behind_signs_nobody_out() {
+    for behind in [1, 89, 90, 91, 20_000] {
+        let (_folder, storage) = only_a();
+        let today = now();
+        let before = days(&storage);
+        let known = |at: i64| storage.caller_of(&ada().token(), at).unwrap();
+
+        let caller = known(today - behind * DAY).unwrap();
+        storage.clear_the_past(today - behind * DAY);
+
+        assert!(!caller.first_use_today, "{behind}");
+        assert_eq!(days(&storage), before, "{behind}");
+        storage.clear_the_past(today);
+        assert!(known(today).is_some(), "{behind}");
+    }
 }
 
 #[test]

@@ -78,7 +78,8 @@ pub enum Rejected {
 pub enum Present<'a> {
     /// There is none. If the device ever saw one there, nothing is written: the server
     /// would take only version 1 again, and every device that saw that one or a later
-    /// one refuses it. Only the server can give back what is missing.
+    /// one refuses it. That ends when the server gives back what is missing. For this
+    /// device alone, signing in again ends it too, as it then has seen nothing.
     None,
     /// Everything in it is kept, or nothing is written. A part that is worth
     /// nothing is no loss if the change takes its place.

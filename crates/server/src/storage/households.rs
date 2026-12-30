@@ -740,7 +740,8 @@ impl Storage {
 
     /// Takes the founding of a household, or the change with which someone comes in:
     /// `roster` is the list with it. It is checked and stored as any other change,
-    /// with an account beside it, until these two have addresses.
+    /// with an account beside it. No address takes the second yet, and the first only on
+    /// a new server.
     pub fn add_test_login(
         &self,
         roster: &Roster,

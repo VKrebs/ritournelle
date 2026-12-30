@@ -14,8 +14,10 @@ use crate::storage::Storage;
 use crate::storage::households::{Caller, Denied};
 use crate::{random, web};
 
-/// The name of the cookie. A browser takes one that begins with `__Host-` only from this
-/// very host, over HTTPS or from the same machine, and gives it to no other.
+/// The name of the cookie. A browser takes one that begins with `__Host-` only over HTTPS
+/// or from the same machine, and gives it to no other host. But a cookie knows no ports:
+/// another program on the same host, whatever its port, gets this one too, and can put
+/// its own in the place. So nothing else that is not trusted belongs on that host.
 pub const COOKIE: &str = "__Host-ritournelle";
 
 /// How many days a session lasts without being used, and so does its cookie.
@@ -28,6 +30,12 @@ const PURPOSE: &str = "ritournelle/v1/session-token";
 /// is kept.
 pub fn day(time: i64) -> i64 {
     time.div_euclid(24 * 3600)
+}
+
+/// The last day that no longer counts at this time: a session that was not used after it
+/// has ended.
+pub fn last_day_that_ended(now: i64) -> i64 {
+    day(now) - DAYS
 }
 
 /// What shows that a request belongs to a session. Whoever has it is that member.
@@ -44,8 +52,8 @@ impl Token {
         random::bytes().map(Self)
     }
 
-    /// The one that a request came with. With two cookies of our name, nobody can tell
-    /// which is ours, so none is.
+    /// The one that a request came with. No browser sends two cookies of our name, as they
+    /// all have the same host and path. If there are two all the same, that is nobody.
     pub fn from_headers(headers: &HeaderMap) -> Option<Self> {
         let sent = headers.get_all(header::COOKIE).iter();
         let mut ours = sent

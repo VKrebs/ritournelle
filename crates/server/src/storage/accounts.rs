@@ -46,7 +46,7 @@ impl Storage {
                 "SELECT member.household_id, member.id, session.last_used_on
                  FROM session JOIN member USING (account_id)
                  WHERE token_hash = ?1 AND last_used_on > ?2",
-                (session, today - sessions::DAYS),
+                (session, sessions::last_day_that_ended(now)),
                 |row| {
                     let (household, member) = (row.get(0)?, row.get(1)?);
                     let last: i64 = row.get(2)?;
@@ -58,7 +58,9 @@ impl Storage {
             household,
             member,
             session,
-            first_use_today: last != today && note_use(&connection, &session, today),
+            // Only forwards: a clock that is behind for a while would otherwise end
+            // the session once it is right again.
+            first_use_today: last < today && note_use(&connection, &session, today),
         }))
     }
 
@@ -234,7 +236,7 @@ fn note_use(connection: &Connection, session: &[u8; 32], today: i64) -> bool {
 pub(super) fn delete_unused_sessions(connection: &Connection, now: i64) -> rusqlite::Result<usize> {
     connection.execute(
         "DELETE FROM session WHERE last_used_on <= ?1",
-        [sessions::day(now) - sessions::DAYS],
+        [sessions::last_day_that_ended(now)],
     )
 }
 
@@ -298,8 +300,9 @@ fn password_of(
     }))
 }
 
-/// What the server keeps to check a password. The device sends a value that the
-/// password gives after much work, so it cannot be guessed from this.
+/// What the server keeps to check a password. Whoever gets it cannot sign in with it, as
+/// the proof cannot be worked out from it. They can try passwords against it, and each
+/// try costs the work that a device has with one.
 fn check_value(proof: &Proof) -> [u8; 32] {
     fingerprint("ritournelle/v1/password-check", proof.as_bytes())
 }

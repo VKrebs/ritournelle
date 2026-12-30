@@ -76,19 +76,28 @@ async fn check_page(request: Request, next: Next) -> Response {
 /// the same machine. Elsewhere, such as `http://192.168.1.10:8080`, the host that the
 /// page came from has to be the one that is asked. A program that sends neither is
 /// refused too.
+///
+/// Whether that page came over HTTP or HTTPS is not looked at: behind a proxy, the server
+/// does not know which it should be. That is enough. Over HTTPS, every browser that can
+/// run the app sends `Sec-Fetch-Site`, and there a page of `http://` is another site.
+/// Over HTTP, whoever is on the way can change everything as it is.
 fn from_our_page(headers: &HeaderMap) -> bool {
     const SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
     if headers.contains_key(SITE) {
         return only(headers, SITE) == Some("same-origin");
     }
-    let page = only(headers, header::ORIGIN).and_then(|origin| {
-        let host = origin.strip_prefix("https://");
-        host.or_else(|| origin.strip_prefix("http://"))
-    });
-    match (page, only(headers, header::HOST)) {
-        (Some(page), Some(asked)) => !page.is_empty() && page.eq_ignore_ascii_case(asked),
-        _ => false,
-    }
+    let (Some(origin), Some(asked)) = (only(headers, header::ORIGIN), only(headers, header::HOST))
+    else {
+        return false;
+    };
+    // A browser leaves out the port that its scheme has anyway, and a proxy may add it.
+    [("https://", ":443"), ("http://", ":80")]
+        .into_iter()
+        .filter_map(|(scheme, port)| Some((origin.strip_prefix(scheme)?, port)))
+        .any(|(page, port)| {
+            let is = |host: &str| !host.is_empty() && page.eq_ignore_ascii_case(host);
+            is(asked) || asked.strip_suffix(port).is_some_and(is)
+        })
 }
 
 /// The value of a header that is there once.

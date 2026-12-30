@@ -151,6 +151,10 @@ pub enum Unread {
     /// The server gives back an older record, or a backup was restored: the two look the
     /// same. No member can cause it alone, as an honest server takes only the next
     /// version, under the present key. So it comes before `OtherList`, which one can.
+    ///
+    /// It ends once the server gives a record that is no older, or when someone signs in
+    /// again on this device, which then has seen nothing. So a page never tells people to
+    /// do that before they know what it hides.
     Older,
     /// This device has seen another record with this version, and an honest server takes
     /// only one for each. It also happens after a backup was restored, once someone has
