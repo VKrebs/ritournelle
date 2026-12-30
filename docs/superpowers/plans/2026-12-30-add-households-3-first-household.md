@@ -6,7 +6,7 @@
 
 **Architecture:** All secrets live in a *web worker*, a part of the page that runs beside the screen. It loads the encryption (`crates/core`), talks to the server and keeps the member's keys on the device; the screen only gets names and settings. The server checks a value derived from the password, never the password, and hands out a session in a cookie.
 
-**Tech Stack:** As before. New in `server`: `unicode-normalization` 0.1, `hmac` 0.13. No new package in `web`.
+**Tech Stack:** As before. New in `server`: `unicode-normalization` 0.1. What the server needs of cryptography comes from `core::crypto`. No new package in `web`.
 
 **Spec:** `openspec/changes/add-households/`: `design.md`, `specs/authentication`, `specs/household-encryption`, `specs/privacy`, and group 3 of `tasks.md`.
 
@@ -55,7 +55,7 @@ Not in this pull request, on purpose: using the recovery code, the list of devic
 
 **Interfaces — Produces:**
 - `record::Settings { name: String, time_zone: String, first_day: u8 }`, public, with 1 for Monday to 7 for Sunday. `Change::Settings(Settings)` replaces the time zone alone. The name follows the rules of `names.rs`.
-- `unlock::UserName`: `UserName::parse(&str) -> Result<UserName, NotAUserName>`: 1 to 64 characters, each a letter, a digit, a mark, `.`, `_` or `-`, at least one letter or digit. It takes a name that is already in its settled form (NFKC, small letters); making and checking that form is left to the page and to the server. `from_password` takes a `&UserName`.
+- `unlock::UserName`: `UserName::parse(&str) -> Result<UserName, NotAUserName>`: 1 to 64 characters with at least one letter or digit, without white space, without what `names.rs` calls misleading, and without the signs of ASCII other than `.`, `_` and `-`. It takes a name that is already in its settled form (NFKC, small letters); making and checking that form is left to the page and to the server. `from_password` takes a `&UserName`.
 - In `wire.rs`, each a `Message`: `AskWork { user_name }`, `Work` (as an answer), `SignIn { user_name, proof, device }`, `SignedIn { lock }`, `SetUp { code, user_name, work, proof, password_lock, recovery_lock, founding, settings, profile, device }`. `SetUp::check(&self, now) -> Result<Roster, Refused>` says whether the household holds together: a founding, one key lock, both records of the right slots at version 1, both locks of the right length.
 - `device::Kept { bundle: Bundle, seen: Seen }`, `to_bytes() -> Zeroizing<Vec<u8>>`, `from_bytes`. `Kept::open(self, &Everything) -> Result<(Opened, Kept), (NotOpened, Kept)>` opens with the place and what was seen before, and gives back what to keep now.
 - `Unread::Older`: a record with a lower version, or a lower key number, than this device has seen. It is left out and told.
@@ -87,6 +87,7 @@ Not in this pull request, on purpose: using the recovery code, the list of devic
 - The value that proves the password is stored as SHA-256 with a purpose, and compared in constant time.
 - `from_our_page(headers)`: `Sec-Fetch-Site: same-origin`; if a browser does not send it, an `Origin` whose host is that of `Host`. Applied once, before anything else, to every method but GET and HEAD.
 - `OPEN_ADDRESSES`, a list like `ADDRESSES`: a test fails if an address of the app is in neither.
+- `Storage::set_up(&SetUp, now) -> Result<Token, Denied>` stores the account, the password, both locks, the household with its first entry, key lock and records, and a session, in one transaction that first asks that there is no account. Its address and the code come in Task 3; the tests here use it to have someone who can sign in.
 - `Attempts`: in memory, at most 10,000 names, the oldest forgotten; it takes the time as a value. Over the limit: 429 `wait`, with `Retry-After`, for known and unknown names alike, without looking at the proof.
 
 - [ ] **Step 1: Failing tests:** `the_right_password_opens_a_session`, `a_wrong_password_and_an_unknown_name_get_the_same_answer` (whole answers compared, also after 10 failures), `an_unknown_name_gets_the_same_work_each_time`, `after_ten_failures_an_attempt_every_thirty_seconds`, `an_ended_session_is_refused_at_once`, `a_session_that_ends_while_a_request_is_sent_changes_nothing`, `a_failing_database_is_not_a_missing_session`, `a_session_ends_after_90_days_without_use`, `only_the_day_of_use_is_kept`, `a_request_from_another_site_is_refused` (table of headers, all addresses), `every_address_is_for_members_or_open_on_purpose`, `the_cookie_is_hidden_from_scripts_and_bound_to_this_server`, `no_secret_is_in_the_data_folder_or_the_log` (token, proof, password), `restoring_a_backup_ends_every_session`, `a_lock_of_other_keys_is_not_taken` (what the server can see: length, and that it is the caller's own), isolation of the new addresses.
@@ -100,7 +101,7 @@ Not in this pull request, on purpose: using the recovery code, the list of devic
 **Interfaces — Produces:** `POST /api/setup/code` (204, or 403 `wrong_code`), `POST /api/setup` with `SetUp` → 204 and the cookie.
 
 - While there is no account, each start makes a new code, 16 characters of the alphabet of the recovery code in 4 groups, and writes it to standard error, whatever `RITOURNELLE_LOG` says. Only its fingerprint stays in memory. Small letters, spaces and dashes do not matter when it is typed.
-- Founding stores the account, the password, both locks, the household, its first entry, key lock and records, and a session in one transaction, which first asks that there is no account. The same `SetUp` sent again, within the time that the code is known, gets a session and changes nothing.
+- `Storage::set_up` of Task 2 does the storing. The same `SetUp` sent again, within the time that the code is known, gets a session and changes nothing.
 - The guide says where to read the code, for Docker and without it.
 
 - [ ] **Step 1: Failing tests:** `the_code_works_once`, `without_the_code_nothing_is_created`, `the_code_is_said_even_when_the_log_is_off`, `a_server_with_an_account_has_no_code`, `of_two_set_ups_at_once_one_wins`, `a_set_up_sent_again_is_answered_and_not_done_twice`, `a_set_up_that_fails_halfway_leaves_nothing`, `nobody_can_register_uninvited` (every open address, after setup), and in `tests/serve.rs` a real program that is set up, stopped, started again and signed in to.
@@ -132,11 +133,12 @@ keeper.signOut(): Promise<void>;
 - After a sign-in, if the list has gone on, the password's lock is made again with the new place.
 - The version on **About** comes from the page's own build, so that it no longer waits for the shared program.
 
+- There is no screen for it yet. The browser tests of this task load a small page that is built beside the app into `target` and never into it, as the test values of the encryption are.
+
 - [ ] **Step 1: Failing tests,** in the browser, against a server of their own: `the first screen does not wait for the encryption` (the file is held back, and the screen is there), `the screen answers while a password is worked on` (no pause above 100 ms), `the password and the recovery code are in no request` (every body, address and header, also in other encodings), `accents typed in two ways open the same household`, `signing out in one tab signs out the other`, `an unreachable server signs nobody out`, `a list from before the last known change is refused`. In Node: the store, the form of names, the failures.
 - [ ] **Step 2: See them fail, write the code, see them pass**
-- [ ] **Step 3: One household for all browser tests:** a setup step founds it once and saves the state of the browser; tests with a server of their own copy its data folder. Compare the time of all browser tests before and after, and write both down.
-- [ ] **Step 4: Measure** the size of the shared program, and the time to the first screen on a slowed-down processor (Chrome's 6×) before and after. Write both into the plan.
-- [ ] **Step 5: Commit** `feat(web): keep keys and encryption in a worker`
+- [ ] **Step 3: Measure** the size of the shared program, and the time to the first screen on a slowed-down processor (Chrome's 6×) before and after. Write both into the plan.
+- [ ] **Step 4: Commit** `feat(web): keep keys and encryption in a worker`
 
 ### Task 5: Sign-in screen and signing out (OpenSpec 3.4)
 
@@ -149,10 +151,12 @@ keeper.signOut(): Promise<void>;
 - Over plain HTTP, the screen says why nobody can sign in, and who can change it.
 - Signed in, **Household** shows its name, its members, who manages it, and **Sign out**. The date in the header is that of the household's time zone.
 - After signing in, the address that was asked for is shown, and the focus is on its heading.
+- On a server without a household, a sentence says so until Task 6 puts the first start there.
 
-- [ ] **Step 1: Failing browser tests** for each line above, on both sizes and displays, with the accessibility check, and with the keyboard alone.
-- [ ] **Step 2: See them fail, write the code, see them pass**
-- [ ] **Step 3: Commit** `feat(web): add the sign-in screen`
+- [ ] **Step 1: One household for all browser tests:** a setup step founds it once, through the page of Task 4, and saves the state of the browser; tests with a server of their own copy its data folder. Compare the time of all browser tests before and after, and write both down.
+- [ ] **Step 2: Failing browser tests** for each line above, on both sizes and displays, with the accessibility check, and with the keyboard alone.
+- [ ] **Step 3: See them fail, write the code, see them pass**
+- [ ] **Step 4: Commit** `feat(web): add the sign-in screen`
 
 ### Task 6: First-start screens (OpenSpec 3.4)
 
