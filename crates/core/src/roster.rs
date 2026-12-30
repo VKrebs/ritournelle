@@ -108,6 +108,15 @@ pub enum RosterChange {
     },
 }
 
+/// Whose changes are counted together, for a limit on how fast the list grows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counted {
+    /// Each member by themself: whoever lost a device must be able to shut it out,
+    /// whatever others did.
+    ForTheAuthor,
+    ForTheHousehold,
+}
+
 /// An entry as it is sent and stored: the very bytes that were signed. The
 /// order of the fields is part of the messages in `wire`: never change it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,25 +238,25 @@ impl RosterChange {
         }
     }
 
-    /// Whether it makes the list longer without closing anything. Nothing ever shortens
-    /// the list, so the server limits how many of these it takes. The others need no
-    /// limit: each closes something that one of these opened, and a removal must
-    /// never be refused for a limit.
-    pub fn opens_something(&self) -> bool {
+    /// Whose limit counts it, if it makes the list longer without closing anything.
+    /// Nothing ever shortens the list, so the server limits how many of these it takes.
+    /// The others need no limit: each closes something that one of these opened, and a
+    /// removal must never be refused for a limit.
+    pub fn counted(&self) -> Option<Counted> {
         match self {
+            Self::RenewKeys { .. } => Some(Counted::ForTheAuthor),
             Self::Add { .. }
             | Self::Invite { .. }
             | Self::ChangeRole {
                 to: Role::Manager, ..
-            }
-            | Self::RenewKeys { .. } => true,
+            } => Some(Counted::ForTheHousehold),
             Self::Found { .. }
             | Self::CancelInvitation { .. }
             | Self::Join { .. }
             | Self::ChangeRole {
                 to: Role::Member, ..
             }
-            | Self::Remove { .. } => false,
+            | Self::Remove { .. } => None,
         }
     }
 }

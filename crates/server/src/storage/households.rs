@@ -11,7 +11,7 @@ use std::time::Duration;
 use ritournelle_core::crypto::Signature;
 use ritournelle_core::keys::Older;
 use ritournelle_core::record::{SealedRecord, Slot};
-use ritournelle_core::roster::{self, Entry, Roster, RosterChange, SignedEntry};
+use ritournelle_core::roster::{self, Counted, Entry, Roster, RosterChange, SignedEntry};
 use ritournelle_core::wire::{Everything, Submitted};
 use ritournelle_core::{Id, Refusal, Role};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
@@ -207,8 +207,10 @@ fn check_sender(entry: &Entry, caller: &Caller) -> Result<(), Denied> {
 
 const DAY: i64 = 24 * 3600;
 
-/// How many changes that open something the server takes: a number of days, the most
-/// `RenewKeys` of one member in these days, and the most changes of a household.
+/// How many changes that close nothing the server takes: a number of days, the most
+/// renewals of keys by one member in these days, and the most other changes in a
+/// household. The two are counted apart, so that nobody uses up what another needs to
+/// shut out a lost device.
 ///
 /// Renewing their keys is all that a plain member can do to the list, and each time
 /// everyone gets another household key.
@@ -222,24 +224,27 @@ fn check_limits(
     entry: &Entry,
     now: i64,
 ) -> Result<(), Denied> {
-    if !entry.change.opens_something() {
+    let Some(counted) = entry.change.counted() else {
         return Ok(());
-    }
-    let renews = |entry: &Entry| matches!(entry.change, RosterChange::RenewKeys { .. });
+    };
     let times = times_of_receipt(transaction, entry.household)?;
-    for (days, most_renewals, most) in LIMITS {
+    for (days, most_of_one, most_of_all) in LIMITS {
+        let most = match counted {
+            Counted::ForTheAuthor => most_of_one,
+            Counted::ForTheHousehold => most_of_all,
+        };
         // None from the future, which are there if the clock of the server was wrong.
         let recent = times
             .iter()
             .zip(entries)
             .filter(|(at, _)| (now - days * DAY + 1..=now).contains(*at));
-        let (mut renewals, mut all) = (0, 0);
+        let mut count = 0;
         for (_, signed) in recent {
             let earlier = signed.read().map_err(|_| Denied::BadList)?;
-            all += usize::from(earlier.change.opens_something());
-            renewals += usize::from(earlier.by == entry.by && renews(&earlier));
+            let same = counted == Counted::ForTheHousehold || earlier.by == entry.by;
+            count += usize::from(earlier.change.counted() == Some(counted) && same);
         }
-        if all >= most || renews(entry) && renewals >= most_renewals {
+        if count >= most {
             return Err(Denied::TooMany);
         }
     }

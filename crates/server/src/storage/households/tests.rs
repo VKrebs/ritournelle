@@ -884,6 +884,32 @@ fn nobody_renews_their_keys_without_end() {
     renews(start + 365 * DAY).unwrap();
 }
 
+/// Someone may have lost a device. A manager who does harm must not keep them from
+/// shutting it out, not even after being removed.
+#[test]
+fn a_manager_who_uses_up_the_limit_keeps_nobody_from_renewing_their_keys() {
+    let (_folder, storage) = only_a();
+    let (ada, sam) = (ada(), sam());
+    let lee = ada.lets_in(&storage, [LINK, NEW], None, "lee");
+    date_all(&storage, now() - 400 * DAY);
+    ada.does(&storage, |look| look.role(SAM, Role::Manager));
+    adds_before(&storage, &sam, now() - HOUR, 99);
+    refuses(
+        &storage,
+        &sam,
+        &sam.looks(&storage).add(UNKNOWN, "Max"),
+        too_many,
+    );
+    ada.does(&storage, |look| look.remove(SAM));
+
+    // A manager, and a plain member.
+    for device in [ada, lee] {
+        let new = new_keys_of(A, device.member);
+        let renewal = device.looks(&storage).renew(new);
+        change(&storage, &device, &renewal).unwrap();
+    }
+}
+
 #[test]
 fn a_household_does_not_grow_without_end_but_can_always_close_things() {
     let (_folder, storage) = only_a();
@@ -894,15 +920,15 @@ fn a_household_does_not_grow_without_end_but_can_always_close_things() {
     ada.does(&storage, |look| look.invite(LINK, None));
     // It closes something, so it takes the place of nothing.
     ada.does(&storage, |look| look.cancel(OPEN));
+    // Nor is this counted here.
+    let new = new_keys_of(A, SAM);
+    sam.does(&storage, |look| look.renew(new));
+    let sam = Device { secret: new, ..sam };
     // The last of 100, by whoever.
     sam.does(&storage, |look| look.add(NEW, "Lee"));
 
     let look = ada.looks(&storage);
-    for more in [
-        look.add(UNKNOWN, "Max"),
-        look.invite(LINK + 1, None),
-        look.renew(new_keys_of(A, ADA)),
-    ] {
+    for more in [look.add(UNKNOWN, "Max"), look.invite(LINK + 1, None)] {
         refuses(&storage, &ada, &more, too_many);
     }
     // What closes something is never refused, and is not counted.

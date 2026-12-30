@@ -1118,17 +1118,18 @@ fn what_closes_nothing_is_what_a_limit_counts() {
         member: id(LEE),
         public: secret(LEE).public(),
     };
-    for (change, counts) in [
-        (add(LEE), true),
-        (invite(FIRST, None), true),
-        (role(SAM, Role::Manager), true),
-        (renew(secret(LEE).public()), true),
-        (cancel(FIRST), false),
-        (join, false),
-        (role(SAM, Role::Member), false),
-        (remove(SAM), false),
+    let household = Some(Counted::ForTheHousehold);
+    for (change, counted) in [
+        (add(LEE), household),
+        (invite(FIRST, None), household),
+        (role(SAM, Role::Manager), household),
+        (renew(secret(LEE).public()), Some(Counted::ForTheAuthor)),
+        (cancel(FIRST), None),
+        (join, None),
+        (role(SAM, Role::Member), None),
+        (remove(SAM), None),
     ] {
-        assert_eq!(change.opens_something(), counts, "{change:?}");
+        assert_eq!(change.counted(), counted, "{change:?}");
     }
 }
 
