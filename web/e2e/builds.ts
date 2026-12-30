@@ -46,17 +46,21 @@ function upgrade(folder: string, build: number): void {
     return name;
   };
   const script = find(/^index-.*\.js$/);
+  const keeper = find(/^worker-.*\.js$/);
   const rules = find(/\.wasm$/);
   const nextScript = `index-build${build}.js`;
+  const nextKeeper = `worker-build${build}.js`;
   const nextRules = `rules-build${build}.wasm`;
   const earlierList = workerData(folder);
   let code = read(`assets/${script}`);
   code = change(code, textOfBuild(build - 1), textOfBuild(build));
-  code = change(code, rules, nextRules);
+  code = change(code, keeper, nextKeeper);
   writeFileSync(join(assets, nextRules), readFileSync(join(assets, rules)));
+  writeFileSync(join(assets, nextKeeper), change(read(`assets/${keeper}`), rules, nextRules));
   writeFileSync(join(assets, nextScript), code);
   writeFileSync(join(folder, "index.html"), change(read("index.html"), script, nextScript));
   rmSync(join(assets, script));
+  rmSync(join(assets, keeper));
   rmSync(join(assets, rules));
   // The worker of the next build keeps the files of the next build.
   const worker = change(read("service-worker.js"), earlierList, workerData(folder));

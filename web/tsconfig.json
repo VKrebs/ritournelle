@@ -1,7 +1,8 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    // The last one for the generated package, which names what a browser may not have.
+    "lib": ["ES2023", "DOM", "DOM.Iterable", "ESNext.Disposable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
@@ -14,6 +15,6 @@
     "erasableSyntaxOnly": true
   },
   "include": ["src", "scripts", "e2e", "vite.config.ts", "playwright.config.ts"],
-  // It runs beside the page, with other globals: `tsconfig.worker.json` checks it.
-  "exclude": ["src/service-worker.ts"]
+  // They run beside the page, with other globals: `tsconfig.worker.json` checks them.
+  "exclude": ["src/service-worker.ts", "src/keeper/worker.ts"]
 }

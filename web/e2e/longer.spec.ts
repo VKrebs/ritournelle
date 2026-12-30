@@ -28,10 +28,6 @@ async function open(page: Page, path: string) {
   await page.clock.setFixedTime(new Date("2026-09-30T12:00:00"));
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^⟦.+⟧$/);
-  if (path === "/about") {
-    // The version arrives after the rest of the screen.
-    await expect(page.getByTestId("core-version")).toHaveText(/\d/);
-  }
   // A typeface is asked for when a text is first laid out, so lay out before waiting for it.
   await page.evaluate(() => {
     document.body.getBoundingClientRect();

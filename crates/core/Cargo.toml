@@ -11,11 +11,11 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 # Off for the server, which needs nothing made for browsers.
-wasm = ["dep:wasm-bindgen"]
+wasm = ["dep:wasm-bindgen", "dep:getrandom"]
 # What only the server may do. It does not compile for browsers.
 server = []
 # The browser check of the published test values. Never in the app.
-vectors = ["wasm", "dep:getrandom"]
+vectors = ["wasm"]
 
 [dependencies]
 argon2.workspace = true

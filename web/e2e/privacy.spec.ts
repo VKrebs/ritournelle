@@ -20,9 +20,10 @@ test("the page contacts only its own server, and nothing is blocked", async ({ p
   for (const { path } of screenList) {
     await open(page, path);
   }
-  // The shared rules are the last thing About loads.
+  // The shared rules are the last thing that a page loads.
+  const rules = page.waitForResponse("**/*.wasm");
   await page.goto("/about");
-  await expect(page.getByTestId("core-version")).toHaveText(/^Version \d/);
+  expect((await rules).ok()).toBe(true);
   expect([...hosts]).toEqual(["localhost:4179"]);
   expect(blocked).toEqual([]);
 });

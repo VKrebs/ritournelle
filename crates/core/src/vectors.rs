@@ -4,6 +4,12 @@
 
 use getrandom::SysRng;
 use rand_core::UnwrapErr;
+#[cfg(feature = "vectors")]
+use {
+    crate::device::Kept,
+    crate::wire::{Everything, Message, Submitted},
+    crate::{Id, Profile, Wanted},
+};
 
 use crate::crypto::{
     Argon2idInput, Receiving, Secret, Signing, argon2id, hkdf_sha256, hpke_open, lock_to, open,
@@ -43,6 +49,24 @@ pub fn round_with_real_randomness() -> bool {
         && opened.is_ok_and(|opened| opened.as_slice() == content)
         && verified.is_ok()
         && matches!(unlocked, Ok(Ok(unlocked)) if unlocked.as_slice() == content)
+}
+
+/// The message that adds a member by name, for a device that keeps this. `None` if it
+/// cannot be made.
+#[cfg(feature = "vectors")]
+pub fn add_a_member(kept: &[u8], everything: &[u8], name: &str) -> Option<Vec<u8>> {
+    let rng = &mut UnwrapErr(SysRng);
+    let everything = Everything::from_bytes(everything).ok()?;
+    let (opened, kept) = Kept::from_bytes(kept).ok()?.open(&everything).ok()?;
+    let name = name.to_owned();
+    let wanted = Wanted::Add {
+        member: Id::random(rng),
+        profile: Profile { name },
+    };
+    let (roster, keys, bundle) = (&opened.roster, &opened.keys, &kept.bundle);
+    // The time counts only for invitations.
+    let change = Submitted::make(roster, keys, bundle.member, &bundle.secret, &wanted, 0, rng);
+    Some(change.ok()?.to_bytes())
 }
 
 /// Keys for the browser test to time, and what is done with them.

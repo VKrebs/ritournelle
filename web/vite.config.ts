@@ -27,8 +27,20 @@ function offlineList(): Plugin {
   };
 }
 
+/** The version that the server program and the shared rules have too. */
+function version(): string {
+  const cargo = readFileSync(join(import.meta.dirname, "..", "Cargo.toml"), "utf8");
+  const found = /^\[workspace\.package\]\nversion = "([^"]+)"$/m.exec(cargo)?.[1];
+  if (found === undefined) {
+    throw new Error("Cargo.toml has no version where it is looked for.");
+  }
+  return found;
+}
+
 export default defineConfig({
   plugins: [react(), offlineList()],
+  define: { VERSION: JSON.stringify(version()) },
+  worker: { format: "es" },
   build: {
     // The server will refuse inline scripts and `data:` files, so every file stays a file.
     assetsInlineLimit: 0,

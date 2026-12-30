@@ -280,10 +280,45 @@ test("the new build is asked to take over only once the page has loaded", async 
   expect(sinceLoad).toBeGreaterThanOrEqual(500);
 });
 
+test("the new build is asked to take over only once this page has all of its files", async ({
+  page,
+  build,
+}) => {
+  await visitTwice(page, build.url);
+  build.upgrade();
+  await page.reload();
+  await newBuildWaits(page);
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("asked") !== null) {
+      return;
+    }
+    // A keeper that takes longer to load than the rest of the page.
+    window.Worker = class extends EventTarget {
+      onmessage: ((event: { data: unknown }) => void) | null = null;
+      constructor() {
+        super();
+        setTimeout(() => this.onmessage?.({ data: { kind: "loaded" } }), 1500);
+      }
+      postMessage() {}
+      terminate() {}
+    } as unknown as typeof Worker;
+    const post = ServiceWorker.prototype.postMessage;
+    ServiceWorker.prototype.postMessage = function (...message) {
+      sessionStorage.setItem("asked", String(performance.now()));
+      (post as (...args: unknown[]) => void).apply(this, message);
+    };
+  });
+  await page.reload();
+  await expect(page.getByText(nextText)).toBeVisible({ timeout: 40_000 });
+  const asked = Number(await page.evaluate(() => sessionStorage.getItem("asked")));
+  expect(asked).toBeGreaterThanOrEqual(2000);
+});
+
 test("another open tab keeps working on the earlier build", async ({ page, context, build }) => {
   await visitTwice(page, build.url);
   const other = await context.newPage();
   const loads = await countLoads(other);
+  await reachWorker(other);
   await other.goto(build.url);
   await expect(other.getByText(nowText)).toBeVisible();
   build.upgrade();
@@ -299,8 +334,42 @@ test("another open tab keeps working on the earlier build", async ({ page, conte
   await other.getByRole("navigation").getByRole("link", { name: "Household" }).click();
   await other.getByRole("main").getByRole("link", { name: "About" }).click();
   await expect(other.getByTestId("core-version")).toHaveText(/^Version \d/);
+  // Signing in too: only the shared rules know that this can be no user name.
+  expect(await signInTo(other, "l éa")).toBe("bad_user_name");
   expect(await loads()).toBe(1);
+  const files = other.workers().map((worker) => new URL(worker.url()).pathname);
+  expect(files).toEqual([expect.stringMatching(/^\/assets\/worker-(?!build2)/)]);
 });
+
+/** Lets a test talk to the worker of the keeper, as no screen does yet. */
+function reachWorker(page: Page) {
+  return page.addInitScript(() => {
+    const { Worker } = window;
+    window.Worker = class extends Worker {
+      constructor(...input: ConstructorParameters<typeof Worker>) {
+        super(...input);
+        Object.assign(window, { keeperWorker: this });
+      }
+    };
+  });
+}
+
+/** Asks the keeper to sign someone in, and gives the reason why it does not. */
+function signInTo(page: Page, userName: string): Promise<string> {
+  return page.evaluate(
+    (userName) =>
+      new Promise((resolve) => {
+        const { keeperWorker } = window as unknown as { keeperWorker: Worker };
+        keeperWorker.addEventListener("message", ({ data }) => {
+          if (data.id === -1) {
+            resolve(data.failure);
+          }
+        });
+        keeperWorker.postMessage({ id: -1, step: "signIn", input: { userName, password: "" } });
+      }),
+    userName,
+  );
+}
 
 for (const [when, use] of [
   ["a key was pressed", (page: Page) => page.keyboard.press("Tab")],

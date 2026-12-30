@@ -1,10 +1,10 @@
 {
-  // The service worker has the globals of a worker, not those of a page.
+  // These have the globals of a worker, not those of a page.
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "lib": ["ES2023", "WebWorker"],
+    "lib": ["ES2023", "WebWorker", "ESNext.Disposable"],
     "types": []
   },
-  "include": ["src/service-worker.ts"],
+  "include": ["src/service-worker.ts", "src/keeper/worker.ts"],
   "exclude": []
 }

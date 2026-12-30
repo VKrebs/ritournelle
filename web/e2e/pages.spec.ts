@@ -16,7 +16,6 @@ const pages = {
     knows: "What this server knows",
     household: "Household",
     version: /^Version \d+\.\d+\.\d+-dev$/,
-    unavailable: "The version is not available.",
     sections: [
       [
         "What it can read",
@@ -44,7 +43,6 @@ const pages = {
     knows: "Ce que sait ce serveur",
     household: "Foyer",
     version: /^Version \d+\.\d+\.\d+-dev$/,
-    unavailable: "La version n’est pas disponible.",
     sections: [
       [
         "Ce qu’il peut lire",
@@ -109,13 +107,11 @@ for (const locale of ["en-US", "fr-FR"] as const) {
       await expect(heading(page)).toHaveText(words.knows);
     });
 
-    test("About still shows licence and source without the server or the shared rules", async ({
-      page,
-    }) => {
+    test("About is whole without the server or the shared rules", async ({ page }) => {
       await page.route("**/api/about", (route) => route.abort());
       await page.route("**/*.wasm", (route) => route.abort());
       await page.goto("/about");
-      await expect(page.getByTestId("core-version")).toHaveText(words.unavailable);
+      await expect(page.getByTestId("core-version")).toHaveText(words.version);
       await expect(main(page)).toContainText(words.licence);
       // Nothing was seen on this device yet, so it is the project's own address.
       await expect(source(page)).toHaveAttribute("href", project);
