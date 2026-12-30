@@ -7,6 +7,7 @@
 
 use rand_core::CryptoRng;
 
+use crate::device::Seen;
 use crate::household::{Change, Household, Present, Rejected, present_key};
 use crate::keys::{HouseholdKey, KeyRing, LinkSecret, MemberSecret};
 use crate::record::Profile;
@@ -186,7 +187,11 @@ impl Submitted {
                 let (of, profile) = (*member, profile.clone());
                 let name = Change::Profile { of, profile };
                 let none = Present::None;
-                Some(Household::write(&after, keys, none, by, secret, name, rng)?)
+                // Nobody saw a record of someone who was never here.
+                let seen = Seen::default();
+                Some(Household::write(
+                    &after, keys, none, by, secret, &seen, name, rng,
+                )?)
             }
             _ => None,
         };

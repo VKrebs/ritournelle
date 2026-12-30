@@ -222,7 +222,17 @@ impl Home {
     ) -> Result<SealedRecord, Rejected> {
         let mut rng = NotRandom::default();
         let (roster, keys) = (&self.roster, ring(key));
-        Household::write(roster, keys, present, id(by), secret, change, &mut rng)
+        let seen = Seen::default();
+        Household::write(
+            roster,
+            keys,
+            present,
+            id(by),
+            secret,
+            &seen,
+            change,
+            &mut rng,
+        )
     }
 
     pub fn try_write(&self, by: u8, change: Change) -> Result<SealedRecord, Rejected> {
@@ -1126,6 +1136,7 @@ fn a_record_under_a_missing_key_is_not_written_over_without_a_word() {
             present,
             by,
             secret,
+            &Seen::default(),
             away(SAM, true),
             &mut rng,
         )

@@ -65,7 +65,8 @@ pub enum Rejected {
     /// The secret or the household key is not the present one of the list.
     WrongKeys,
     /// Something in the present record cannot be taken over, and the caller did not
-    /// say that it may be lost.
+    /// say that it may be lost. Or the record is not the one that this device saw, and
+    /// no other device would take what follows it: see `Present`.
     Unread(Unread),
     /// No record can follow the present one: it is another one's, or has the last
     /// version there is.
@@ -75,22 +76,28 @@ pub enum Rejected {
 /// What stands where a record is written.
 #[derive(Clone, Copy, Debug)]
 pub enum Present<'a> {
-    /// There is none. If the device ever saw one there, the person is asked first:
-    /// see `Unread::Missing`.
+    /// There is none. If the device ever saw one there, nothing is written: the server
+    /// would take only version 1 again, and every device that saw that one or a later
+    /// one refuses it. Only the server can give back what is missing.
     None,
     /// Everything in it is kept, or nothing is written. A part that is worth
     /// nothing is no loss if the change takes its place.
     Keep(&'a SealedRecord),
     /// Whatever cannot be taken over is lost, for good. Only for someone who was
     /// told so and wants it.
+    ///
+    /// That holds for what this device has seen to be false too: nothing in it is taken
+    /// over. But if the next version is not higher than the one that was seen, nothing
+    /// is written even so. The server takes no other version, and the devices would
+    /// refuse this one.
     Replace(&'a SealedRecord),
 }
 
 impl Household {
     /// Puts together what the list and the records say. What is not allowed, or
     /// does not open, is left out and hides nothing else. What is missing is told, and
-    /// what is older than this device has `seen`. The records that are taken are added
-    /// to that.
+    /// what does not fit the records that this device has `seen`. Those that are taken
+    /// are added to them.
     pub fn open(
         roster: &Roster,
         keys: &KeyRing,
@@ -108,10 +115,9 @@ impl Household {
             let slot = record.slot;
             let fault = if there.contains(&slot) {
                 Some(Unread::Broken)
-            } else if seen.knows_newer_than(record) {
-                Some(Unread::Older)
             } else {
-                household.take(record, roster, keys, given, seen)
+                let before = seen.fault_of(record);
+                before.or_else(|| household.take(record, roster, keys, given, seen))
             };
             there.push(slot);
             // One reason for each record.
@@ -138,13 +144,18 @@ impl Household {
     /// The record that makes this change, for the caller to send. What it does not
     /// touch in the present record stays as it is, signed by who wrote it. The list,
     /// the keys and the present record are those that the device has just fetched,
-    /// together.
+    /// together, and `seen` is what it keeps since then.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is of another type, so that none is taken for another"
+    )]
     pub fn write(
         roster: &Roster,
         keys: &KeyRing,
         present: Present<'_>,
         by: Id,
         secret: &MemberSecret,
+        seen: &Seen,
         change: Change,
         rng: &mut impl CryptoRng,
     ) -> Result<SealedRecord, Rejected> {
@@ -159,11 +170,21 @@ impl Household {
         let (slot, said) = change.into_part();
         said.check()?;
         let version = next_version(slot, present).ok_or(Rejected::NoneAfter)?;
+        if version <= seen.version_of(slot) {
+            return Err(Rejected::Unread(match present {
+                Present::None => Unread::Missing,
+                Present::Keep(_) | Present::Replace(_) => Unread::Older,
+            }));
+        }
 
         let before = match present {
             Present::None => Reading::default(),
+            Present::Replace(record) if seen.fault_of(record).is_some() => Reading::default(),
             Present::Replace(record) => record.read(roster, keys, Given::Together),
             Present::Keep(record) => {
+                if let Some(why) = seen.fault_of(record) {
+                    return Err(Rejected::Unread(why));
+                }
                 let before = record.read(roster, keys, Given::Together);
                 if let Some(why) = before.loss(said.kind()) {
                     return Err(Rejected::Unread(why));

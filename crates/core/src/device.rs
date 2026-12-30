@@ -16,11 +16,12 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use zeroize::Zeroizing;
 
 use crate::Id;
+use crate::crypto;
 use crate::form;
 use crate::household::{Change, Household, Present, Rejected};
 use crate::keys::MemberSecret;
 use crate::names::can_name_a_device;
-use crate::record::{Profile, SealedRecord, Settings, Slot};
+use crate::record::{Profile, SealedRecord, Settings, Slot, Unread};
 use crate::roster::Refused;
 use crate::unlock::{self, Bundle, Means, Proof, RecoveryCode, UserName, Work, from_password};
 use crate::wire::{Everything, NotOpened, Opened, SetUp, Submitted};
@@ -28,6 +29,8 @@ use crate::wire::{Everything, NotOpened, Opened, SetUp, Submitted};
 /// The number that the bytes of `Kept` begin with. What changes takes the next one, so
 /// that a later version can still read what a device has.
 const FORMAT: u8 = 1;
+
+const FINGERPRINT_PURPOSE: &str = "ritournelle/v1/seen-record";
 
 /// What a device writes into its own storage, as long as its member is signed in there.
 /// The secret is wiped from the memory when this is dropped.
@@ -39,38 +42,63 @@ pub struct Kept {
 }
 
 /// How far a device has seen each record, by which it notices that the server gives back
-/// an older one. What is missing stays remembered.
+/// an older one, or another in its place. What is missing stays remembered.
+///
+/// It is what the server gave, never what the device sent: if the answer to a change is
+/// lost, another one may have come first. Only what sets up a household is seen from
+/// the start, as nobody else can write there before.
 ///
 /// The form is part of `Kept`: never change it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen(BTreeMap<Slot, Highest>);
 
 /// The highest numbers of the versions of one record, and of the household keys that
-/// sealed them.
+/// sealed them, with the fingerprint of the sealed bytes of the last one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Highest {
     version: u32,
     key: u32,
+    fingerprint: [u8; 32],
+}
+
+impl From<&SealedRecord> for Highest {
+    fn from(record: &SealedRecord) -> Self {
+        Self {
+            version: record.version,
+            key: record.key,
+            fingerprint: crypto::fingerprint(FINGERPRINT_PURPOSE, &record.sealed),
+        }
+    }
 }
 
 impl Seen {
-    /// Whether this record is older than one that the device saw in its place. A higher
-    /// version is too if it has an older key: an honest device writes with the present
-    /// one, and whoever lost access knows those before.
-    pub(crate) fn knows_newer_than(&self, record: &SealedRecord) -> bool {
-        let highest = self.0.get(&record.slot);
-        highest.is_some_and(|seen| record.version < seen.version || record.key < seen.key)
+    /// Why this record cannot stand where the device saw what it saw.
+    ///
+    /// It is older also with a higher version, if it has an older key: an honest device
+    /// writes with the present one, and whoever lost access knows those before. And it
+    /// is another one also with a newer key, as each change has a version of its own.
+    pub(crate) fn fault_of(&self, record: &SealedRecord) -> Option<Unread> {
+        let seen = self.0.get(&record.slot)?;
+        if record.version < seen.version || record.key < seen.key {
+            return Some(Unread::Older);
+        }
+        let swapped = record.version == seen.version && Highest::from(record) != *seen;
+        swapped.then_some(Unread::Swapped)
     }
 
-    /// Remembers a record. Only for one that is no older than what is known, and that a
+    /// The highest version seen of this record, or 0.
+    pub(crate) fn version_of(&self, slot: Slot) -> u32 {
+        self.0.get(&slot).map_or(0, |seen| seen.version)
+    }
+
+    /// Remembers a record. Only for one that fits what is known, and that a
     /// member answers for who might write in it when they did: anyone could otherwise
     /// make up a number so high that the device would never take the right record again.
     ///
     /// With the server's help, such a member can still do just that, also one who is a
     /// former manager by now, as nobody can tell when they signed.
     pub(crate) fn note(&mut self, record: &SealedRecord) {
-        let SealedRecord { version, key, .. } = *record;
-        self.0.insert(record.slot, Highest { version, key });
+        self.0.insert(record.slot, record.into());
     }
 }
 
@@ -201,7 +229,9 @@ pub fn set_up(
     let (roster, keys, founding) = founded.map_err(NotSetUp::List)?;
 
     let write = |change, rng: &mut _| {
-        Household::write(&roster, &keys, Present::None, member, &secret, change, rng)
+        // A household that is new has no record yet.
+        let (none, seen) = (Present::None, Seen::default());
+        Household::write(&roster, &keys, none, member, &secret, &seen, change, rng)
     };
     let settings = write(Change::Settings(settings), rng).map_err(NotSetUp::Settings)?;
     let named = Change::Profile {

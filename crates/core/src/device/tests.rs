@@ -152,10 +152,31 @@ impl Server {
             Present::Keep(&self.everything.records[0]),
             bundle.member,
             &bundle.secret,
+            &Seen::default(),
             Change::Settings(settings(name)),
             &mut self.rng,
         );
         self.puts(written.unwrap())
+    }
+
+    /// What this device makes of a change, by what it keeps.
+    fn writes(
+        &mut self,
+        (opened, kept): (&Opened, &Kept),
+        present: Present<'_>,
+        change: Change,
+    ) -> Result<SealedRecord, Rejected> {
+        let Kept { bundle, seen } = kept;
+        Household::write(
+            &opened.roster,
+            &opened.keys,
+            present,
+            bundle.member,
+            &bundle.secret,
+            seen,
+            change,
+            &mut self.rng,
+        )
     }
 }
 
@@ -263,6 +284,134 @@ fn a_higher_version_under_an_older_key_is_left_out() {
 }
 
 #[test]
+fn a_record_swapped_for_another_of_the_same_version_is_left_out() {
+    let mut server = Server::new();
+    let (before, kept) = opens(kept(), &server.everything);
+    let first = server.renames(&before, "The Attic");
+    let (_, mut kept) = opens(kept, &server.everything);
+    let attic = server.puts(first.clone());
+    server.renames(&before, "The Cellar");
+    let cellar = server.everything.records[0].clone();
+    // The same version under the next key, which only looks newer.
+    server.brings_a_new_key();
+    let (after, _) = opens(self::kept(), &server.everything);
+    let fresh = Kept {
+        seen: Seen::default(),
+        ..self::kept()
+    };
+    let change = Change::Settings(settings("The Garden"));
+    let garden = server.writes((&after, &fresh), Present::Keep(&first), change);
+
+    for (other, key) in [(cellar, 1), (garden.unwrap(), 2)] {
+        assert_eq!((other.version, other.key), (2, key));
+        server.puts(other);
+        let opened;
+        (opened, kept) = opens(kept, &server.everything);
+        assert_eq!(name_of(&opened), None);
+        assert_eq!(fault_of(&opened), Some(Unread::Swapped));
+    }
+
+    server.puts(attic);
+    let (opened, _) = opens(kept, &server.everything);
+    assert_eq!(name_of(&opened), Some("The Attic"));
+}
+
+/// A device remembers what the server gave, and not what it sent. So it may learn
+/// later that another change came first.
+#[test]
+fn a_device_that_got_no_answer_takes_what_the_server_has() {
+    let mut server = Server::new();
+    let (opened, kept) = opens(kept(), &server.everything);
+    let present = server.everything.records[0].clone();
+    let change = Change::Settings(settings("Mine"));
+    let sent = server.writes((&opened, &kept), Present::Keep(&present), change);
+    assert_eq!(sent.unwrap().version, 2);
+
+    server.renames(&opened, "Theirs");
+    let (opened, kept) = opens(kept, &server.everything);
+
+    assert_eq!(name_of(&opened), Some("Theirs"));
+    let present = server.everything.records[0].clone();
+    let change = Change::Settings(settings("Mine"));
+    let sent = server.writes((&opened, &kept), Present::Keep(&present), change);
+    assert_eq!(sent.unwrap().version, 3);
+}
+
+#[test]
+fn nothing_is_written_over_a_record_that_was_put_back() {
+    let mut server = Server::new();
+    let (opened, kept) = opens(kept(), &server.everything);
+    let old = server.renames(&opened, "The Attic");
+    let (opened, kept) = opens(kept, &server.everything);
+    let mut writes = |present: Present<'_>| {
+        let change = Change::Settings(settings("New"));
+        server.writes((&opened, &kept), present, change)
+    };
+
+    // The server would take only version 2, or 1, which other devices refuse as this
+    // one does. Not even whoever wants to lose something can write that.
+    let older = Err(Rejected::Unread(Unread::Older));
+    assert_eq!(writes(Present::Keep(&old)), older);
+    assert_eq!(writes(Present::Replace(&old)), older);
+    let missing = Err(Rejected::Unread(Unread::Missing));
+    assert_eq!(writes(Present::None), missing);
+}
+
+/// The next version is one that every device takes, so a person can go on from there.
+/// But nothing that was in the false record comes along.
+#[test]
+fn a_swapped_record_is_replaced_without_what_is_in_it() {
+    let mut server = Server::new();
+    let (opened, kept) = opens(kept(), &server.everything);
+    let me = kept.bundle.member;
+    let away = |away| Change::Away { of: me, away };
+    let first = server.everything.records[1].clone();
+    let present = Present::Keep(&first);
+    let mine = server
+        .writes((&opened, &kept), present, away(true))
+        .unwrap();
+    let swapped = server
+        .writes((&opened, &kept), present, away(false))
+        .unwrap();
+    server.everything.records[1] = mine;
+    let (opened, kept) = opens(kept, &server.everything);
+
+    let refused = server.writes((&opened, &kept), Present::Keep(&swapped), away(true));
+    assert_eq!(refused, Err(Rejected::Unread(Unread::Swapped)));
+    let replaced = server.writes((&opened, &kept), Present::Replace(&swapped), away(true));
+    server.everything.records[1] = replaced.unwrap();
+
+    assert_eq!(server.everything.records[1].version, 3);
+    let (opened, _) = opens(kept, &server.everything);
+    let alex = &opened.household.members[0];
+    assert_eq!((&alex.profile, alex.away), (&None, true));
+    assert_eq!(opened.household.ignored, []);
+}
+
+#[test]
+fn a_higher_version_under_an_older_key_can_be_replaced() {
+    let mut server = Server::new();
+    let (before, _) = opens(kept(), &server.everything);
+    server.renames(&before, "Mine");
+    let first = server.renames(&before, "All mine");
+    let false_one = server.puts(first);
+    server.brings_a_new_key();
+    let (after, _) = opens(kept(), &server.everything);
+    server.renames(&after, "The Attic");
+    let (opened, kept) = opens(kept(), &server.everything);
+    let mut writes = |present: Present<'_>| {
+        let change = Change::Settings(settings("New"));
+        server.writes((&opened, &kept), present, change)
+    };
+
+    assert_eq!((false_one.version, false_one.key), (3, 1));
+    let kept_as_is = writes(Present::Keep(&false_one));
+    assert_eq!(kept_as_is, Err(Rejected::Unread(Unread::Older)));
+    let replaced = writes(Present::Replace(&false_one)).unwrap();
+    assert_eq!((replaced.version, replaced.key), (4, 2));
+}
+
+#[test]
 fn a_missing_record_stays_remembered() {
     let mut server = Server::new();
     let (opened, kept) = opens(kept(), &server.everything);
@@ -343,13 +492,17 @@ fn a_list_without_the_last_known_entry_is_refused_and_the_keys_stay() {
 
 #[test]
 fn what_a_device_keeps_has_a_form_that_never_changes() {
+    let fingerprint_of_nothing = crate::crypto::fingerprint("ritournelle/v1/seen-record", b"");
     let bytes = [
-        // The format, then two records: whose, the version and the number of the key.
+        // The format, then two records: whose, the version, the number of the key and
+        // the fingerprint.
         &[1, 2][..],
         &[0, 0xac, 0x02, 2],
+        &fingerprint_of_nothing,
         &[1],
         &[5; 16],
         &[1, 1],
+        &[9; 32],
         // The household, the member, the secret, the anchor and the place.
         &[4; 16],
         &[5; 16],
@@ -373,14 +526,23 @@ fn what_a_device_keeps_has_a_form_that_never_changes() {
         key,
         sealed: Vec::new(),
     };
-    for (version, key, older) in [(300, 2, false), (299, 2, true), (300, 1, true)] {
-        let record = record(version, key);
-        assert_eq!(
-            kept.seen.knows_newer_than(&record),
-            older,
-            "{version} {key}"
-        );
+    let (older, swapped) = (Some(Unread::Older), Some(Unread::Swapped));
+    for (version, key, fault) in [
+        (300, 2, None),
+        (301, 2, None),
+        (301, 3, None),
+        (299, 2, older),
+        (299, 3, older),
+        (300, 1, older),
+        (301, 1, older),
+        (300, 3, swapped),
+    ] {
+        let fault_of = kept.seen.fault_of(&record(version, key));
+        assert_eq!(fault_of, fault, "{version} {key}");
     }
+    let mut other = record(300, 2);
+    other.sealed.push(0);
+    assert_eq!(kept.seen.fault_of(&other), swapped);
 
     let refused = |bytes: &[u8], why| assert_eq!(read(bytes).err(), Some(why));
     for length in 0..bytes.len() {
@@ -392,7 +554,8 @@ fn what_a_device_keeps_has_a_form_that_never_changes() {
     refused(&[&[2], &bytes[1..]].concat(), Refused::TooNew);
     refused(&[2], Refused::TooNew);
     // The same record twice.
-    let twice = [&[1, 2, 0, 1, 1, 0, 1, 1][..], &bytes[bytes.len() - 132..]].concat();
+    let one = [&[0, 1, 1][..], &[9; 32]].concat();
+    let twice = [&[1, 2][..], &one, &one, &bytes[bytes.len() - 132..]].concat();
     refused(&twice, Refused::Broken);
 }
 
@@ -625,8 +788,16 @@ fn the_settings_of_another_household_do_not_open() {
     set_up.settings = message_of(&OTHER_HOME).settings;
     assert!(set_up.check(NOW).is_ok());
 
-    let (opened, _) = opens(kept(), &Server::with(set_up).everything);
+    let server = Server::with(set_up);
+    let new_device = Kept {
+        seen: Seen::default(),
+        ..kept()
+    };
 
-    assert_eq!(name_of(&opened), None);
-    assert_eq!(fault_of(&opened), Some(Unread::Broken));
+    // The one that made the household knows what it made.
+    for (device, why) in [(new_device, Unread::Broken), (kept(), Unread::Swapped)] {
+        let (opened, _) = opens(device, &server.everything);
+        assert_eq!(name_of(&opened), None);
+        assert_eq!(fault_of(&opened), Some(why));
+    }
 }

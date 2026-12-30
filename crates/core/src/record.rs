@@ -16,8 +16,9 @@
 //!
 //! What this cannot prevent: a signature shows who wrote a part, but not when.
 //!
-//! - The server can give back an older record. A device that saw a newer one leaves it
-//!   out (`Unread::Older`), but a new device cannot know.
+//! - The server can give back an older record, or another one of the same version. A
+//!   device that saw the right one leaves it out (`Unread::Older`, `Unread::Swapped`),
+//!   but a new device cannot know.
 //! - Whoever may write a record can drop a part that someone else wrote, or put
 //!   back an older one. With the server's help, so can anyone who has the household
 //!   key, as long as the newest part stays.
@@ -151,6 +152,10 @@ pub enum Unread {
     /// same. No member can cause it alone, as an honest server takes only the next
     /// version, under the present key. So it comes before `OtherList`, which one can.
     Older,
+    /// This device has seen another record with this version, and an honest server takes
+    /// only one for each. It also happens after a backup was restored, once someone has
+    /// written the version again, or if the record is damaged on the server.
+    Swapped,
     /// The member named here signed a part of it as of another list of members than the
     /// one here. Either a dishonest server shows people different lists, or that
     /// member's app says something false: a member can cause this alone. So a page
@@ -172,9 +177,9 @@ pub enum Unread {
     /// There is none, though the list says that there should be: of a present member,
     /// or of the household. It was never written, or the server holds it back.
     ///
-    /// Which of the two cannot be told here. A device remembers the records that it saw
-    /// (`device::Seen`). If it knew this one, writing a first one again would lose what
-    /// others wrote: it asks the person before, as for `Present::Replace`.
+    /// Which of the two is not told here. But a device remembers the records that it saw
+    /// (`device::Seen`), and `Household::write` begins none again that it knew: see
+    /// `Present::None`.
     Missing,
 }
 

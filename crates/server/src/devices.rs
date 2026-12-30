@@ -9,7 +9,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use getrandom::SysRng;
 use getrandom::rand_core::UnwrapErr;
 use ritournelle_core::crypto::fingerprint;
-use ritournelle_core::device::{DeviceName, SetUpDraft, set_up};
+use ritournelle_core::device::{DeviceName, Seen, SetUpDraft, set_up};
 use ritournelle_core::keys::{HouseholdKey, KeyRing, LinkSecret, MemberSecret, Older};
 use ritournelle_core::record::{SealedRecord, Slot};
 use ritournelle_core::roster::{Entry, Roster, SignedEntry};
@@ -395,7 +395,18 @@ impl Look {
         let Device { member, secret, .. } = self.device;
         let keys = &self.opened.keys;
         let mut rng = rng();
-        Household::write(roster, keys, present, id(member), secret, change, &mut rng).unwrap()
+        let seen = Seen::default();
+        Household::write(
+            roster,
+            keys,
+            present,
+            id(member),
+            secret,
+            &seen,
+            change,
+            &mut rng,
+        )
+        .unwrap()
     }
 
     pub fn name_of(&self, member: u8) -> Option<&str> {

@@ -127,7 +127,17 @@ fn writes(
 ) -> Result<SealedRecord, Rejected> {
     let mut rng = NotRandom::default();
     let (roster, keys) = (&opened.roster, &opened.keys);
-    Household::write(roster, keys, present, id(by), keys_of(by), change, &mut rng)
+    let (seen, secret) = (Seen::default(), keys_of(by));
+    Household::write(
+        roster,
+        keys,
+        present,
+        id(by),
+        secret,
+        &seen,
+        change,
+        &mut rng,
+    )
 }
 
 /// What `by` makes of what their device opened.
