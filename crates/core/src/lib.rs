@@ -11,6 +11,7 @@ mod household;
 mod id;
 pub mod keys;
 mod making;
+mod names;
 mod permission;
 pub mod record;
 pub mod roster;
