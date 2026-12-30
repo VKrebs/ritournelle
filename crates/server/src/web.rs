@@ -26,7 +26,7 @@ use tracing::{info, warn};
 
 use crate::api::{self, Identify};
 use crate::storage::{Clock, Storage, now};
-use crate::{log, protection};
+use crate::{log, protection, sessions};
 
 /// How long requests in progress may take once the server was asked to stop.
 const LAST_REQUESTS: Duration = Duration::from_secs(5);
@@ -105,9 +105,9 @@ struct App {
     about: Arc<str>,
 }
 
-/// The router of the program, which accepts no caller yet.
+/// The router of the program.
 pub fn router(storage: Arc<Storage>, page: Page, source: &str) -> Router {
-    router_with(storage, page, source, api::nobody, now)
+    router_with(storage, page, source, sessions::identify, now)
 }
 
 /// The same, with a way to say who asks, and a clock.

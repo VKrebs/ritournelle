@@ -124,4 +124,31 @@ pub const STEPS: &[&str] = &[
             CHECK (length(sealed) BETWEEN 8192 AND 32768 AND length(sealed) % 8192 = 0),
         PRIMARY KEY (household_id, slot)
     ) STRICT;",
+    // All that lets someone in goes with their account.
+    "CREATE TABLE password (
+        account_id BLOB PRIMARY KEY REFERENCES account (id) ON DELETE CASCADE,
+        -- As the message `Work` is sent, with its format number.
+        work BLOB NOT NULL,
+        -- Made from what the device sends to prove the password.
+        check_value BLOB NOT NULL CHECK (length(check_value) = 32),
+        -- The member's keys, which only the password opens.
+        lock BLOB NOT NULL CHECK (length(lock) = 173)
+    ) STRICT;
+    CREATE TABLE recovery (
+        account_id BLOB PRIMARY KEY REFERENCES account (id) ON DELETE CASCADE,
+        -- The same keys, which only the recovery code opens.
+        lock BLOB NOT NULL CHECK (length(lock) = 173)
+    ) STRICT;
+    CREATE TABLE session (
+        -- Of the token, which only the device has.
+        token_hash BLOB PRIMARY KEY CHECK (length(token_hash) = 32),
+        account_id BLOB NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+        device TEXT NOT NULL,
+        -- Days since 1970: nobody needs to know at what time someone was here.
+        created_on INTEGER NOT NULL,
+        last_used_on INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX session_of_account ON session (account_id);
+    -- The server fills it when it starts, with random bytes of the operating system.
+    ALTER TABLE server ADD COLUMN secret BLOB CHECK (length(secret) = 32);",
 ];

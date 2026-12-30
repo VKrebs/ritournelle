@@ -1,7 +1,8 @@
-//! The addresses for members of a household, and their answers.
+//! The addresses for members of a household and those for everyone, and their answers.
 
 use std::panic;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -17,133 +18,230 @@ use ritournelle_core::{Id, Refusal};
 use serde_json::json;
 use tracing::error;
 
+use crate::sign_in::{self, Attempts};
 use crate::storage::households::{self, Caller, Denied};
 use crate::storage::{Clock, Storage};
-use crate::web;
+use crate::{sessions, web};
 
-/// Says who sends a request with these headers, or that nobody is signed in.
-pub type Identify = fn(&Storage, &HeaderMap) -> Option<Caller>;
+/// Says who sends a request with these headers at this time. Nobody is no error, and a
+/// database that does not answer is not nobody: a device forgets its keys when it hears
+/// that it is not signed in.
+pub type Identify = fn(&Storage, &HeaderMap, i64) -> Result<Option<Caller>, Denied>;
 
-/// Until there are sessions, nobody is signed in.
-pub fn nobody(_: &Storage, _: &HeaderMap) -> Option<Caller> {
-    None
-}
-
-/// The most that a body takes. The longest is a change that brings a new household
-/// key, with a lock of about 1.2 kB for each member with a login and each open
+/// The most that a body of a member takes. The longest is a change that brings a new
+/// household key, with a lock of about 1.2 kB for each member with a login and each open
 /// invitation, of which `core` allows 200, and with older keys of 80 bytes: room for
 /// more than 50 of them beside that.
 const MOST_BODY: usize = 256 * 1024;
 
+/// The most for addresses that take a name, a proof or a lock. The longest is a sign-in,
+/// with less than 600 bytes.
+const SMALL_BODY: usize = 1024;
+
+/// How long someone whom the server does not know may take to send a body.
+const BODY_TIME: Duration = Duration::from_secs(10);
+
 /// The type of what `wire` writes.
 const BYTES: &str = "application/octet-stream";
 
-/// What a request asks, once its caller is known.
-struct Asked {
-    /// What the placeholder of the path names.
-    named: Id,
-    headers: HeaderMap,
-    body: Bytes,
-    /// When it came.
-    now: i64,
+/// What the addresses work with, for as long as the server runs.
+pub struct Server {
+    pub storage: Arc<Storage>,
+    pub identify: Identify,
+    clock: Clock,
+    pub attempts: Attempts,
 }
 
-/// Answers one address. It may wait for the database.
+/// What a request asks.
+pub struct Asked {
+    /// What the placeholder of the path names.
+    named: Id,
+    pub headers: HeaderMap,
+    body: Bytes,
+    /// When it came.
+    pub now: i64,
+}
+
+/// Answers a member at one address. It may wait for the database.
 type Handler = fn(&Storage, &Caller, &Asked) -> Result<Response, Refused>;
 
-/// A method and path that needs a member.
-pub struct Address {
+/// The same for anyone.
+type OpenHandler = fn(&Server, &Asked) -> Result<Response, Refused>;
+
+/// A method and path, and what answers there.
+pub struct Address<H> {
     pub method: MethodFilter,
     /// With one `{placeholder}` at most.
     pub path: &'static str,
-    handler: Handler,
+    /// The most bytes of a body.
+    most: usize,
+    handler: H,
 }
 
-const fn address(method: MethodFilter, path: &'static str, handler: Handler) -> Address {
+const fn address<H: Copy>(
+    method: MethodFilter,
+    path: &'static str,
+    most: usize,
+    handler: H,
+) -> Address<H> {
     Address {
         method,
         path,
+        most,
         handler,
     }
 }
 
 /// Every address for members. A route for a member is made here and nowhere
 /// else, so that the isolation test sees it.
-pub const ADDRESSES: &[Address] = &[
-    address(MethodFilter::GET, "/api/household", household),
-    address(MethodFilter::POST, "/api/household/changes", change),
-    address(MethodFilter::POST, "/api/household/older-keys", older_keys),
-    address(MethodFilter::PUT, "/api/household/record", household_record),
+pub const ADDRESSES: &[Address<Handler>] = &[
+    address(MethodFilter::GET, "/api/household", MOST_BODY, household),
+    address(
+        MethodFilter::POST,
+        "/api/household/changes",
+        MOST_BODY,
+        change,
+    ),
+    address(
+        MethodFilter::POST,
+        "/api/household/older-keys",
+        MOST_BODY,
+        older_keys,
+    ),
+    address(
+        MethodFilter::PUT,
+        "/api/household/record",
+        MOST_BODY,
+        household_record,
+    ),
     address(
         MethodFilter::PUT,
         "/api/members/{member}/record",
+        MOST_BODY,
         member_record,
+    ),
+    address(
+        MethodFilter::PUT,
+        "/api/account/password-lock",
+        SMALL_BODY,
+        password_lock,
+    ),
+    address(MethodFilter::DELETE, "/api/session", SMALL_BODY, sign_out),
+];
+
+/// Every address that answers anyone, besides those of `web.rs`, which say the same to
+/// all. Whatever stands here is open to the whole internet: it takes little, does little,
+/// and tells nothing of who is here.
+pub const OPEN_ADDRESSES: &[Address<OpenHandler>] = &[
+    address(
+        MethodFilter::GET,
+        "/api/session",
+        SMALL_BODY,
+        sessions::state,
+    ),
+    address(
+        MethodFilter::POST,
+        "/api/session",
+        SMALL_BODY,
+        sign_in::sign_in,
+    ),
+    address(
+        MethodFilter::POST,
+        "/api/session/work",
+        SMALL_BODY,
+        sign_in::work,
     ),
 ];
 
-/// The routes of `ADDRESSES`.
+/// The routes of `ADDRESSES` and `OPEN_ADDRESSES`.
 pub fn routes<S: Clone + Send + Sync + 'static>(
     storage: Arc<Storage>,
     identify: Identify,
     clock: Clock,
 ) -> Router<S> {
-    ADDRESSES
-        .iter()
-        .fold(Router::new(), |router, address| {
-            let (storage, handler) = (storage.clone(), address.handler);
-            let route = move |params: Result<RawPathParams, RawPathParamsRejection>,
-                              request: Request| {
-                answer(storage.clone(), identify, clock, handler, params, request)
-            };
-            router.route(address.path, on(address.method, route))
-        })
-        .route_layer(DefaultBodyLimit::max(MOST_BODY))
+    let server = Arc::new(Server {
+        storage,
+        identify,
+        clock,
+        attempts: Attempts::default(),
+    });
+    let mut router = Router::new();
+    for address in ADDRESSES {
+        let (server, handler) = (server.clone(), address.handler);
+        let route = move |params: Params, request: Request| {
+            answer(a_member_asks(server.clone(), handler, params, request))
+        };
+        let limit = DefaultBodyLimit::max(address.most);
+        router = router.route(address.path, on(address.method, route).route_layer(limit));
+    }
+    for address in OPEN_ADDRESSES {
+        let (server, handler) = (server.clone(), address.handler);
+        let route = move |request: Request| answer(anyone_asks(server.clone(), handler, request));
+        let limit = DefaultBodyLimit::max(address.most);
+        router = router.route(address.path, on(address.method, route).route_layer(limit));
+    }
+    router
 }
 
-async fn answer(
-    storage: Arc<Storage>,
-    identify: Identify,
-    clock: Clock,
-    handler: Handler,
-    params: Result<RawPathParams, RawPathParamsRejection>,
-    request: Request,
-) -> Response {
-    let mut response = handle(storage, identify, clock, handler, params, request)
-        .await
-        .unwrap_or_else(Refused::answer);
-    // What is said to one member is kept by nothing on the way.
+type Params = Result<RawPathParams, RawPathParamsRejection>;
+
+async fn answer(asks: impl Future<Output = Result<Response, Refused>>) -> Response {
+    let mut response = asks.await.unwrap_or_else(Refused::answer);
+    // What is said to one person is kept by nothing on the way.
     let never = HeaderValue::from_static("no-store");
     response.headers_mut().insert(header::CACHE_CONTROL, never);
     response
 }
 
-/// The caller first: who is not signed in learns nothing about the rest.
-async fn handle(
-    storage: Arc<Storage>,
-    identify: Identify,
-    clock: Clock,
+/// The caller first: who is not signed in learns nothing about the rest, and their body
+/// is not read.
+async fn a_member_asks(
+    server: Arc<Server>,
     handler: Handler,
-    params: Result<RawPathParams, RawPathParamsRejection>,
+    params: Params,
     request: Request,
 ) -> Result<Response, Refused> {
     let headers = request.headers().clone();
-    let (database, sent) = (storage.clone(), headers.clone());
-    let caller = waiting(move || identify(&database, &sent))
-        .await?
-        .ok_or(Refused::NotSignedIn)?;
-    let body = Bytes::from_request(request, &())
-        .await
-        .map_err(|rejection| match rejection.status() {
-            StatusCode::PAYLOAD_TOO_LARGE => Refused::TooLarge,
-            _ => Refused::BadRequest,
-        })?;
-    let asked = Asked {
-        named: named(params),
-        headers,
-        body,
-        now: clock(),
+    let (known, sent) = (server.clone(), headers.clone());
+    let identified = move || (known.identify)(&known.storage, &sent, (known.clock)());
+    let caller = waiting(identified).await??.ok_or(Denied::NotSignedIn)?;
+    let asks = async {
+        let asked = Asked {
+            named: named(params),
+            headers: headers.clone(),
+            body: body_of(request).await?,
+            now: (server.clock)(),
+        };
+        waiting(move || handler(&server.storage, &caller, &asked)).await?
     };
-    waiting(move || handler(&storage, &caller, &asked)).await?
+    let response = asks.await.unwrap_or_else(Refused::answer);
+    Ok(sessions::renew_cookie(response, &headers, &caller))
+}
+
+/// Nothing is known of who asks, so the body comes first: it is short, and the database
+/// is not asked before all of it is there.
+async fn anyone_asks(
+    server: Arc<Server>,
+    handler: OpenHandler,
+    request: Request,
+) -> Result<Response, Refused> {
+    let headers = request.headers().clone();
+    let body = tokio::time::timeout(BODY_TIME, body_of(request));
+    let asked = Asked {
+        named: nobody(),
+        headers,
+        body: body.await.map_err(|_| Refused::TooSlow)??,
+        now: (server.clock)(),
+    };
+    waiting(move || handler(&server, &asked)).await?
+}
+
+async fn body_of(request: Request) -> Result<Bytes, Refused> {
+    let body = Bytes::from_request(request, &()).await;
+    body.map_err(|rejection| match rejection.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => Refused::TooLarge,
+        _ => Refused::BadRequest,
+    })
 }
 
 /// Off the threads that answer requests, since the database may make it wait.
@@ -163,18 +261,25 @@ async fn waiting<T: Send + 'static>(
 /// The identifier in the path. A badly written one becomes one that nothing
 /// has, as identifiers are random: it is then answered like any unknown one,
 /// after the same questions about the caller.
-fn named(params: Result<RawPathParams, RawPathParamsRejection>) -> Id {
+fn named(params: Params) -> Id {
     params
         .ok()
         .and_then(|params| params.iter().next().and_then(|(_, text)| text.parse().ok()))
-        .unwrap_or_else(|| Id::from_bytes([0; 16]))
+        .unwrap_or_else(nobody)
+}
+
+/// What names nobody and nothing.
+fn nobody() -> Id {
+    Id::from_bytes([0; 16])
 }
 
 /// Why a request got nothing.
-enum Refused {
-    NotSignedIn,
+pub enum Refused {
     BadRequest,
     TooLarge,
+    TooSlow,
+    /// So many seconds until this user name can be tried again.
+    Wait(i64),
     Unavailable,
     Denied(Denied),
 }
@@ -194,10 +299,20 @@ impl From<Denied> for Refused {
 impl Refused {
     fn answer(self) -> Response {
         let (status, error) = match self {
-            Self::NotSignedIn => (StatusCode::UNAUTHORIZED, "not_signed_in"),
             Self::BadRequest => (StatusCode::BAD_REQUEST, "bad_request"),
             Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+            Self::TooSlow => (StatusCode::REQUEST_TIMEOUT, "too_slow"),
+            Self::Wait(seconds) => {
+                let answer = web::json(StatusCode::TOO_MANY_REQUESTS, r#"{"error":"wait"}"#);
+                return ([(header::RETRY_AFTER, seconds.to_string())], answer).into_response();
+            }
             Self::Unavailable => unavailable(),
+            Self::Denied(Denied::NotSignedIn) => (StatusCode::UNAUTHORIZED, "not_signed_in"),
+            // Not the same as above: a device that hears that one forgets its keys.
+            Self::Denied(Denied::WrongNameOrPassword) => {
+                (StatusCode::UNAUTHORIZED, "wrong_name_or_password")
+            }
+            Self::Denied(Denied::AlreadySetUp) => (StatusCode::CONFLICT, "already_set_up"),
             Self::Denied(Denied::NotFound) => not_found(),
             Self::Denied(Denied::Broken) => (StatusCode::BAD_REQUEST, "bad_request"),
             Self::Denied(Denied::OutOfDate) => (StatusCode::CONFLICT, "out_of_date"),
@@ -247,8 +362,7 @@ fn unavailable() -> (StatusCode, &'static str) {
 /// All that the device of the caller needs.
 fn household(storage: &Storage, caller: &Caller, _: &Asked) -> Result<Response, Refused> {
     let everything = storage.everything(caller)?;
-    let headers = [(header::CONTENT_TYPE, BYTES)];
-    Ok((headers, everything.to_bytes()).into_response())
+    Ok(message(&everything))
 }
 
 /// A signed change of the list of members, with what comes with it.
@@ -277,6 +391,18 @@ fn member_record(storage: &Storage, caller: &Caller, asked: &Asked) -> Result<Re
     write_record(storage, caller, asked, Slot::Member(asked.named))
 }
 
+/// The keys of the caller, locked again with the same password. The server cannot tell
+/// whether they are the same.
+fn password_lock(storage: &Storage, caller: &Caller, asked: &Asked) -> Result<Response, Refused> {
+    storage.replace_password_lock(caller, &read(asked)?)?;
+    Ok(done())
+}
+
+fn sign_out(storage: &Storage, caller: &Caller, _: &Asked) -> Result<Response, Refused> {
+    storage.end_session(caller)?;
+    Ok(([(header::SET_COOKIE, sessions::no_cookie())], done()).into_response())
+}
+
 /// Takes the record that the path names, and no other.
 fn write_record(
     storage: &Storage,
@@ -292,8 +418,13 @@ fn write_record(
     Ok(done())
 }
 
+/// The bytes of a message.
+pub fn message(message: &impl Message) -> Response {
+    ([(header::CONTENT_TYPE, BYTES)], message.to_bytes()).into_response()
+}
+
 /// What a body holds. Only its form is checked.
-fn read<T: Message>(asked: &Asked) -> Result<T, Refused> {
+pub fn read<T: Message>(asked: &Asked) -> Result<T, Refused> {
     // A form of another site cannot send this type without being allowed to.
     let kind = asked.headers.get(header::CONTENT_TYPE);
     if !kind.is_some_and(|kind| kind.as_bytes().eq_ignore_ascii_case(BYTES.as_bytes())) {
@@ -307,4 +438,4 @@ fn done() -> Response {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

@@ -15,9 +15,10 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 use tracing::info;
 
-use crate::advice;
+use crate::{advice, random};
 use steps::STEPS;
 
+pub mod accounts;
 pub mod households;
 mod steps;
 
@@ -228,8 +229,21 @@ impl Storage {
     /// Creates the folder when missing and brings its data up to date.
     pub fn open(folder: &Path) -> Result<Self> {
         let storage = open_with(folder, STEPS)?;
+        storage.have_a_secret()?;
         storage.clear_the_past(now());
         Ok(storage)
+    }
+
+    /// Makes the secret of this server, if it has none yet. With it, the server answers
+    /// for user names that nobody has as for others.
+    fn have_a_secret(&self) -> Result<()> {
+        let secret = random::bytes::<32>()?;
+        let fill = "UPDATE server SET secret = ?1 WHERE secret IS NULL";
+        self.connection().execute(fill, [secret]).context(
+            "Could not write to the data. Check the free disk space and the permissions of the \
+             data folder, then start again.",
+        )?;
+        Ok(())
     }
 
     /// Whether the database answers.
@@ -1014,6 +1028,17 @@ fn connect(file: &Path, access: OpenFlags) -> Result<Connection> {
     Ok(connection)
 }
 
+/// Asks something that is better left than waited for, while another program writes.
+fn without_waiting<T>(
+    connection: &Connection,
+    ask: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    connection.busy_timeout(Duration::ZERO)?;
+    let answer = ask(connection);
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    answer
+}
+
 fn configure(connection: &Connection) -> Result<()> {
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.pragma_update(None, "synchronous", "NORMAL")?;
@@ -1317,7 +1342,7 @@ mod tests {
 
         // The new tables take a household.
         Device::founds(&storage, A, ADA, "ada");
-        assert_eq!(storage.everything_stored(None).len(), 5);
+        assert_eq!(storage.everything_stored(None).len(), 8);
         assert_eq!(version(&folder.join(DATABASE)), STEPS.len() as i64);
         let kept = number(&database(folder), "SELECT created_at FROM server");
         assert_eq!(kept, 7);
@@ -1346,6 +1371,50 @@ mod tests {
         assert_eq!(version(&folder.join(DATABASE)), 2);
         let members = number(&database(folder), "SELECT count(*) FROM member");
         assert_eq!(members, 1);
+    }
+
+    #[test]
+    fn data_of_the_third_version_is_upgraded() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        drop(open_with(folder, &STEPS[..3]).unwrap());
+        database(folder)
+            .execute_batch(
+                "UPDATE server SET created_at = 7;
+                 INSERT INTO household VALUES (x'01010101010101010101010101010101', 0);
+                 INSERT INTO account VALUES (x'02020202020202020202020202020202', 'ada', 0);
+                 INSERT INTO member SELECT household.id, account.id, account.id, 1
+                     FROM household, account;",
+            )
+            .unwrap();
+
+        drop(Storage::open(folder).unwrap());
+
+        assert_eq!(version(&folder.join(DATABASE)), STEPS.len() as i64);
+        let kept = "SELECT count(*) FROM server, member JOIN account ON account.id = account_id
+                    WHERE server.created_at = 7 AND user_name = 'ada' AND manager = 1";
+        assert_eq!(number(&database(folder), kept), 1);
+        let copies = safety_copies(folder);
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert!(copies[0].starts_with("before-upgrade-3-"), "{copies:?}");
+    }
+
+    #[test]
+    fn a_server_has_a_secret_of_its_own_and_keeps_it() {
+        let secret = |folder: &Path| -> [u8; 32] {
+            drop(Storage::open(folder).unwrap());
+            let read = "SELECT secret FROM server";
+            database(folder)
+                .query_row(read, [], |row| row.get(0))
+                .unwrap()
+        };
+        let folders = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+
+        let [first, second] = folders.each_ref().map(|folder| secret(folder.path()));
+
+        assert_ne!(first, second);
+        assert_ne!(first, [0; 32]);
+        assert_eq!(secret(folders[0].path()), first);
     }
 
     #[test]

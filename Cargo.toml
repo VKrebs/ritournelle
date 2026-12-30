@@ -22,8 +22,8 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 clap = { version = "4", features = ["derive"] }
 ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
 flate2 = "1"
-# Randomness, for the variant of `core` that the browser test loads, and for the tests
-# of `core` and of the server. Neither uses it itself outside of tests.
+# Randomness, for the server, which takes it in `random.rs` alone, for the variant of
+# `core` that the browser test loads, and for tests. `core` itself makes none.
 getrandom = { version = "0.4", default-features = false, features = ["sys_rng", "wasm_js"] }
 hkdf = "0.13"
 hpke = { version = "0.15", default-features = false, features = ["alloc", "mlkem", "x25519", "chacha"] }
@@ -49,6 +49,8 @@ tower-http = "0.7"
 tracing = "0.1"
 # Without colours or filters by field, which nothing here needs.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+# Which characters are the same, for user names.
+unicode-normalization = "0.1"
 wasm-bindgen = "=0.2.131"
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 

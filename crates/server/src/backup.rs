@@ -10,7 +10,7 @@ use age::secrecy::SecretString;
 use age::{DecryptError, Decryptor, Encryptor, scrypt};
 use anyhow::{Context, Result, anyhow, ensure};
 
-use crate::storage::{self, Flaw, Kind, Temporary};
+use crate::storage::{self, Flaw, Kind, Temporary, accounts};
 use crate::{advice, copies};
 
 /// The setting that holds the passphrase.
@@ -162,6 +162,7 @@ pub fn restore(
     let incoming = Temporary::new(folder, "restore")?;
     receive(input, passphrase, &incoming)?;
     storage::check_database(incoming.path()).map_err(as_a_backup)?;
+    accounts::end_every_session(incoming.path())?;
     if let Some(saved) = storage::replace_database(folder, &incoming)? {
         let installation = advice::installation();
         let name = saved.copy.file_name().unwrap_or_default().to_string_lossy();
@@ -283,7 +284,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::storage::{Storage, test_data};
+    use crate::devices;
+    use crate::storage::{Storage, now, test_data};
 
     const DATABASE: &str = "ritournelle.sqlite";
     const STORED: &str = "water the plants";
@@ -490,6 +492,39 @@ mod tests {
         fs::copy(existing.join(&copies[0]), saved.path().join(DATABASE)).unwrap();
         assert_eq!(test_data::read_pair(saved.path()).0, "the old data");
         assert_only_known_files(existing);
+    }
+
+    /// One that was ended after the backup would come back to life.
+    #[test]
+    fn restoring_a_backup_ends_every_session() {
+        let (source, storage) = devices::only_a();
+        let made = backed_up(source.path(), None);
+        // A copy of the file by hand, which says that it has a `-wal`.
+        let by_hand = {
+            drop(storage);
+            fs::read(source.path().join(DATABASE)).unwrap()
+        };
+        assert_eq!(by_hand[18..20], [2, 2]);
+        let token = devices::sam().token();
+
+        for backup in [made, by_hand] {
+            let existing = data();
+            let folder = existing.path();
+            restored(folder, &backup, None, true).unwrap();
+
+            // Before a server starts, and not only out of sight.
+            let session = [&token.fingerprint()[..]];
+            assert_eq!(devices::files_with(folder, &session), Vec::<String>::new());
+            assert_only_known_files(folder);
+            assert!(!folder.join(format!("{DATABASE}-wal")).exists());
+            let storage = Storage::open(folder).unwrap();
+            assert!(storage.caller_of(&token, now()).unwrap().is_none());
+            // They sign in again, with what they had.
+            let sign_in = devices::sign_in_as("sam", "sam");
+            let (_, token) = storage.sign_in(&sign_in, now()).unwrap();
+            let caller = storage.caller_of(&token, now()).unwrap().unwrap();
+            storage.everything(&caller).unwrap();
+        }
     }
 
     /// What a server that was killed leaves: changes that are only in `-wal`.

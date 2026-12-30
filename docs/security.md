@@ -59,7 +59,7 @@ They can open the page, and see that a server is there and which version it runs
 
 | They cannot | Because | Check |
 |---|---|---|
-| Get an answer about a household | Every address for members asks who is calling before it reads the rest. Today it answers nobody | `no_address_answers_without_a_caller`, `the_running_program_accepts_no_caller` |
+| Get an answer about a household | Every address for members asks who is calling before it reads the rest. Today it answers nobody | `no_address_answers_without_a_caller`, `the_running_program_takes_only_the_cookie_of_a_session` |
 | Reach another household with an account in one | Each request is held to the caller's household | `no_address_reveals_another_household`, `what_is_done_in_one_household_stays_there` |
 | Hold connections open without sending a request | They are closed after 10 seconds (`HEADER_TIME` in `web.rs`) | `half_a_request_line_is_disconnected`, `an_idle_connection_is_disconnected` |
 | Run a script of their own in the page, or have it load or fetch anything from another site, by slipping something into it | The browser is told to take scripts and everything else from this server only. **It can still be led to another address, and what stands in that address goes with it** | `every_answer_is_protected`, `web/e2e/privacy.spec.ts` |
@@ -116,7 +116,7 @@ They learn everything in the table of what the server knows, except network addr
 
 | They cannot | Because | Check |
 |---|---|---|
-| Read names, absences or settings | They are sealed with a key that the server never gets, and an absence does not show in the size | `no_name_is_ever_in_the_data_folder_or_the_log`, `records_of_the_same_step_have_the_same_size` |
+| Read names, absences or settings | They are sealed with a key that the server never gets, and an absence does not show in the size | `no_secret_is_in_the_data_folder_or_the_log`, `records_of_the_same_step_have_the_same_size` |
 | Use an open invitation | The server has only a public key made from the link's secret | `Invite` in `roster/entry.rs`, `nobody_joins_without_the_link` |
 | Find deleted locks in the data folder | What is deleted is overwritten in the files. If a backup is running just then, the server tries again every hour. A disk, or snapshots of it, may keep older versions | `a_cancelled_or_expired_link_leaves_no_lock_behind`, `what_could_not_be_cleared_is_cleared_later` |
 | Open a backup made with a passphrase, if they cannot guess it | It is encrypted in the age format, and each guess costs 128 MiB of memory | `a_protected_backup_shows_nothing_without_its_passphrase` |
@@ -129,7 +129,7 @@ That is the owner, a hosting company, a service that adds HTTPS in front of the 
 
 | They cannot | Because | Check |
 |---|---|---|
-| Read what a household writes | As above | `no_name_is_ever_in_the_data_folder_or_the_log` |
+| Read what a household writes | As above | `no_secret_is_in_the_data_folder_or_the_log` |
 | Invent a member, or slip in a key of their own | Devices check every signature since the founding, and take only a household key that the list announces | `a_member_invented_by_the_server_is_not_accepted`, `a_change_signed_by_someone_else_is_refused`, `a_key_that_the_list_does_not_announce_is_refused` |
 | Change, drop or swap a change inside the list | Each one names the one before by its fingerprint | `a_list_with_an_entry_changed_removed_or_swapped_is_refused`, `a_false_value_in_any_field_is_refused_though_signed_rightly` |
 | Lead a device back to an older list | It takes only a list that goes on from the one it knew | `a_device_takes_no_list_that_is_not_right` |

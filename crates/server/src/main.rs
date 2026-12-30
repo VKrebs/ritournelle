@@ -7,6 +7,9 @@ mod devices;
 mod health;
 mod log;
 mod protection;
+mod random;
+mod sessions;
+mod sign_in;
 mod storage;
 mod web;
 
