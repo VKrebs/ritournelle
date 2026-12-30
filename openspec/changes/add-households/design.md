@@ -47,6 +47,7 @@ The server stores household content it cannot read. This has to come before the 
 - Keep the checked list. Take a new one only if it goes on from there; otherwise stop and warn.
 - Sign one change for each place in the list. Store it before sending, send the same bytes again after an error, and write another only after seeing a different one in that place. Use a new household key for each attempt.
 - Remember the highest version and key number seen for each record, refuse a lower one, and notice a record that is missing.
+- On a manager's device, cancel invitations that have expired, without asking: only that brings a new household key.
 - Write nothing before the household, the member's own keys in the list, and the announced household key were checked.
 - Replace what cannot be read only after saying what is lost.
 - Take the user name as typed, the work for a new password from the device itself, and the passkey's input from the app, never from the server.

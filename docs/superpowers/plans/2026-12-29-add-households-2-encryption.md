@@ -61,7 +61,8 @@
 | A manager who loses the role loses the invitations that they created. **This changes a decision of group 1** | They could come back with one as a new member, and stay after being removed | Leaving them valid |
 | The end of an invitation is in the signed list | Devices would otherwise lock new keys to expired links | Only the server knowing it |
 | Each signed part and each locked member key names the last entry of the list that its author knew | Two devices that a server keeps on two lists notice it, and a new device cannot be shown an older list than the one that approved it | Naming only a number |
-| The server takes at most 20 changes of the list a day from a member, 100 from a manager | The list is never shortened | No limit |
+| The server limits changes that make the list longer: new keys (5 a day and 30 a year for a member), and all others (100 a day and 1000 a year for a household). Removing, cancelling and taking a role away are never limited | The list is never shortened, and a long one slows the server for everyone | No limit |
+| The server deletes expired links every hour, not only when something else changes | Backups would otherwise go on holding a lock for them | At the next change or start |
 
 ## Files
 
