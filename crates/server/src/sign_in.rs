@@ -26,8 +26,7 @@ pub fn sign_in(server: &Server, asked: &Asked) -> Result<Response, Refused> {
     let sent: SignIn = read(asked)?;
     check_settled(&sent.user_name)?;
     let name = sent.user_name.as_str();
-    let begun = server.attempts.begin(name, asked.now);
-    begun.map_err(|Wait(seconds)| Refused::Wait(seconds))?;
+    server.attempts.begin(name, asked.now)?;
     let (signed_in, token) = server.storage.sign_in(&sent, asked.now)?;
     server.attempts.succeeded(name, asked.now);
     let cookie = [(header::SET_COOKIE, token.cookie())];

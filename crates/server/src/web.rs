@@ -140,9 +140,11 @@ pub fn router_with(
 /// connection may stay idle between two.
 const HEADER_TIME: Duration = Duration::from_secs(10);
 
-/// How long a client may take nothing of its answer. Slow is fine, as long as something
-/// arrives.
-const PATIENCE: Duration = Duration::from_secs(30);
+/// How long a client may leave no room for more of its answer. The system tells of room
+/// only once a good part of what it holds for the client has arrived: 1.4 MB each time,
+/// in a trial on Linux. Until then, a slow client looks as if it took nothing. This is
+/// enough for one that takes about 12 kB in a second.
+const PATIENCE: Duration = Duration::from_secs(120);
 
 /// How long to wait before accepting again after a failure.
 const ACCEPT_PAUSE: Duration = Duration::from_secs(1);

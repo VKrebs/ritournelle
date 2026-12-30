@@ -19,7 +19,7 @@ use serde_json::json;
 use tracing::error;
 
 use crate::first_start::{self, FirstStart};
-use crate::sign_in::{self, Attempts};
+use crate::sign_in::{self, Attempts, Wait};
 use crate::storage::households::{self, Caller, Denied};
 use crate::storage::{Clock, Storage};
 use crate::{sessions, web};
@@ -311,6 +311,12 @@ pub enum Refused {
 impl From<roster::Refused> for Refused {
     fn from(refused: roster::Refused) -> Self {
         Self::Denied(refused.into())
+    }
+}
+
+impl From<Wait> for Refused {
+    fn from(Wait(seconds): Wait) -> Self {
+        Self::Wait(seconds)
     }
 }
 

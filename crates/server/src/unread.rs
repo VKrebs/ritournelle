@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{Sleep, sleep};
 
-/// A connection that fails once the other side has taken nothing for a while. hyper has
+/// A connection that fails once there was no room for more for a while. hyper has
 /// no such limit: whoever asks for something long and never reads it would hold the
 /// connection and the answer for as long as they like.
 pub struct Impatient<S> {
@@ -116,7 +116,7 @@ mod tests {
         assert_eq!(start.elapsed().as_secs(), 30);
     }
 
-    /// However slow a phone is, as long as something arrives.
+    /// Slow is fine, as long as there is room for more in time.
     #[tokio::test(start_paused = true)]
     async fn an_answer_that_is_read_slowly_arrives_whole() {
         let (mut client, server) = duplex(100);

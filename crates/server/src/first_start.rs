@@ -51,7 +51,8 @@ fn text(code: &SetupCode) -> String {
 /// Says the code to whoever runs the server, whatever is logged: without it, nobody
 /// could begin. In one piece, so that no other line comes between.
 pub fn say(code: &SetupCode) {
-    // Nobody may be reading, which is no reason to stop.
+    // If standard error is closed, that is no reason to stop. If it is open and full, as
+    // nobody takes what is in it, this waits, as every line of the log does.
     let _ = io::stderr().write_all(text(code).as_bytes());
 }
 
@@ -79,7 +80,13 @@ pub fn set_up(server: &Server, asked: &Asked) -> Result<Response, Refused> {
             Refused::WrongCode
         });
     }
+    // Sent again, it signs in like a password, so it counts like one: whoever knows the
+    // code and the founding could try passwords here otherwise. Counted from the first
+    // time on, so that none slips through while the household is being stored.
+    let name = sent.user_name.as_str();
+    server.attempts.begin(name, asked.now)?;
     let token = server.storage.set_up(&sent, asked.now)?;
+    server.attempts.succeeded(name, asked.now);
     Ok(([(header::SET_COOKIE, token.cookie())], done()).into_response())
 }
 

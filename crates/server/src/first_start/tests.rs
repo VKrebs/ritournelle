@@ -195,6 +195,36 @@ async fn a_set_up_sent_again_is_answered_and_not_done_twice() {
     assert_eq!(sessions(), count);
 }
 
+/// Whoever knows the code and the founding could try passwords here, without the limit
+/// of signing in.
+#[tokio::test]
+async fn a_set_up_sent_again_counts_as_an_attempt_to_sign_in() {
+    let server = serve_new(devices::empty());
+    assert_done(&sets_up(&server, &message()).await);
+    // An honest device may repeat it as often as it has to.
+    for _ in 0..12 {
+        assert_done(&sets_up(&server, &message()).await);
+    }
+
+    let mut wrong = message();
+    wrong.proof = devices::proof_of("nobody");
+    for number in 0..11 {
+        let answer = sets_up(&server, &wrong).await;
+        if number < 10 {
+            assert_already_set_up(&answer, &number.to_string());
+        } else {
+            assert_refused(&answer, StatusCode::TOO_MANY_REQUESTS, "wait", SET_UP);
+        }
+    }
+
+    let answer = sets_up(&server, &message()).await;
+    assert_refused(&answer, StatusCode::TOO_MANY_REQUESTS, "wait", SET_UP);
+    assert_eq!(answer.1[header::RETRY_AFTER], "30");
+    // The same count, wherever someone tries.
+    let answer = posts(&server, SESSION, &sign_in_as("ada", "ada")).await;
+    assert_refused(&answer, StatusCode::TOO_MANY_REQUESTS, "wait", SESSION);
+}
+
 #[tokio::test]
 async fn a_set_up_that_fails_halfway_leaves_nothing() {
     let server = serve_new(devices::empty());
