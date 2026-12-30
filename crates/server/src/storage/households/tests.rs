@@ -72,23 +72,28 @@ fn a_device_gets_what_it_needs() {
     let (_folder, storage) = a_and_b();
     let before = now();
 
-    let given = storage.everything(&sam().caller(), before).unwrap();
+    let given = storage.everything(&sam().caller()).unwrap();
 
     let locks = storage.test_locks(id(A));
     let own = locks
         .iter()
         .find(|(holder, ..)| *holder == id(SAM))
         .unwrap();
-    assert_eq!(given.locks, [(1, own.2.clone())]);
-    assert_eq!(locks.len(), 3, "Ada, Sam and the link");
-    let [(open, expires_at)] = given.invitations[..] else {
-        panic!("{:?}", given.invitations)
+    // The key that Sam's coming in brought.
+    assert_eq!(given.locks, [(2, own.2.clone())]);
+    let ada_twice = [(1, ADA), (2, ADA), (2, SAM), (2, OPEN)];
+    assert_eq!(
+        locked_for(&storage, A),
+        ada_twice.map(|(n, of)| (n, id(of)))
+    );
+    let look = sam().takes(given);
+    let [open] = look.opened.roster.invitations()[..] else {
+        panic!("{:?}", look.opened.roster.invitations())
     };
-    assert_eq!(open, id(OPEN));
+    assert_eq!(open.id, id(OPEN));
     // It was made a moment ago.
     let week = 7 * 24 * 3600;
-    assert!((before + week - 600..=before + week).contains(&expires_at));
-    let look = sam().takes(given);
+    assert!((before + week - 600..=before + week).contains(&open.expires_at));
     let people = look.opened.roster.people();
     let person = |n, role, login| Person {
         id: id(n),
@@ -123,7 +128,7 @@ fn someone_who_is_no_member_with_a_login_gets_nothing() {
             member: id(member),
         };
         let asked = [
-            storage.everything(&caller, now()).map(drop),
+            storage.everything(&caller).map(drop),
             storage.change(&caller, &cancel, now()),
             storage.write_record(&caller, &record),
             // Even what is there already.
@@ -240,7 +245,7 @@ fn follows(storage: &Storage, by: &Device) {
     // Whoever should have the present key has a lock of it, and nobody else has
     // any lock.
     let locks = locked_for(storage, by.household);
-    let holders = holders(roster, &look.everything.invitations).into_iter();
+    let holders = holders(roster, now()).into_iter();
     let holders: Vec<Id> = holders.map(|(holder, _)| holder).collect();
     for holder in &holders {
         assert!(locks.contains(&(roster.key().number, *holder)), "{holder}");
@@ -382,7 +387,7 @@ fn the_tables_refuse_what_nothing_can_be() {
         link(&new),
         entry(&home, 90, 3373, 3373),
         lock(9, 1169),
-        older(&home, 1, 2, 73),
+        older(&home, 3, 4, 73),
         record(&home, &new, 1, 1, 8192),
         record(&home, &id(NEW + 1).to_string(), 1, 1, 32768),
     ] {
@@ -441,14 +446,13 @@ fn a_removal_deletes_what_was_the_members_and_keeps_the_rest() {
     assert_eq!(accounts(&storage), ["ada", "bo", "cleo", "twin"]);
     // The earlier locks of whoever is left are there, and all older keys.
     let both = [ADA, OPEN];
-    let expected: Vec<_> = (1..=3)
-        .flat_map(|number| both.map(|holder| (number, id(holder))))
-        .collect();
+    let since = (2..=4).flat_map(|number| both.map(|holder| (number, id(holder))));
+    let expected: Vec<_> = [(1, id(ADA))].into_iter().chain(since).collect();
     assert_eq!(locked_for(&storage, A), expected);
     let look = ada.looks(&storage);
     let older = look.everything.older.iter();
     let older: Vec<_> = older.map(|one| (one.number, one.sealed_with)).collect();
-    assert_eq!(older, [(1, 2), (2, 3)]);
+    assert_eq!(older, [(1, 2), (2, 3), (3, 4)]);
     // The names stay, for what they did.
     let names = [SAM, NEW, KIM].map(|member| look.name_of(member));
     assert_eq!(names, [Some("Sam"), Some("Lee"), Some("Kim")]);
@@ -470,7 +474,7 @@ fn whoever_renews_their_keys_keeps_their_earlier_locks() {
 
     // Another device of theirs may still need them.
     let locks = locked_for(&storage, A);
-    for number in [1, 2] {
+    for number in [2, 3] {
         assert!(locks.contains(&(number, id(SAM))), "{number}");
     }
     let sam = Device {
@@ -754,7 +758,7 @@ fn a_look_at_everything_is_of_one_moment() {
     let (folder, storage) = only_a();
     let other = beside(folder.path());
     let (ada, sam) = (ada(), sam());
-    let before = storage.everything(&sam.caller(), now()).unwrap();
+    let before = storage.everything(&sam.caller()).unwrap();
     // A new household key comes just before the locks are read. SQLite asks this
     // as it prepares each question.
     let removal = ada.looks(&storage).remove(KIM);
@@ -772,45 +776,49 @@ fn a_look_at_everything_is_of_one_moment() {
     };
     storage.hold_database().authorizer(Some(meanwhile)).unwrap();
 
-    let during = storage.everything(&sam.caller(), now()).unwrap();
-    let after = storage.everything(&sam.caller(), now()).unwrap();
+    let during = storage.everything(&sam.caller()).unwrap();
+    let after = storage.everything(&sam.caller()).unwrap();
 
     assert!(during == before);
     assert_eq!(after.entries.last(), Some(&removal.entry));
     assert_eq!(after.locks.len(), 2);
 }
 
+/// When the open link of household A ends.
+fn end_of_the_link(storage: &Storage) -> i64 {
+    ada().looks(storage).opened.roster.invitations()[0].expires_at
+}
+
+fn locks_for_the_link(submitted: &Submitted) -> bool {
+    submitted
+        .locks
+        .iter()
+        .any(|(holder, _)| *holder == id(OPEN))
+}
+
 #[test]
-fn an_expired_invitation_is_there_no_more() {
+fn an_expired_link_gets_no_new_key() {
     let (_folder, storage) = a_and_b();
-    let (ada, sam) = (ada(), sam());
+    let ada = ada();
     let theirs = storage.everything_stored(Some(id(B)));
-    let expires_at = ada.looks(&storage).everything.invitations[0].1;
-    let given = |now| storage.everything(&sam.caller(), now).unwrap().invitations;
+    let expires_at = end_of_the_link(&storage);
+    let mut look = ada.looks(&storage);
 
-    assert_eq!(given(expires_at - 1), [(id(OPEN), expires_at)]);
-    assert_eq!(given(expires_at), []);
+    // A device tells by its own clock.
+    look.now = expires_at;
+    assert!(!locks_for_the_link(&look.remove(SAM)));
+    look.now = expires_at - 1;
+    let removal = look.remove(SAM);
+    assert!(locks_for_the_link(&removal));
 
-    // A device that saw it just before looks again, and does not lock for it.
-    let removal = ada.looks(&storage).remove(SAM);
-    let locked =
-        |submitted: &Submitted| submitted.locks.iter().any(|(id, _)| *id == self::id(OPEN));
-    assert!(locked(&removal));
-    let before = all(&storage);
-    let refused = storage.change(&ada.caller(), &removal, expires_at);
-    assert!(matches!(refused, Err(Denied::OutOfDate)), "{refused:?}");
-    assert!(all(&storage) == before);
-    let again = ada.takes(storage.everything(&ada.caller(), expires_at).unwrap());
-    let removal = again.remove(SAM);
-    assert!(!locked(&removal));
-
+    // By that of the server it has expired since: the change is taken, not the lock.
     storage.change(&ada.caller(), &removal, expires_at).unwrap();
 
-    // It is gone with its locks, only in this household, though the list has it.
-    assert_eq!(locked_for(&storage, A), [(1, id(ADA)), (2, id(ADA))]);
+    // It is gone with its earlier locks, only in this household, though the list has
+    // it.
+    assert_eq!(locked_for(&storage, A), [1, 2, 3].map(|n| (n, id(ADA))));
     assert!(storage.everything_stored(Some(id(B))) == theirs);
     let look = ada.looks(&storage);
-    assert_eq!(look.everything.invitations, []);
     assert_eq!(look.opened.roster.invitations().len(), 1);
     // A manager can still close it there. By now those of the other household have
     // expired too, but this is not for Ada to change.
@@ -819,6 +827,57 @@ fn an_expired_invitation_is_there_no_more() {
     storage.change(&ada.caller(), &cancel, in_a_month).unwrap();
     follows(&storage, &ada);
     assert!(storage.everything_stored(Some(id(B))) == theirs);
+}
+
+/// The clock of the device may be ahead of that of the server, by an hour at most.
+#[test]
+fn a_link_that_is_left_out_has_an_hour_left_at_most() {
+    let (_folder, storage) = only_a();
+    let expires_at = end_of_the_link(&storage);
+    let mut look = ada().looks(&storage);
+    look.now = expires_at;
+    let without = look.remove(SAM);
+    let before = all(&storage);
+
+    let refused = storage.change(&ada().caller(), &without, expires_at - 3601);
+    assert!(out_of_date(&refused.unwrap_err()));
+    assert!(all(&storage) == before);
+    let taken = storage.change(&ada().caller(), &without, expires_at - 3600);
+    taken.unwrap();
+}
+
+#[test]
+fn an_expired_link_lets_nobody_in() {
+    let (_folder, storage) = only_a();
+    let expires_at = end_of_the_link(&storage);
+    let before = all(&storage);
+    let joins = |now| ada().tries_to_join(&storage, [OPEN, NEW], "lee", now);
+
+    let refused = joins(expires_at).map(drop);
+    assert!(not_found(&refused.unwrap_err()));
+    assert!(all(&storage) == before);
+    joins(expires_at - 1).map(drop).unwrap();
+}
+
+#[test]
+fn a_link_ends_within_7_days_by_the_clock_of_the_server() {
+    let (_folder, storage) = only_a();
+    let mut look = ada().looks(&storage);
+    let time = now();
+    let (hour, week) = (3600, 7 * 24 * 3600);
+    let before = all(&storage);
+    let mut invites = |by_the_device: i64| {
+        look.now = by_the_device;
+        storage.change(&ada().caller(), &look.invite(LINK, None), time)
+    };
+
+    // The clock of the device is a year, or a little too much, ahead or behind.
+    for wrong in [time + 52 * week, time + hour + 1, time - week, 0] {
+        let refused = invites(wrong).unwrap_err();
+        assert!(matches!(refused, Denied::WrongTime), "{refused:?}");
+    }
+    assert!(all(&storage) == before);
+    invites(time + hour).unwrap();
 }
 
 #[test]
@@ -830,14 +889,16 @@ fn a_manager_cancels_an_open_invitation_and_no_other() {
     ada().does(&storage, |look| look.cancel(OPEN));
 
     let look = ada().looks(&storage);
-    assert_eq!(look.everything.invitations, []);
-    assert_eq!(locked_for(&storage, A), [(1, id(ADA)), (1, id(SAM))]);
+    assert!(look.opened.roster.invitations().is_empty());
+    let expected = [(1, ADA), (2, ADA), (2, SAM), (3, ADA), (3, SAM)];
+    assert_eq!(locked_for(&storage, A), expected.map(|(n, of)| (n, id(of))));
     // Neither a second time nor one that never was.
     for closed in [OPEN, THEIRS] {
         let mut entry = look.role(SAM, Role::Manager).entry.read().unwrap();
         entry.change = RosterChange::CancelInvitation {
             invitation: id(closed),
         };
+        entry.key = look.remove(SAM).entry.read().unwrap().key;
         let cancel = alone(forge(&entry, ada().secret));
         refuses(&storage, &ada(), &cancel, broken);
     }
@@ -865,7 +926,8 @@ fn expired_invitations_are_deleted_at_the_start() {
     );
     assert_eq!(left, [id(THEIRS), id(LINK)].map(|id| id.to_string()));
     let locks = locked_for(&storage, A);
-    assert_eq!(locks, [ADA, SAM, LINK].map(|holder| (1, id(holder))));
+    let expected = [(1, ADA), (2, ADA), (2, SAM), (2, LINK)];
+    assert_eq!(locks, expected.map(|(n, of)| (n, id(of))));
 }
 
 #[test]
@@ -884,7 +946,7 @@ fn a_server_starts_when_expired_invitations_cannot_be_deleted() {
 
     let storage = Storage::open(folder.path()).unwrap();
 
-    assert_eq!(ada().looks(&storage).everything.invitations, []);
+    ada().looks(&storage);
     let log = log.text();
     assert_eq!(log.lines().count(), 1, "{log}");
     assert!(log.contains("WARN"), "{log}");
@@ -968,11 +1030,11 @@ fn a_record_is_taken_only_as_the_next_one() {
         refused.unwrap_err()
     };
 
-    assert_eq!((right.version, right.key), (2, 1));
+    assert_eq!((right.version, right.key), (2, 2));
     assert!(out_of_date(&changed(|record| record.version = 1)));
     assert!(out_of_date(&changed(|record| record.version = 3)));
-    assert!(out_of_date(&changed(|record| record.key = 2)));
-    assert!(out_of_date(&changed(|record| record.key = 0)));
+    assert!(out_of_date(&changed(|record| record.key = 1)));
+    assert!(out_of_date(&changed(|record| record.key = 3)));
     assert!(broken(&changed(|record| record.sealed.push(0))));
     assert!(broken(&changed(|record| record.sealed.clear())));
     // Someone who is not in the list, or not any more, has no record to write.
@@ -982,7 +1044,7 @@ fn a_record_is_taken_only_as_the_next_one() {
     storage.write_record(&caller, &right).unwrap();
     ada().does(&storage, |look| look.remove(KIM));
     let mut next = right.clone();
-    (next.version, next.key) = (3, 2);
+    (next.version, next.key) = (3, 3);
     let refused = storage.write_record(&caller, &next);
     assert!(not_found(&refused.unwrap_err()));
 }
@@ -1004,13 +1066,14 @@ fn a_member_who_spoils_the_household_key_can_be_removed() {
     change(&storage, &sam, &spoilt).unwrap();
 
     let look = ada.looks(&storage);
-    assert_eq!(look.opened.keys.newest().number(), 1);
-    assert_eq!(look.opened.roster.key().number, 2);
+    assert_eq!(look.opened.keys.newest().number(), 2);
+    assert_eq!(look.opened.roster.key().number, 3);
+    assert!(look.opened.lacks_present_key);
     assert_eq!(look.name_of(KIM), Some("Kim"));
     ada.does(&storage, |look| look.remove(SAM));
 
     let look = ada.looks(&storage);
-    assert_eq!(look.opened.keys.newest().number(), 3);
+    assert_eq!(look.opened.keys.newest().number(), 4);
     let names = [ADA, SAM, KIM].map(|member| look.name_of(member));
     assert_eq!(names, [Some("Ada"), Some("Sam"), Some("Kim")]);
     assert_eq!(look.opened.household.ignored, []);
@@ -1079,6 +1142,42 @@ fn nobody_cuts_a_household_off_from_its_past() {
     }
 }
 
+/// Whether a link that was closed opens what is written afterwards, for someone who
+/// kept a copy of all that the server had before.
+fn still_opens(storage: &Storage, link: u8, copy: &[(Id, u32, Vec<u8>)]) -> bool {
+    let present = *ada().looks(storage).opened.roster.key();
+    let with = link_of(A, link).receiving();
+    copy.iter().any(|(_, _, locked)| {
+        keys::HouseholdKey::unlock(id(A), id(link), with, locked, &present).is_ok()
+    })
+}
+
+#[test]
+fn a_closed_link_opens_nothing_new() {
+    // Cancelled, used, and that of a manager who lost the role.
+    let closings: [fn(&Storage); 3] = [
+        |storage| ada().does(storage, |look| look.cancel(OPEN)),
+        |storage| {
+            ada().joins(storage, [OPEN, NEW], "lee");
+        },
+        |storage| {
+            ada().does(storage, |look| look.role(SAM, Role::Manager));
+            sam().does(storage, |look| look.role(ADA, Role::Member));
+        },
+    ];
+    for (number, close) in closings.into_iter().enumerate() {
+        let (_folder, storage) = only_a();
+        let copy = storage.test_locks(id(A));
+        assert!(still_opens(&storage, OPEN, &copy));
+
+        close(&storage);
+
+        let open = ada().looks(&storage).opened.roster.invitations().len();
+        assert_eq!(open, 0, "{number}: open in the list");
+        assert!(!still_opens(&storage, OPEN, &copy), "{number}");
+    }
+}
+
 #[test]
 fn an_open_link_gives_the_new_key_after_a_removal() {
     let (_folder, storage) = only_a();
@@ -1089,12 +1188,12 @@ fn an_open_link_gives_the_new_key_after_a_removal() {
     let locks = storage.test_locks(id(A));
     let of_the_link = locks
         .iter()
-        .find(|(holder, number, _)| (*holder, *number) == (id(OPEN), 2));
+        .find(|(holder, number, _)| (*holder, *number) == (id(OPEN), 3));
     let (_, _, locked) = of_the_link.unwrap();
     let with = link_of(A, OPEN).receiving();
     let present = look.opened.roster.key();
     let key = keys::HouseholdKey::unlock(id(A), id(OPEN), with, locked, present);
-    assert_eq!(key.unwrap().number(), 2);
+    assert_eq!(key.unwrap().number(), 3);
 }
 
 #[test]
@@ -1109,6 +1208,6 @@ fn a_damaged_list_is_not_taken_for_an_empty_one() {
     refuses(&storage, &ada(), &removal, |denied| {
         matches!(denied, Denied::BadList)
     });
-    let refused = storage.everything(&ada().caller(), now());
+    let refused = storage.everything(&ada().caller());
     assert!(matches!(refused, Err(Denied::BadList)));
 }

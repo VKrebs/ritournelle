@@ -103,6 +103,8 @@ const STEPS: &[&str] = &[
         id BLOB NOT NULL CHECK (length(id) = 16 AND id <> zeroblob(16)),
         member_id BLOB,
         invited_by BLOB NOT NULL,
+        -- As in the list, so that a server which starts can delete what has expired
+        -- without reading the list of every household.
         expires_at INTEGER NOT NULL,
         PRIMARY KEY (household_id, id),
         FOREIGN KEY (household_id, member_id) REFERENCES member (household_id, id),

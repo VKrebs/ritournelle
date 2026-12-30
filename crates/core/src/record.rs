@@ -23,7 +23,7 @@
 //! - With the server's help, someone can date a new part back to a time when they
 //!   were allowed to write it, and nobody can tell it from one of that time. That
 //!   goes for someone who lost access, with the keys they still have, and for a
-//!   manager who was made a plain member, which brings no new household key.
+//!   manager who was made a plain member.
 //!
 //! `add-offline-sync` notes the versions in the shared list. For names there is a
 //! stricter rule already: whoever has a login, or had one when they were removed,

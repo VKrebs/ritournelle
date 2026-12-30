@@ -582,17 +582,17 @@ mod tests {
             let present = home.present(slot_of(SAM));
             home.try_write_with(present, SAM, secret, key, change())
         };
-        assert!(write(&home, keys_of(SAM), 1).is_ok());
+        assert!(write(&home, keys_of(SAM), 2).is_ok());
 
         // Someone else's secret, and a household key that the list does not have.
-        assert_eq!(write(&home, keys_of(ALEX), 1), Err(Rejected::WrongKeys));
-        assert_eq!(write(&home, keys_of(SAM), 2), Err(Rejected::WrongKeys));
+        assert_eq!(write(&home, keys_of(ALEX), 2), Err(Rejected::WrongKeys));
+        assert_eq!(write(&home, keys_of(SAM), 3), Err(Rejected::WrongKeys));
 
         home.renews(SAM);
         // The secret of the lost device, then the household key from before.
-        assert_eq!(write(&home, keys_of(SAM), 2), Err(Rejected::WrongKeys));
+        assert_eq!(write(&home, keys_of(SAM), 3), Err(Rejected::WrongKeys));
         let new = keys_of(SAM + 10);
-        assert_eq!(write(&home, new, 1), Err(Rejected::WrongKeys));
-        assert!(write(&home, new, 2).is_ok());
+        assert_eq!(write(&home, new, 2), Err(Rejected::WrongKeys));
+        assert!(write(&home, new, 3).is_ok());
     }
 }

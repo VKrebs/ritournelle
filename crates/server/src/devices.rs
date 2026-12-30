@@ -8,15 +8,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use getrandom::SysRng;
 use getrandom::rand_core::UnwrapErr;
-use ritournelle_core::keys::{HouseholdKey, LinkSecret, MemberSecret, Older};
+use ritournelle_core::keys::{HouseholdKey, KeyRing, LinkSecret, MemberSecret};
 use ritournelle_core::record::{SealedRecord, Slot};
-use ritournelle_core::roster::{Entry, Roster, RosterChange, SignedEntry};
+use ritournelle_core::roster::{Entry, Roster, SignedEntry};
 use ritournelle_core::unlock::Anchor;
-use ritournelle_core::wire::{Everything, NotOpened, Opened, Submitted, holders};
-use ritournelle_core::{Change, Household, Id, Present, Profile, Role};
+use ritournelle_core::wire::{Everything, NotOpened, Opened, Submitted};
+use ritournelle_core::{Change, Household, Id, Present, Profile, Role, Wanted};
 use tempfile::TempDir;
 
-use crate::storage::households::Caller;
+use crate::storage::households::{Caller, Denied};
 use crate::storage::{Storage, database_path};
 
 // Household A: a manager, a member, a member without a login, an open invitation.
@@ -101,16 +101,18 @@ pub struct Look {
     pub device: Device,
     pub everything: Everything,
     pub opened: Opened,
+    /// By the clock of the device.
+    pub now: i64,
 }
 
 impl Device {
     /// A new household in this storage, with its first manager.
     pub fn founds(storage: &Storage, household: u8, member: u8, user_name: &str) -> Self {
         let secret = keys_of(household, member);
-        let key = HouseholdKey::first(&mut rng());
-        let (roster, entry) = Roster::found(id(household), id(member), secret, &key).unwrap();
-        let locked = key.lock_for(id(household), id(member), &secret.public(), &mut rng());
-        storage.add_test_login(&roster, &entry, user_name, &locked.unwrap());
+        let founded = Submitted::found(id(household), id(member), secret, &mut rng());
+        let (roster, founding) = founded.unwrap();
+        let stored = storage.add_test_login(&roster, &founding, user_name, now());
+        stored.unwrap();
         Self {
             household,
             member,
@@ -135,11 +137,12 @@ impl Device {
             device: *self,
             opened: self.open(&everything).unwrap(),
             everything,
+            now: now(),
         }
     }
 
     pub fn looks(&self, storage: &Storage) -> Look {
-        self.takes(storage.everything(&self.caller(), now()).unwrap())
+        self.takes(storage.everything(&self.caller()).unwrap())
     }
 
     /// Sends what this makes of a fresh look. It must be accepted.
@@ -166,27 +169,49 @@ impl Device {
         self.joins(storage, [invitation, member], user_name)
     }
 
-    /// Someone comes in with a link of this household. The new device gets the
-    /// household key from this one.
-    pub fn joins(&self, storage: &Storage, [invitation, member]: [u8; 2], user_name: &str) -> Self {
-        let Opened {
-            mut roster, keys, ..
-        } = self.looks(storage).opened;
+    /// Someone comes in with a link of this household.
+    pub fn joins(&self, storage: &Storage, names: [u8; 2], user_name: &str) -> Self {
+        self.tries_to_join(storage, names, user_name, now())
+            .unwrap()
+    }
+
+    /// The same at `now`, by the clocks of both. The new device gets the list
+    /// from this one, and the household keys with the link alone.
+    pub fn tries_to_join(
+        &self,
+        storage: &Storage,
+        [invitation, member]: [u8; 2],
+        user_name: &str,
+        now: i64,
+    ) -> Result<Self, Denied> {
+        let look = self.looks(storage);
+        let mut roster = look.opened.roster;
         let secret = keys_of(self.household, member);
         let link = link_of(self.household, invitation);
-        let entry = roster.join(id(invitation), id(member), secret, link);
-        let entry = entry.unwrap();
-        roster.accept(&entry).unwrap();
-        let (home, public) = (id(self.household), secret.public());
-        let locked = keys
-            .newest()
-            .lock_for(home, id(member), &public, &mut rng());
-        storage.add_test_login(&roster, &entry, user_name, &locked.unwrap());
-        Self {
+        let (home, notices) = (id(self.household), roster.notices());
+        let locks = storage.test_locks(home).into_iter();
+        let own = locks.filter_map(|(holder, number, locked)| {
+            let expected = notices.iter().find(|notice| notice.number == number)?;
+            let with = link.receiving();
+            let open = |_| HouseholdKey::unlock(home, holder, with, &locked, expected).ok();
+            Some(holder)
+                .filter(|one| *one == id(invitation))
+                .and_then(open)
+        });
+        let keys = KeyRing::open(home, own.collect(), &look.everything.older, notices).unwrap();
+        let wanted = Wanted::Join {
+            invitation: id(invitation),
+            link,
+        };
+        let joining = Submitted::make(&roster, &keys, id(member), secret, &wanted, now, &mut rng());
+        let joining = joining.unwrap();
+        roster.accept(&joining.entry).unwrap();
+        storage.add_test_login(&roster, &joining, user_name, now)?;
+        Ok(Self {
             member,
             secret,
             ..*self
-        }
+        })
     }
 }
 
@@ -202,90 +227,52 @@ pub fn alone(entry: SignedEntry) -> Submitted {
 }
 
 impl Look {
-    fn home(&self) -> Id {
-        id(self.device.household)
-    }
-
-    pub fn write(&self, change: RosterChange, key: Option<&HouseholdKey>) -> SignedEntry {
+    /// The whole change, as an honest app makes it.
+    pub fn make(&self, wanted: &Wanted<'_>) -> Submitted {
+        let Opened { roster, keys, .. } = &self.opened;
         let Device { member, secret, .. } = self.device;
-        let written = self.opened.roster.write(id(member), change, key, secret);
-        written.unwrap()
+        let (by, mut rng) = (id(member), rng());
+        Submitted::make(roster, keys, by, secret, wanted, self.now, &mut rng).unwrap()
     }
 
     pub fn add(&self, member: u8, name: &str) -> Submitted {
-        let entry = self.write(RosterChange::Add { member: id(member) }, None);
-        let mut roster = self.opened.roster.clone();
-        roster.accept(&entry).unwrap();
-        Submitted {
-            record: Some(self.record_in(&roster, change_name(member, name))),
-            ..alone(entry)
-        }
+        let profile = Profile { name: name.into() };
+        self.make(&Wanted::Add {
+            member: id(member),
+            profile,
+        })
     }
 
     pub fn invite(&self, invitation: u8, to: Option<u8>) -> Submitted {
-        let public = link_of(self.device.household, invitation).public();
-        let key = self.opened.keys.newest();
-        let locked = key.lock_for(self.home(), id(invitation), &public, &mut rng());
-        let change = RosterChange::Invite {
+        self.make(&Wanted::Invite {
             invitation: id(invitation),
             to: to.map(id),
-            public,
-        };
-        Submitted {
-            locks: vec![(id(invitation), locked.unwrap())],
-            ..alone(self.write(change, None))
-        }
+            link: link_of(self.device.household, invitation),
+        })
     }
 
     pub fn cancel(&self, invitation: u8) -> Submitted {
         let invitation = id(invitation);
-        alone(self.write(RosterChange::CancelInvitation { invitation }, None))
+        self.make(&Wanted::CancelInvitation { invitation })
     }
 
     pub fn role(&self, of: u8, to: Role) -> Submitted {
-        alone(self.write(RosterChange::ChangeRole { of: id(of), to }, None))
+        self.make(&Wanted::ChangeRole { of: id(of), to })
     }
 
     pub fn remove(&self, of: u8) -> Submitted {
-        let (key, older) = self.next_key();
-        let entry = self.write(RosterChange::Remove { of: id(of) }, Some(&key));
-        self.with_key(entry, &key, older)
+        let (of, forget) = (id(of), false);
+        self.make(&Wanted::Remove { of, forget })
     }
 
     pub fn forget(&self, of: u8) -> Submitted {
-        Submitted {
-            forget: true,
-            ..self.remove(of)
-        }
+        let (of, forget) = (id(of), true);
+        self.make(&Wanted::Remove { of, forget })
     }
 
     /// Other keys for this member.
     pub fn renew(&self, new: &MemberSecret) -> Submitted {
-        let (key, older) = self.next_key();
-        let Device { member, secret, .. } = self.device;
-        let roster = &self.opened.roster;
-        let entry = roster.renew(id(member), &key, secret, new).unwrap();
-        self.with_key(entry, &key, older)
-    }
-
-    pub fn next_key(&self) -> (HouseholdKey, Vec<Older>) {
-        self.opened.keys.next(self.home(), &mut rng()).unwrap()
-    }
-
-    /// The change with the new key for everyone who gets it.
-    fn with_key(&self, entry: SignedEntry, key: &HouseholdKey, older: Vec<Older>) -> Submitted {
-        let mut roster = self.opened.roster.clone();
-        roster.accept(&entry).unwrap();
-        let locks = holders(&roster, &self.everything.invitations).into_iter();
-        let locks = locks.map(|(holder, public)| {
-            let locked = key.lock_for(self.home(), holder, public, &mut rng());
-            (holder, locked.unwrap())
-        });
-        Submitted {
-            older,
-            locks: locks.collect(),
-            ..alone(entry)
-        }
+        self.make(&Wanted::RenewKeys { new })
     }
 
     pub fn name(&self, of: u8, name: &str) -> SealedRecord {

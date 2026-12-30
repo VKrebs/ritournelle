@@ -9,17 +9,25 @@ use std::collections::BTreeSet;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::Id;
+use crate::crypto::Receiving;
 use crate::household::Household;
 use crate::keys::{self, HouseholdKey, KeyRing, MemberSecret, Older, Public};
 use crate::record::{SealedRecord, Slot};
 use crate::roster::{Refused, Roster, RosterChange, SignedEntry};
 use crate::unlock::Anchor;
+use crate::{Id, Refusal};
 
 /// The number that every message begins with. A message that changes takes the
 /// next one, so that an older server or device says that it is too old, and not
 /// that the message is damaged.
 const FORMAT: u8 = 1;
+
+/// How long an invitation can be used, in seconds.
+pub const INVITATION_TIME: i64 = 7 * 24 * 3600;
+
+/// How far the clocks of a device and of the server may be apart, in seconds,
+/// before the server refuses what the device made of the time.
+const CLOCKS_DIFFER: i64 = 3600;
 
 /// All that a member's device needs, as the server has it. Nothing in it is to be
 /// believed before `open` has checked it.
@@ -31,11 +39,6 @@ pub struct Everything {
     pub locks: Vec<(u32, Vec<u8>)>,
     pub older: Vec<Older>,
     pub records: Vec<SealedRecord>,
-    /// The invitations that the server still has, and when each expires, in
-    /// seconds since 1970. The list of members has no time, so an expired one
-    /// stays open there. Only the server says this, and nobody signs it: if it
-    /// lies, a link lives longer, or gets no new key.
-    pub invitations: Vec<(Id, i64)>,
 }
 
 /// A signed change of the list of members, with all that has to come with it.
@@ -131,7 +134,7 @@ impl Everything {
             return Err(NotOpened::OtherKeys);
         }
         let keys = self
-            .open_keys(&roster, member, secret)
+            .open_keys(&roster, member, secret.receiving())
             .ok_or(NotOpened::NoKey)?;
         let household = Household::open(&roster, &keys, &self.records);
         Ok(Opened {
@@ -145,12 +148,12 @@ impl Everything {
     /// The household keys that the locks give, all of them, and those that these
     /// lead to. A member who makes a useless lock, or seals a false older key, takes
     /// nothing away from whoever was here before.
-    fn open_keys(&self, roster: &Roster, member: Id, secret: &MemberSecret) -> Option<KeyRing> {
+    fn open_keys(&self, roster: &Roster, holder: Id, with: &Receiving) -> Option<KeyRing> {
         let household = roster.household();
         let notices = roster.notices();
         let unlock = |(number, locked): &(u32, Vec<u8>)| {
             let notice = notices.iter().find(|notice| notice.number == *number)?;
-            HouseholdKey::unlock(household, member, secret.receiving(), locked, notice).ok()
+            HouseholdKey::unlock(household, holder, with, locked, notice).ok()
         };
         let own = self.locks.iter().filter_map(unlock).collect();
         KeyRing::open(household, own, &self.older, notices).ok()
@@ -158,52 +161,52 @@ impl Everything {
 }
 
 /// Who a new household key is locked for, once `roster` holds the change that
-/// brings it: each present member with a login, and each open invitation that the
-/// server still has, which are `kept`.
-pub fn holders<'a>(roster: &'a Roster, kept: &[(Id, i64)]) -> Vec<(Id, &'a Public)> {
+/// brings it: each present member with a login, and each open invitation that has
+/// not expired at `now`.
+pub fn holders(roster: &Roster, now: i64) -> Vec<(Id, &Public)> {
+    let links = roster.invitations().into_iter();
+    let links = links.filter(|invitation| invitation.expires_at > now);
+    let links = links.map(|invitation| (invitation.id, &invitation.public));
+    members_with_keys(roster).chain(links).collect()
+}
+
+/// The present members with a login.
+fn members_with_keys(roster: &Roster) -> impl Iterator<Item = (Id, &Public)> {
     let people = roster.people().into_iter();
-    let members = people.filter_map(|person| Some((person.id, roster.public_of(person.id)?)));
-    let open = roster.invitations().into_iter();
-    let links = open
-        .filter(|invitation| kept.iter().any(|(id, _)| *id == invitation.id))
-        .map(|invitation| (invitation.id, &invitation.public));
-    members.chain(links).collect()
+    people.filter_map(|person| Some((person.id, roster.public_of(person.id)?)))
 }
 
 impl Submitted {
-    /// Whether the change comes with all that it needs, and nothing else. `roster`
-    /// is the list with the change, and `kept` the invitations that the server
-    /// still has after it.
+    /// Whether the change comes with all that it needs, and nothing else, for the
+    /// server. `roster` is the list with the change, and `now` the time by the
+    /// server's clock, in seconds since 1970. That of the device may differ a little:
+    /// see `check_locks`.
     ///
     /// The server cannot tell what is inside the locks, the older keys and the
     /// record: whoever opens them finds out.
-    pub fn check(&self, roster: &Roster, kept: &[(Id, i64)]) -> Result<(), Refused> {
-        let mut added = None;
-        let mut locked_for = Vec::new();
-        let mut brings_a_key = false;
-        let mut may_forget = false;
-        match self.entry.read()?.change {
-            // They have addresses of their own, for someone who is no member yet.
-            RosterChange::Found { .. } | RosterChange::Join { .. } => {
-                return Err(Refused::Broken);
+    pub fn check(&self, roster: &Roster, now: i64) -> Result<(), Refused> {
+        let change = self.entry.read()?.change;
+        match change {
+            RosterChange::Invite { expires_at, .. } => check_expiry(expires_at, now)?,
+            RosterChange::Join { invitation, .. } => {
+                // As one that was used or cancelled, which the list refuses.
+                let link = roster.any_invitation(invitation);
+                if link.is_none_or(|link| link.expires_at <= now) {
+                    return Err(Refused::NotAllowed(Refusal::NotAMember));
+                }
             }
-            RosterChange::CancelInvitation { .. } | RosterChange::ChangeRole { .. } => {}
-            RosterChange::Add { member } => added = Some(member),
-            RosterChange::Invite { invitation, .. } => locked_for.push(invitation),
-            RosterChange::Remove { .. } => (brings_a_key, may_forget) = (true, true),
-            RosterChange::RenewKeys { .. } => brings_a_key = true,
+            _ => {}
         }
-        if brings_a_key {
-            let holders = holders(roster, kept).into_iter();
-            locked_for.extend(holders.map(|(holder, _)| holder));
-        }
-
-        if self.forget && !may_forget {
+        if self.forget && !matches!(change, RosterChange::Remove { .. }) {
             return Err(Refused::Broken);
         }
+        let added = match change {
+            RosterChange::Add { member } => Some(member),
+            _ => None,
+        };
         self.check_record(added, roster)?;
-        self.check_older(brings_a_key.then_some(roster.key().number))?;
-        self.check_locks(&locked_for, brings_a_key, roster)
+        self.check_older(change.brings_a_key().then_some(roster.key().number))?;
+        self.check_locks(&change, roster, now)
     }
 
     /// The first record of `added`, or none.
@@ -218,54 +221,68 @@ impl Submitted {
     }
 
     /// Earlier keys, each once and sealed with the new one, `next`, or none if there
-    /// is no new one. Which ones is for the author to say: only they know what they
-    /// have, and what is false among the older keys that are there.
+    /// is no new one, or nothing before it. Which ones is for the author to say: only
+    /// they know what they have, and what is false among the older keys that are
+    /// there.
     fn check_older(&self, next: Option<u32>) -> Result<(), Refused> {
-        let sound = match next {
-            None => self.older.is_empty(),
-            Some(next) => {
-                let mut seen = BTreeSet::new();
-                !self.older.is_empty()
-                    && self.older.iter().all(|older| {
-                        older.sealed_with == next
-                            && (1..next).contains(&older.number)
-                            && older.has_a_right_size()
-                            && seen.insert(older.number)
-                    })
-            }
-        };
-        if sound { Ok(()) } else { Err(Refused::Broken) }
+        let next = next.unwrap_or(1);
+        let mut seen = BTreeSet::new();
+        let sound = self.older.iter().all(|older| {
+            older.sealed_with == next
+                && (1..next).contains(&older.number)
+                && older.has_a_right_size()
+                && seen.insert(older.number)
+        });
+        if sound && self.older.is_empty() == (next == 1) {
+            Ok(())
+        } else {
+            Err(Refused::Broken)
+        }
     }
 
-    /// One lock for each of `holders`, and no other.
-    fn check_locks(
-        &self,
-        holders: &[Id],
-        brings_a_key: bool,
-        roster: &Roster,
-    ) -> Result<(), Refused> {
-        let given = |holder: Id| self.locks.iter().filter(move |(id, _)| *id == holder);
-        let sound = self.locks.iter().all(|(holder, locked)| {
-            let once = given(*holder).count() == 1;
-            once && locked.len() == keys::LOCK
-        });
-        if !sound || holders.iter().any(|holder| given(*holder).count() == 0) {
+    /// One lock for each holder of a new key, or for a new invitation, and no other.
+    ///
+    /// Whether an invitation has expired, the device tells by its own clock. So a
+    /// lock for one that is open in the list is taken in any case, and one that is
+    /// missing is no fault if the invitation has an hour left or less. The server
+    /// keeps no lock for one that has expired by its own clock.
+    fn check_locks(&self, change: &RosterChange, roster: &Roster, now: i64) -> Result<(), Refused> {
+        let mut given = BTreeSet::new();
+        for (holder, locked) in &self.locks {
+            if locked.len() != keys::LOCK || !given.insert(*holder.as_bytes()) {
+                return Err(Refused::Broken);
+            }
+        }
+        let has = |holder: Id| given.contains(holder.as_bytes());
+        let (needed, links) = if change.brings_a_key() {
+            let members = members_with_keys(roster).map(|(member, _)| member);
+            (members.collect(), roster.invitations())
+        } else if let RosterChange::Invite { invitation, .. } = *change {
+            (vec![invitation], Vec::new())
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let for_links = links.iter().filter(|link| has(link.id)).count();
+        let sound = needed.iter().all(|holder| has(*holder));
+        if !sound || given.len() != needed.len() + for_links {
             return Err(Refused::Broken);
         }
-        let mut too_many = self.locks.iter().map(|(holder, _)| *holder);
-        too_many.try_for_each(|holder| {
-            if holders.contains(&holder) {
-                return Ok(());
-            }
-            // It expired since the device looked: honest, and right the next time.
-            let expired = brings_a_key && roster.invitations().iter().any(|one| one.id == holder);
-            Err(if expired {
-                Refused::OutOfDate
-            } else {
-                Refused::Broken
-            })
-        })
+        let mut left_out = links.iter().filter(|link| !has(link.id));
+        if left_out.any(|link| link.expires_at > now + CLOCKS_DIFFER) {
+            return Err(Refused::OutOfDate);
+        }
+        Ok(())
     }
+}
+
+/// Whether an invitation ends when it should. If not, the clock of the device is
+/// wrong, or the app was changed so that a link works for ever.
+fn check_expiry(expires_at: i64, now: i64) -> Result<(), Refused> {
+    let latest = now + INVITATION_TIME + CLOCKS_DIFFER;
+    if expires_at <= now || expires_at > latest {
+        return Err(Refused::WrongTime);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

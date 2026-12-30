@@ -9,6 +9,7 @@ pub mod crypto;
 mod household;
 mod id;
 pub mod keys;
+mod making;
 mod permission;
 pub mod record;
 pub mod roster;
@@ -21,6 +22,7 @@ pub mod wire;
 
 pub use household::{Change, Household, Member, Present, Rejected};
 pub use id::{Id, NotAnId};
+pub use making::{NotMade, Wanted};
 pub use permission::{Action, Person, Refusal, Role, may};
 pub use record::Profile;
 

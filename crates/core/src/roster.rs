@@ -64,11 +64,14 @@ pub enum RosterChange {
         member: Id,
     },
     /// A link for a new person, or for a member without a login. `public` is
-    /// made from the secret in the link.
+    /// made from the secret in the link, and `expires_at` is in seconds since 1970.
+    /// The list has no other time, and no rule here compares it with a clock: see
+    /// `wire`.
     Invite {
         invitation: Id,
         to: Option<Id>,
         public: Public,
+        expires_at: i64,
     },
     CancelInvitation {
         invitation: Id,
@@ -116,6 +119,9 @@ pub enum Refused {
     OutOfDate,
     /// It was made by a newer version of these rules.
     TooNew,
+    /// An invitation that would end in the past or too late: the clock of the device
+    /// is wrong. Only the server says so, as the list does not know the time.
+    WrongTime,
     /// It is damaged, false, or makes no sense.
     Broken,
 }
@@ -129,6 +135,8 @@ pub struct Invitation {
     pub to: Option<Id>,
     /// To lock the household key to.
     pub public: Public,
+    /// In seconds since 1970. It stays open in the list after that.
+    pub expires_at: i64,
 }
 
 /// A list of members that was checked from its first entry on.
@@ -178,6 +186,30 @@ pub struct View<'a> {
 /// the second signature. It is `SignedEntry::check_signed`, except where the
 /// server reads what it checked before.
 type CheckSigned = fn(&SignedEntry, &Public, Option<&Public>) -> Result<(), Refused>;
+
+impl RosterChange {
+    /// Whether it brings a new household key: always when someone, or a link, must
+    /// not open what comes next, and never otherwise. A link that was cancelled or
+    /// used, or whose maker lost the role, still opens the present key for whoever
+    /// kept a copy of what the server had.
+    pub(crate) fn brings_a_key(&self) -> bool {
+        match self {
+            Self::Found { .. }
+            | Self::CancelInvitation { .. }
+            | Self::Join { .. }
+            | Self::ChangeRole {
+                to: Role::Member, ..
+            }
+            | Self::Remove { .. }
+            | Self::RenewKeys { .. } => true,
+            Self::Add { .. }
+            | Self::Invite { .. }
+            | Self::ChangeRole {
+                to: Role::Manager, ..
+            } => false,
+        }
+    }
+}
 
 impl Entry {
     fn to_bytes(&self) -> Vec<u8> {
@@ -246,7 +278,7 @@ impl SignedEntry {
 
 impl Roster {
     /// A new household with its first manager. `key` is its first key, number 1.
-    pub fn found(
+    pub(crate) fn found(
         household: Id,
         member: Id,
         secret: &MemberSecret,
@@ -293,10 +325,9 @@ impl Roster {
         self.add(signed, SignedEntry::check_signed)
     }
 
-    /// An entry for this change, for the caller to send and to `accept`. `key`
-    /// is the new household key that a removal brings. `RenewKeys` and `Join`
-    /// need two secrets: `renew` and `join` write them.
-    pub fn write(
+    /// An entry for this change. `key` is the new household key, if it brings one.
+    /// `RenewKeys` and `Join` need two secrets: `renew` and `join` write them.
+    pub(crate) fn write(
         &self,
         by: Id,
         change: RosterChange,
@@ -308,7 +339,7 @@ impl Roster {
 
     /// An entry that gives `by` the keys of `new` instead of those of `present`,
     /// with the new household key that this brings.
-    pub fn renew(
+    pub(crate) fn renew(
         &self,
         by: Id,
         key: &HouseholdKey,
@@ -321,11 +352,13 @@ impl Roster {
     }
 
     /// An entry with which the holder of a link comes in as `member`: the one
-    /// that the invitation names, or else a new identifier.
-    pub fn join(
+    /// that the invitation names, or else a new identifier. With the new household
+    /// key that this brings.
+    pub(crate) fn join(
         &self,
         invitation: Id,
         member: Id,
+        key: &HouseholdKey,
         secret: &MemberSecret,
         link: &LinkSecret,
     ) -> Result<SignedEntry, Refused> {
@@ -334,7 +367,7 @@ impl Roster {
             member,
             public: secret.public(),
         };
-        self.write_signed(member, change, None, secret, Some(link.signing()))
+        self.write_signed(member, change, Some(key), secret, Some(link.signing()))
     }
 
     fn write_signed(
@@ -393,10 +426,16 @@ impl Roster {
         self.now().public_of(id)
     }
 
-    /// The open ones.
+    /// The open ones, also those that have expired.
     pub fn invitations(&self) -> Vec<&Invitation> {
         let open = self.invited.iter().filter(|invited| invited.open);
         open.map(|invited| &invited.invitation).collect()
+    }
+
+    /// One that is open or was ever.
+    pub(crate) fn any_invitation(&self, id: Id) -> Option<&Invitation> {
+        let mut all = self.invited.iter().map(|invited| &invited.invitation);
+        all.find(|invitation| invitation.id == id)
     }
 
     /// The present household key.
@@ -550,13 +589,9 @@ impl Roster {
             .ok_or(Refused::NotAllowed(Refusal::NoLogin))
     }
 
-    /// Who loses access must not have the next key: these changes bring a new
-    /// one, and no other does.
+    /// A change comes with the next household key, or with none.
     fn check_key(&self, entry: &Entry) -> Result<(), Refused> {
-        let brings_a_key = matches!(
-            entry.change,
-            RosterChange::Remove { .. } | RosterChange::RenewKeys { .. }
-        );
+        let brings_a_key = entry.change.brings_a_key();
         let sound = match entry.key {
             None => !brings_a_key,
             Some(key) => {
@@ -668,12 +703,14 @@ impl Roster {
                 invitation,
                 to,
                 public,
+                expires_at,
             } => self.invited.push(Invited {
                 invitation: Invitation {
                     id: invitation,
                     by: entry.by,
                     to,
                     public,
+                    expires_at,
                 },
                 open: true,
             }),
@@ -693,6 +730,11 @@ impl Roster {
                 }
             }
             RosterChange::ChangeRole { of, to } => {
+                // They could come back with one, or let someone in, after losing the
+                // right to.
+                if to == Role::Member {
+                    self.close(|open| open.by == of);
+                }
                 if let Some(listed) = self.listed(of) {
                     listed.roles.push((number, to));
                 }

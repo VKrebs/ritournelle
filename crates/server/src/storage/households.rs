@@ -19,9 +19,6 @@ use tracing::warn;
 
 use super::{BUSY_TIMEOUT, Storage};
 
-/// How long an invitation can be used, in seconds.
-const INVITATION_TIME: i64 = 7 * 24 * 3600;
-
 /// Who asks, as their session says.
 #[derive(Clone, Copy, Debug)]
 pub struct Caller {
@@ -38,6 +35,8 @@ pub enum Denied {
     OutOfDate,
     /// Made by a newer version than this one.
     TooNew,
+    /// The clock of the device is wrong.
+    WrongTime,
     /// No honest device sends this.
     Broken,
     /// The stored list of members does not hold together.
@@ -67,6 +66,7 @@ impl From<roster::Refused> for Denied {
             roster::Refused::NotAllowed(refusal) => refusal.into(),
             roster::Refused::OutOfDate => Self::OutOfDate,
             roster::Refused::TooNew => Self::TooNew,
+            roster::Refused::WrongTime => Self::WrongTime,
             roster::Refused::Broken => Self::Broken,
         }
     }
@@ -84,7 +84,7 @@ pub fn kind_of(failure: &anyhow::Error) -> impl fmt::Debug + use<> {
 // `Transaction`, not a connection, so that nobody forgets.
 impl Storage {
     /// All that the device of the caller needs, as it was at one moment.
-    pub fn everything(&self, caller: &Caller, now: i64) -> Result<Everything, Denied> {
+    pub fn everything(&self, caller: &Caller) -> Result<Everything, Denied> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
         let (entries, _) = list_for(&transaction, caller)?;
@@ -94,9 +94,6 @@ impl Storage {
             locks: locks_of(&transaction, caller)?,
             older: older_keys(&transaction, household)?,
             records: records(&transaction, household)?,
-            // For whoever can bring a new household key, which is everyone who can
-            // sign in: it has to be locked for each of these.
-            invitations: invitations(&transaction, household, now)?,
         })
     }
 
@@ -116,29 +113,11 @@ impl Storage {
         let entry = submitted.entry.read()?;
         check_sender(&entry, caller)?;
         roster.accept(&submitted.entry)?;
-        let expired = delete_expired(&transaction, caller.household, now)?;
-        let mut kept = invitations(&transaction, caller.household, now)?;
-        if let RosterChange::Invite { invitation, .. } = entry.change {
-            kept.push((invitation, now + INVITATION_TIME));
-        }
-        submitted.check(&roster, &kept)?;
+        submitted.check(&roster, now)?;
 
-        insert_entry(
-            &transaction,
-            caller.household,
-            entry.number,
-            &submitted.entry,
-        )?;
-        follow(&transaction, &roster, &kept)?;
-        insert_keys(&transaction, &roster, submitted)?;
-        if let Some(record) = &submitted.record {
-            put_record(&transaction, caller.household, record)?;
-        }
-        if let (true, RosterChange::Remove { of }) = (submitted.forget, &entry.change) {
-            delete_record(&transaction, caller.household, Slot::Member(*of))?;
-        }
+        let deleted = store(&transaction, &roster, submitted, &entry, now)?;
         transaction.commit()?;
-        if expired > 0 || takes_something_away(&entry.change) {
+        if deleted {
             empty_wal(&connection);
         }
         Ok(())
@@ -183,7 +162,7 @@ impl Storage {
             // Only the kind of the failure: its message may hold data.
             let kind = failure.sqlite_error_code();
             warn!(
-                "Could not delete the expired invitations ({kind:?}). They are never shown, \
+                "Could not delete the expired invitations ({kind:?}). Nobody can use them, \
                  and the next start tries again. Check the free disk space."
             );
         }
@@ -225,15 +204,27 @@ fn check_sender(entry: &Entry, caller: &Caller) -> Result<(), Denied> {
     Ok(())
 }
 
-/// Whether something is deleted with this change, which should then be in no file
-/// any more.
-fn takes_something_away(change: &RosterChange) -> bool {
-    matches!(
-        change,
-        RosterChange::Remove { .. }
-            | RosterChange::RenewKeys { .. }
-            | RosterChange::CancelInvitation { .. }
-    )
+/// Stores a change that was checked, with all that came with it. `roster` is the
+/// list with the change. Tells whether something was deleted, which should then be
+/// in no file any more.
+fn store(
+    transaction: &Transaction<'_>,
+    roster: &Roster,
+    submitted: &Submitted,
+    entry: &Entry,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let household = roster.household();
+    insert_entry(transaction, household, entry.number, &submitted.entry)?;
+    let deleted = follow(transaction, roster, now)?;
+    insert_keys(transaction, roster, submitted, now)?;
+    if let Some(record) = &submitted.record {
+        put_record(transaction, household, record)?;
+    }
+    if let (true, RosterChange::Remove { of }) = (submitted.forget, &entry.change) {
+        delete_record(transaction, household, Slot::Member(*of))?;
+    }
+    Ok(deleted)
 }
 
 fn entries(transaction: &Transaction<'_>, household: Id) -> Result<Vec<SignedEntry>, Denied> {
@@ -337,35 +328,6 @@ fn slot_bytes(slot: &Slot) -> &[u8] {
     }
 }
 
-/// The invitations that can still be used at `now`, and when each expires.
-fn invitations(
-    transaction: &Transaction<'_>,
-    household: Id,
-    now: i64,
-) -> rusqlite::Result<Vec<(Id, i64)>> {
-    transaction
-        .prepare(
-            "SELECT id, expires_at FROM invitation
-             WHERE household_id = ?1 AND expires_at > ?2 ORDER BY id",
-        )?
-        .query_map((household.as_bytes(), now), |row| {
-            Ok((Id::from_bytes(row.get(0)?), row.get(1)?))
-        })?
-        .collect()
-}
-
-/// Their locks go with them. In the list they stay open, as it has no time.
-fn delete_expired(
-    transaction: &Transaction<'_>,
-    household: Id,
-    now: i64,
-) -> rusqlite::Result<usize> {
-    transaction.execute(
-        "DELETE FROM invitation WHERE household_id = ?1 AND expires_at <= ?2",
-        (household.as_bytes(), now),
-    )
-}
-
 fn insert_entry(
     transaction: &Transaction<'_>,
     household: Id,
@@ -387,16 +349,14 @@ fn insert_entry(
 
 /// Makes `member` and `invitation` say what the list says, after any change of
 /// it. The locks of whoever goes, and their account, go with them. Of the open
-/// invitations in the list, only those in `kept` are still there, with the times
-/// at which they expire.
-fn follow(
-    transaction: &Transaction<'_>,
-    roster: &Roster,
-    kept: &[(Id, i64)],
-) -> rusqlite::Result<()> {
+/// invitations in the list, only those that have not expired at `now` are there.
+/// Tells whether anything was deleted.
+fn follow(transaction: &Transaction<'_>, roster: &Roster, now: i64) -> rusqlite::Result<bool> {
     let household = roster.household();
-    let open = roster.invitations();
+    let mut open = roster.invitations();
+    open.retain(|invitation| invitation.expires_at > now);
     let people = roster.people();
+    let mut deleted = false;
 
     // Before the members that they point to.
     for id in ids(transaction, "invitation", household)? {
@@ -405,6 +365,7 @@ fn follow(
                 "DELETE FROM invitation WHERE household_id = ?1 AND id = ?2",
                 (household.as_bytes(), id.as_bytes()),
             )?;
+            deleted = true;
         }
     }
     for id in ids(transaction, "member", household)? {
@@ -415,6 +376,7 @@ fn follow(
                 |row| row.get(0),
             )?;
             transaction.execute("DELETE FROM account WHERE id = ?1", [account])?;
+            deleted = true;
         }
     }
     for person in people {
@@ -432,9 +394,6 @@ fn follow(
         }
     }
     for invitation in open {
-        let Some((_, expires_at)) = kept.iter().find(|(id, _)| *id == invitation.id) else {
-            continue;
-        };
         transaction.execute(
             "INSERT INTO invitation (household_id, id, member_id, invited_by, expires_at)
              VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
@@ -443,11 +402,11 @@ fn follow(
                 invitation.id.as_bytes(),
                 invitation.to.map(|member| *member.as_bytes()),
                 invitation.by.as_bytes(),
-                expires_at,
+                invitation.expires_at,
             ),
         )?;
     }
-    Ok(())
+    Ok(deleted)
 }
 
 /// The identifiers in `member` or `invitation`.
@@ -462,14 +421,22 @@ fn ids(transaction: &Transaction<'_>, table: &str, household: Id) -> rusqlite::R
 
 /// Adds what came with a change to the keys that are there. None is ever replaced:
 /// any new one may turn out to be useless, and then those before it are needed.
+///
+/// The clock of the device may be behind, so that it locked the key for an
+/// invitation that has expired at `now`. That lock is not kept.
 fn insert_keys(
     transaction: &Transaction<'_>,
     roster: &Roster,
     submitted: &Submitted,
+    now: i64,
 ) -> rusqlite::Result<()> {
     let household = roster.household();
+    let invitations = roster.invitations();
     for (holder, locked) in &submitted.locks {
-        insert_lock(transaction, roster, *holder, locked)?;
+        let invitation = invitations.iter().find(|one| one.id == *holder);
+        if invitation.is_none_or(|one| one.expires_at > now) {
+            insert_lock(transaction, roster, *holder, invitation.is_some(), locked)?;
+        }
     }
     for older in &submitted.older {
         transaction.execute(
@@ -491,9 +458,9 @@ fn insert_lock(
     transaction: &Transaction<'_>,
     roster: &Roster,
     holder: Id,
+    invited: bool,
     locked: &[u8],
 ) -> rusqlite::Result<usize> {
-    let invited = roster.invitations().iter().any(|one| one.id == holder);
     let holder = Some(*holder.as_bytes());
     let (member, invitation) = if invited {
         (None, holder)
@@ -574,17 +541,19 @@ impl Storage {
         self.hold_database().execute_batch(rename).unwrap();
     }
 
-    /// Stores the founding of a household, or the entry with which someone comes
-    /// in: `roster` is the list with it. Nothing is asked, until these two have
-    /// addresses.
+    /// Takes the founding of a household, or the change with which someone comes in:
+    /// `roster` is the list with it. It is checked and stored as any other change,
+    /// with an account beside it, until these two have addresses.
     pub fn add_test_login(
         &self,
         roster: &Roster,
-        entry: &SignedEntry,
+        submitted: &Submitted,
         user_name: &str,
-        locked: &[u8],
-    ) {
-        let member = entry.read().unwrap().by;
+        now: i64,
+    ) -> Result<(), Denied> {
+        submitted.check(roster, now)?;
+        let entry = submitted.entry.read().unwrap();
+        let member = entry.by;
         let household = roster.household();
         let home = household.as_bytes();
         let mut connection = self.hold_database();
@@ -610,11 +579,9 @@ impl Storage {
                 (home, member.as_bytes(), account, roster.number() == 1),
             )
             .unwrap();
-        insert_entry(&transaction, household, roster.number(), entry).unwrap();
-        let kept = invitations(&transaction, household, 0).unwrap();
-        follow(&transaction, roster, &kept).unwrap();
-        insert_lock(&transaction, roster, member, locked).unwrap();
+        store(&transaction, roster, submitted, &entry, now).unwrap();
         transaction.commit().unwrap();
+        Ok(())
     }
 
     /// Stores an entry as a server that checks nothing.

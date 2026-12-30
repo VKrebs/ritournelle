@@ -22,6 +22,8 @@ const NOBODY: u8 = 9;
 const FIRST: u8 = 21;
 const SECOND: u8 = 22;
 const THIRD: u8 = 23;
+/// When all of them end. No rule of the list looks at it.
+const EXPIRES: i64 = 1_800_000_000;
 
 fn id(n: u8) -> Id {
     Id::from_bytes([n; 16])
@@ -40,7 +42,7 @@ static KEYS: LazyLock<Vec<HouseholdKey>> = LazyLock::new(|| {
     let mut rng = NotRandom::default();
     let mut keys = vec![HouseholdKey::first(&mut rng)];
     let mut notices = vec![notice(&keys[0])];
-    for _ in 1..6 {
+    for _ in 1..16 {
         let last = vec![keys.last().unwrap().copy()];
         let ring = KeyRing::open(id(HOUSEHOLD), last, &[], &notices).unwrap();
         let (next, _) = ring.next(id(HOUSEHOLD), &mut rng).unwrap();
@@ -73,6 +75,7 @@ fn invite(invitation: u8, to: Option<u8>) -> RosterChange {
         invitation: id(invitation),
         to: to.map(id),
         public: link(invitation).public(),
+        expires_at: EXPIRES,
     }
 }
 
@@ -144,8 +147,11 @@ impl Home {
 
     /// The next household key, for the changes that bring one.
     fn next_key(&self, change: &RosterChange) -> Option<&'static HouseholdKey> {
-        let brings = matches!(change, RosterChange::Remove { .. });
-        brings.then(|| key(self.roster.key().number + 1))
+        change.brings_a_key().then(|| self.key_to_come())
+    }
+
+    fn key_to_come(&self) -> &'static HouseholdKey {
+        key(self.roster.key().number + 1)
     }
 
     fn try_write(&self, by: u8, change: RosterChange) -> Result<SignedEntry, Refused> {
@@ -158,10 +164,18 @@ impl Home {
     }
 
     fn try_join(&self, invitation: u8, member: u8) -> Result<SignedEntry, Refused> {
-        let link = link(invitation);
-        let member_secret = secret(member);
+        self.try_join_with(invitation, member, link(invitation))
+    }
+
+    fn try_join_with(
+        &self,
+        invitation: u8,
+        member: u8,
+        link: &LinkSecret,
+    ) -> Result<SignedEntry, Refused> {
+        let (invitation, key) = (id(invitation), self.key_to_come());
         self.roster
-            .join(id(invitation), id(member), member_secret, link)
+            .join(invitation, id(member), key, secret(member), link)
     }
 
     fn joins(&mut self, invitation: u8, member: u8) {
@@ -299,9 +313,9 @@ fn a_household_from_its_founding_to_a_removal() {
         assert_eq!(roster.public_of(id(gone)), None);
     }
     assert!(roster.invitations().is_empty());
-    let notices = [1, 2, 3].map(|number| notice(key(number)));
+    let notices = [1, 2, 3, 4, 5].map(|number| notice(key(number)));
     assert_eq!(roster.notices(), notices);
-    assert_eq!(roster.key(), &notices[2]);
+    assert_eq!(roster.key(), &notices[4]);
     assert_eq!(roster.number(), 10);
     assert_eq!(roster.anchor(), anchor_of(&home.entries[0]));
 }
@@ -343,8 +357,9 @@ fn an_earlier_number_gives_the_members_of_then() {
 
 #[test]
 fn an_earlier_number_gives_the_household_key_of_then() {
-    // The history renews the keys of Alex with entry 9 and removes Kim with 10.
-    let expected = [1, 1, 1, 1, 1, 1, 1, 1, 2, 3];
+    // Sam joins with entry 4, a link is cancelled with 8, Alex renews their keys
+    // with 9, and Kim is removed with 10.
+    let expected = [1, 1, 1, 2, 2, 2, 2, 3, 4, 5];
 
     for (number, announced) in (1..).zip(expected) {
         let view = HISTORY.roster.at(number).unwrap();
@@ -424,9 +439,10 @@ fn an_invitation_never_replaces_the_keys_of_a_member() {
     home.does(ALEX, invite(SECOND, Some(KIM)));
     home.roster.invited[1].invitation.to = Some(id(SAM));
 
+    let key = home.key_to_come();
     let joined = home
         .roster
-        .join(id(SECOND), id(SAM), secret(LEE), link(SECOND));
+        .join(id(SECOND), id(SAM), key, secret(LEE), link(SECOND));
 
     assert_eq!(joined, Err(Refused::Broken));
 }
@@ -479,11 +495,7 @@ fn every_forbidden_change_is_refused() {
         ];
         for (by, answer) in answers {
             let what = format!("{change:?} by {by}");
-            let brings = matches!(
-                change,
-                RosterChange::Remove { .. } | RosterChange::RenewKeys { .. }
-            );
-            let entry = home.next(by, change.clone(), brings.then(|| key(2)));
+            let entry = home.next(by, change.clone(), home.next_key(&change));
             let signed = sign_rightly(&home.roster, &entry);
             match answer {
                 Ok(()) => assert_eq!(home.roster.clone().accept(&signed), Ok(()), "{what}"),
@@ -506,7 +518,7 @@ fn a_removed_member_can_do_nothing_and_cannot_be_changed() {
     assert_eq!(home.try_write(SAM, add(LEE)), Err(NOT_A_MEMBER));
     let renewed = home
         .roster
-        .renew(id(SAM), key(3), secret(SAM), secret(SAM + 10));
+        .renew(id(SAM), key(4), secret(SAM), secret(SAM + 10));
     assert_eq!(renewed, Err(NOT_A_MEMBER));
     let unknown = Err(Refused::NotAllowed(Refusal::UnknownMember));
     for change in [
@@ -543,7 +555,7 @@ fn nobody_removes_themself() {
 
     for by in [ALEX, SAM] {
         assert_eq!(home.try_write(by, remove(by)), Err(Refused::Broken));
-        let entry = home.next(by, remove(by), Some(key(2)));
+        let entry = home.next(by, remove(by), Some(key(3)));
         let signed = sign_rightly(&home.roster, &entry);
         home.refuses(&signed, Refused::Broken, "by themself");
     }
@@ -679,12 +691,12 @@ fn another_household_is_refused_by_the_anchor() {
 fn nobody_joins_without_the_link() {
     let mut home = Home::new();
     home.does(ALEX, invite(FIRST, None));
-    let (first, second) = (id(FIRST), link(SECOND));
+    let first = id(FIRST);
 
     // Not with another link, and not for an invitation that does not exist.
-    let joined = home.roster.join(first, id(SAM), secret(SAM), second);
+    let joined = home.try_join_with(FIRST, SAM, link(SECOND));
     assert_eq!(joined, Err(Refused::Broken));
-    let joined = home.roster.join(id(SECOND), id(SAM), secret(SAM), second);
+    let joined = home.try_join_with(SECOND, SAM, link(SECOND));
     assert_eq!(joined, Err(NOT_A_MEMBER));
 
     let entry = home.try_join(FIRST, SAM).unwrap();
@@ -720,7 +732,7 @@ fn a_link_works_once() {
         public: secret(LEE).public(),
     };
     let (by, second) = (secret(LEE).signing(), link(FIRST).signing());
-    let entry = home.next(LEE, change, None);
+    let entry = home.next(LEE, change, Some(key(3)));
     let again = sign_bytes(entry.to_bytes(), by, Some(second));
     home.refuses(&again, NOT_A_MEMBER, "a second time");
     // Nor can it be made again under the same identifier or for the same link.
@@ -729,6 +741,7 @@ fn a_link_works_once() {
             invitation: id(invitation),
             to: None,
             public: link(link_of).public(),
+            expires_at: EXPIRES,
         };
         assert_eq!(home.try_write(ALEX, change), Err(Refused::Broken));
     }
@@ -749,20 +762,24 @@ fn a_cancelled_link_does_not_work() {
 }
 
 #[test]
-fn the_link_of_a_removed_manager_stops_working() {
-    let mut home = Home::of_two_managers();
-    home.does(SAM, invite(SECOND, None));
-    home.does(ALEX, invite(THIRD, None));
-    // Losing the role drops nothing.
-    home.does(ALEX, role(SAM, Role::Member));
-    assert_eq!(home.open(), [id(SECOND), id(THIRD)]);
+fn the_link_of_who_is_no_manager_any_more_stops_working() {
+    // Removed, or a plain member again: with the link they could come back in under
+    // another name, and stay after a removal.
+    for closes in [remove(SAM), role(SAM, Role::Member)] {
+        let mut home = Home::of_two_managers();
+        home.does(SAM, invite(SECOND, None));
+        home.does(ALEX, invite(THIRD, None));
+        // Being made a manager once more closes nothing.
+        home.does(ALEX, role(SAM, Role::Manager));
+        assert_eq!(home.open(), [id(SECOND), id(THIRD)]);
 
-    home.does(ALEX, remove(SAM));
+        home.does(ALEX, closes);
 
-    assert_eq!(home.open(), [id(THIRD)]);
-    assert_eq!(home.try_join(SECOND, LEE), Err(NOT_A_MEMBER));
-    // Someone else's still works after the removal.
-    home.joins(THIRD, LEE);
+        assert_eq!(home.open(), [id(THIRD)]);
+        assert_eq!(home.try_join(SECOND, LEE), Err(NOT_A_MEMBER));
+        // Someone else's still works.
+        home.joins(THIRD, LEE);
+    }
 }
 
 #[test]
@@ -799,7 +816,7 @@ fn a_lost_device_can_change_nothing_any_more() {
     assert_eq!(home.try_write(ALEX, add(LEE)), Err(Refused::Broken));
     let back = home
         .roster
-        .renew(id(ALEX), key(3), secret(ALEX), secret(LEE));
+        .renew(id(ALEX), key(4), secret(ALEX), secret(LEE));
     assert_eq!(back, Err(Refused::Broken));
 
     let new = secret(ALEX + 10);
@@ -821,7 +838,7 @@ fn nobody_renews_to_a_key_that_is_not_theirs() {
     let (sam, new) = (secret(SAM), secret(SAM + 10));
     // The other's keys are announced, so take someone who is not here yet: only
     // the second signature tells.
-    let entry = home.next(SAM, renew(secret(LEE).public()), Some(key(2)));
+    let entry = home.next(SAM, renew(secret(LEE).public()), Some(key(3)));
     for second in [None, Some(sam.signing()), Some(new.signing())] {
         let signed = sign_bytes(entry.to_bytes(), sam.signing(), second);
         home.refuses(&signed, Refused::Broken, "not the holder of the new keys");
@@ -830,7 +847,7 @@ fn nobody_renews_to_a_key_that_is_not_theirs() {
     let written = home.roster.write(
         id(SAM),
         renew(secret(LEE).public()),
-        Some(key(2)),
+        Some(key(3)),
         secret(SAM),
     );
     assert_eq!(written, Err(Refused::Broken));
@@ -856,13 +873,14 @@ fn nobody_announces_keys_or_half_of_them_that_were_announced_before() {
         let taken = [known.clone(), halves(known, &new), halves(&new, known)];
         for (half, public) in taken.into_iter().enumerate() {
             let changes = [
-                (SAM, renew(public.clone()), Some(key(3))),
+                (SAM, renew(public.clone()), Some(key(4))),
                 (
                     SAM,
                     RosterChange::Invite {
                         invitation: id(24),
                         to: None,
                         public: public.clone(),
+                        expires_at: EXPIRES,
                     },
                     None,
                 ),
@@ -873,7 +891,7 @@ fn nobody_announces_keys_or_half_of_them_that_were_announced_before() {
                         member: id(LEE),
                         public,
                     },
-                    None,
+                    Some(key(4)),
                 ),
             ];
             for (by, change, key) in changes {
@@ -913,6 +931,7 @@ fn announcing(public: &Public) -> Vec<(Home, SignedEntry)> {
             invitation: id(THIRD),
             to: None,
             public: public.clone(),
+            expires_at: EXPIRES,
         },
         RosterChange::Join {
             invitation: id(SECOND),
@@ -924,8 +943,8 @@ fn announcing(public: &Public) -> Vec<(Home, SignedEntry)> {
     let entries = changes.map(|change| {
         let (by, key, signer, second) = match &change {
             RosterChange::Invite { .. } => (ALEX, None, secret(ALEX).signing(), None),
-            RosterChange::Join { .. } => (LEE, None, lee, Some(link(SECOND).signing())),
-            RosterChange::RenewKeys { .. } => (SAM, Some(key(2)), secret(SAM).signing(), Some(lee)),
+            RosterChange::Join { .. } => (LEE, Some(key(3)), lee, Some(link(SECOND).signing())),
+            RosterChange::RenewKeys { .. } => (SAM, Some(key(3)), secret(SAM).signing(), Some(lee)),
             _ => (LEE, Some(key(1)), lee, None),
         };
         let mut entry = home.next(by, change, key);
@@ -987,9 +1006,44 @@ fn two_changes_made_at_once_cannot_both_be_accepted() {
     home.does(SAM, remove(KIM));
 }
 
+/// Whoever, or whatever link, must not open what comes next: every change that sees
+/// to that has to bring a new household key.
+#[test]
+fn a_new_key_comes_with_just_these_changes() {
+    let mut home = Home::of_two_managers();
+    home.does(ALEX, invite(SECOND, None));
+    let join = RosterChange::Join {
+        invitation: id(SECOND),
+        member: id(LEE),
+        public: secret(LEE).public(),
+    };
+    for (by, change, brings) in [
+        (ALEX, cancel(SECOND), true),
+        (LEE, join, true),
+        (ALEX, role(SAM, Role::Member), true),
+        // Their own role, and one who is a plain member already.
+        (ALEX, role(ALEX, Role::Member), true),
+        (ALEX, remove(KIM), true),
+        (ALEX, renew(secret(ALEX + 10).public()), true),
+        (ALEX, role(SAM, Role::Manager), false),
+        (ALEX, add(LEE), false),
+        (ALEX, invite(THIRD, Some(KIM)), false),
+    ] {
+        let next = home.key_to_come();
+        for (key, right) in [(Some(next), brings), (None, !brings)] {
+            let entry = home.next(by, change.clone(), key);
+            let signed = sign_rightly(&home.roster, &entry);
+            let expected = if right { Ok(()) } else { Err(Refused::Broken) };
+            assert_eq!(home.roster.clone().accept(&signed), expected, "{change:?}");
+        }
+    }
+}
+
 #[test]
 fn a_removal_without_a_new_key_is_refused() {
-    let mut home = Home::of_three();
+    let mut home = Home::new();
+    home.does(ALEX, add(KIM));
+    home.does(ALEX, add(SAM));
     home.does(ALEX, remove(KIM));
     let false_key = |number, of: u32| KeyNotice {
         number,
@@ -1054,6 +1108,7 @@ fn numbers_do_not_run_over() {
 
     let mut home = Home::of_three();
     home.roster.notices[0].number = u32::MAX;
+    home.roster.notices.truncate(1);
     let written = home
         .roster
         .write(id(ALEX), remove(KIM), Some(key(2)), secret(ALEX));
@@ -1167,16 +1222,19 @@ fn false_changes(entry: &Entry) -> Vec<(Entry, Refused)> {
             invitation,
             to: whom,
             public,
+            expires_at,
         } => {
             let named = |invitation| Invite {
                 invitation,
                 to: whom,
                 public: public.clone(),
+                expires_at,
             };
             let for_member = |whom| Invite {
                 invitation,
                 to: Some(id(whom)),
                 public: public.clone(),
+                expires_at,
             };
             let mut others = vec![
                 to(named(id(0)), broken),
@@ -1193,6 +1251,7 @@ fn false_changes(entry: &Entry) -> Vec<(Entry, Refused)> {
                     invitation,
                     to: whom,
                     public,
+                    expires_at,
                 };
                 others.push(to(change, broken));
             }

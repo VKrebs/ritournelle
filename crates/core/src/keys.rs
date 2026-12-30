@@ -214,7 +214,7 @@ impl HouseholdKey {
     }
 
     /// Locks this key to a member or an invitation, `holder`.
-    pub fn lock_for(
+    pub(crate) fn lock_for(
         &self,
         household: Id,
         holder: Id,
@@ -367,7 +367,7 @@ impl KeyRing {
     ///
     /// The present key itself may be missing here. `None` if there is no number
     /// left.
-    pub fn next(
+    pub(crate) fn next(
         &self,
         household: Id,
         rng: &mut impl CryptoRng,
@@ -398,6 +398,11 @@ impl KeyRing {
     /// The present key of the list, if it is here. Nothing is written with another.
     pub fn present(&self) -> Option<&HouseholdKey> {
         self.get(self.present.number)
+    }
+
+    /// What the list for which this ring was opened says of the present key.
+    pub(crate) fn present_notice(&self) -> &KeyNotice {
+        &self.present
     }
 
     /// The numbers of the announced keys that are not here. What was written

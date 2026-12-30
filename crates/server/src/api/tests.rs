@@ -228,6 +228,7 @@ fn changes_with(honest: &Honest, by: &Device, x: Id) -> Vec<(&'static str, Submi
             invitation,
             to,
             public: public.clone(),
+            expires_at: now() + 3600,
         })
     };
     let add = |member: Id, record: Id| Submitted {
@@ -545,8 +546,8 @@ async fn a_household_lives_through_the_addresses() {
     assert_eq!(household.time_zone.as_deref(), Some("Asia/Tokyo"));
     assert_eq!(household.ignored, []);
     let keys: Vec<_> = adas.everything.records.iter().map(|one| one.key).collect();
-    // The household's was written after the removal, the others before.
-    assert_eq!(keys, [2, 1, 1]);
+    // The household's was written after the removal, the others after Sam came in.
+    assert_eq!(keys, [3, 2, 2]);
 }
 
 async fn adas_settings(server: &Server, ada: &Device) -> SealedRecord {
@@ -639,6 +640,7 @@ async fn a_member_invented_by_the_server_is_not_accepted() {
             invitation: id(UNKNOWN),
             to: None,
             public: link.public(),
+            expires_at: now() + 3600,
         };
     };
     let server = only_a();
@@ -674,9 +676,8 @@ async fn a_member_invented_by_the_server_is_not_accepted() {
     // Or the server lets someone in with the lock of a key of its own.
     let mut given = adas.everything;
     given.locks = vec![(1, vec![1; keys::LOCK])];
-    let key = HouseholdKey::first(&mut devices::rng());
-    let own = key.lock_for(id(A), id(ADA), &ada().secret.public(), &mut devices::rng());
-    given.locks.push((1, own.unwrap()));
+    let own = Submitted::found(id(A), id(ADA), ada().secret, &mut devices::rng());
+    given.locks.push((1, own.unwrap().1.locks[0].1.clone()));
     assert_eq!(ada().open(&given).unwrap_err(), NotOpened::NoKey);
 }
 
@@ -833,8 +834,8 @@ async fn a_removed_member_opens_nothing_new() {
     let missing = Unread::MissingKey;
     let ignored = [(Slot::Household, missing), (Slot::Member(id(KIM)), missing)];
     assert_eq!(shown.ignored, ignored);
-    // The older key does not lead to the new one.
-    assert_eq!(copy.older.len(), 1);
+    // No older key leads to the new one.
+    assert_eq!(copy.older.len(), 2);
 }
 
 #[tokio::test]
@@ -857,6 +858,11 @@ async fn a_removal_that_forgets_someone_is_refused() {
         submitted.locks.push((id(holder), vec![0; keys::LOCK]));
         wrong.push((format!("one more for {holder:x}"), submitted));
     }
+    // The link comes last. Without its lock the device may have a wrong clock, or
+    // not have seen it.
+    let (_, without_the_link) = wrong.remove(2);
+    let answer = change(&server, &ada(), &without_the_link).await;
+    assert_refused(&answer, StatusCode::CONFLICT, "out_of_date", "the link");
     for (what, submitted) in wrong {
         let answer = change(&server, &ada(), &submitted).await;
 
@@ -883,6 +889,7 @@ async fn every_refusal_has_its_answer() {
         invitation: id(LINK),
         to: Some(id(to)),
         public: link_of(A, LINK).public(),
+        expires_at: now() + 3600,
     };
     let remove = |of| RosterChange::Remove { of: id(of) };
     let public = ada.secret.public();

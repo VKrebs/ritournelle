@@ -197,6 +197,7 @@ impl Refused {
             // The app is newer than this server, and says that the server needs an
             // upgrade.
             Self::Denied(Denied::TooNew) => (StatusCode::CONFLICT, "too_new"),
+            Self::Denied(Denied::WrongTime) => (StatusCode::CONFLICT, "wrong_time"),
             Self::Denied(Denied::Refused(refusal)) => match refusal {
                 Refusal::NotAManager => (StatusCode::FORBIDDEN, "not_a_manager"),
                 Refusal::LastManager => (StatusCode::CONFLICT, "last_manager"),
@@ -235,7 +236,7 @@ fn unavailable() -> (StatusCode, &'static str) {
 
 /// All that the device of the caller needs.
 fn household(storage: &Storage, caller: &Caller, _: &Asked) -> Result<Response, Refused> {
-    let everything = storage.everything(caller, now())?;
+    let everything = storage.everything(caller)?;
     let headers = [(header::CONTENT_TYPE, BYTES)];
     Ok((headers, everything.to_bytes()).into_response())
 }
