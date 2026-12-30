@@ -23,7 +23,7 @@ This is how it is meant to be once people can sign in:
 | Sealing, signing, the list of members, the records, unlocking, approving a device | In `crates/core/src`, tested there |
 | Taking and giving out sealed data, refusing forbidden changes | In `crates/server/src`, tested with devices made by the tests |
 | The same building blocks in a browser | Checked in Chromium by `web/e2e/vectors.spec.ts`, in a build that is not the app |
-| Accounts, passwords, passkeys, sessions, using an invitation, storing the locks of a member's keys | Not there: group 3 of [`add-households`](../openspec/changes/add-households/tasks.md) |
+| Accounts, passwords, passkeys, sessions, using an invitation, storing the locks of a member's keys | Not there: groups 3 to 5 of [`add-households`](../openspec/changes/add-households/tasks.md) |
 | The screens, and everything that a device has to remember, compare, limit or warn about | Not there: groups 3 to 5 |
 
 The rules in the last row matter. The code can tell that a list is older than the one a device knew, but only an app that keeps the known list can ask. These duties are listed in the [design](../openspec/changes/add-households/design.md), under "What a device keeps, and what the pages must do".
@@ -75,7 +75,7 @@ If they come first, they join in the place of the person invited, as a plain mem
 | Read what is written after someone else used it, or after it was cancelled, even with a copy of the server's data | Closing it brings a new household key | `a_closed_link_opens_nothing_new` |
 | Take over a member who has a login | An invitation gives keys only to someone new, or to someone without a login | `an_invitation_never_replaces_the_keys_of_a_member` |
 
-**An expired link is closed only by the next new household key.** Until then, with a copy of the server's data, it opens what is being written. A manager's device is to cancel it by itself (group 5).
+**An expired link is closed only by the next new household key.** Until then, with a copy of the server's data, it opens what is being written. A manager's device is to cancel it by itself (group 7).
 
 ### A member with a changed app
 
@@ -93,7 +93,7 @@ A member reads everything and can pass it on. Nothing prevents that. A manager c
 What they can still do:
 
 - **Stop others from writing for a while,** by bringing a useless household key, up to 5 times a day, and a manager more often. Any other member with a login ends it by renewing their keys, and a manager by removing the culprit. Nothing is lost.
-- **Spoil the way to earlier keys** for people who come later. Any member who still has these keys can mend it (`Opened::mend` in `wire.rs`), and the app is to do so by itself (group 5). It has to happen before the last one who has them goes (`what_someone_spoilt_is_mended_before_the_last_who_could_goes`). Otherwise, those who came later never read what was written before.
+- **Spoil the way to earlier keys** for people who come later. Any member who still has these keys can mend it (`Opened::mend` in `wire.rs`), and the app is to do so by itself (group 7). It has to happen before the last one who has them goes (`what_someone_spoilt_is_mended_before_the_last_who_could_goes`). Otherwise, those who came later never read what was written before.
 - **Cause a false alarm:** what they write can claim to come from another list of members. The app can say whose signature it is, so that the others can compare. It must go on all the same.
 - **As a manager, spoil the record of any member:** put rubbish in its place, drop the name from it, or put back an older name which that member signed. The server cannot see it. Devices tell only that rubbish cannot be read (`record.rs`).
 - **As a manager, use up the 1000 changes of a year.** Until they are over, nobody can add, invite or make a manager. Removing people and renewing keys go on.
@@ -160,7 +160,7 @@ And together with others:
 
 **Locked,** it is protected by the device's own lock and storage encryption, and by nothing of ours. How the app will keep keys on a device is not built.
 
-After the member has renewed their keys from another device, the lost one can no longer change the list of members (`a_lost_device_can_change_nothing_any_more`), its links stop working (`the_links_of_a_lost_device_stop_working`), and the new household key is locked only for the new keys (`lock_for_holders` in `making.rs`). **As long as it is still signed in, it can put rubbish in the place of the records that the member may write,** and for a manager that is every record. So renewing keys is also to end all other sessions (group 4). What was on the device stays readable.
+After the member has renewed their keys from another device, the lost one can no longer change the list of members (`a_lost_device_can_change_nothing_any_more`), its links stop working (`the_links_of_a_lost_device_stop_working`), and the new household key is locked only for the new keys (`lock_for_holders` in `making.rs`). **As long as it is still signed in, it can put rubbish in the place of the records that the member may write,** and for a manager that is every record. So renewing keys is also to end all other sessions (group 6). What was on the device stays readable.
 
 ### Someone who tampers with a library
 
@@ -191,7 +191,7 @@ The base images in `Dockerfile` and `compose.yaml` are named by version, not by 
 
 ### Backups and clocks
 
-- A restored backup brings back removed members, and the passwords and recovery codes of its time. To a device it looks like a dishonest server, so an app that knows a newer list refuses it. Letting a person decide to go on from the older one belongs to group 5.
+- A restored backup brings back removed members, and the passwords and recovery codes of its time. To a device it looks like a dishonest server, so an app that knows a newer list refuses it. Letting a person decide to go on from the older one belongs to group 7.
 - If the server's clock is far ahead, even for a moment, it deletes the locks of open links. They stop working until the next new household key, which is locked for them again if they have not ended. A manager can also make new ones.
 - If a device's clock is wrong by more than an hour, the server may refuse its invitations and removals. It says that a clock is wrong, not which one.
 
@@ -244,9 +244,11 @@ The new methods are young. That is why today's stand beside them: if a new one t
 
 | What | Change |
 |---|---|
-| Sign-in with delays after failures, sessions, using invitations, passkeys, a home login system, reset links | `add-households`, group 3 |
-| New keys when a password or code may be known to someone else, which also end all other sessions. A check of new passwords against known leaks, off by default: the service gets the first 5 characters of a fingerprint of the password, and the device's network address | `add-households`, group 4 |
-| Screens for approving a device, with limits on tries; mending earlier keys, cancelling expired links, going on after a restored backup; tests of what the pages must do against a dishonest server | `add-households`, group 5 |
+| The first household, sign-in with a password and delays after failures, sessions | `add-households`, group 3 |
+| Using invitations, approving a device, with limits on tries, unlocking with a recovery code | `add-households`, group 4 |
+| Passkeys, a home login system, reset links | `add-households`, group 5 |
+| New keys when a password or code may be known to someone else, which also end all other sessions. A check of new passwords against known leaks, off by default: the service gets the first 5 characters of a fingerprint of the password, and the device's network address | `add-households`, group 6 |
+| Mending earlier keys, cancelling expired links, going on after a restored backup; tests of what the pages must do against a dishonest server | `add-households`, group 7 |
 | Noticing records that are held back or older; working without a connection | `add-offline-sync` |
 | Reminders and a calendar feed. The feed is the one feature that will give the server readable content, and only for members who turn it on. For members who turn notifications on, the server learns on which days, and at what time, they have something to do | `add-reminders` |
 | An outside review, before any public service. Releases with checksums that others can rebuild and compare | Named in the design of `add-households`; no task has them yet |
