@@ -899,7 +899,7 @@ fn a_household_does_not_grow_without_end_but_can_always_close_things() {
 
     let look = ada.looks(&storage);
     for more in [
-        look.add(NEW + 1, "Max"),
+        look.add(UNKNOWN, "Max"),
         look.invite(LINK + 1, None),
         look.renew(new_keys_of(A, ADA)),
     ] {
