@@ -260,14 +260,12 @@ impl Home {
     }
 
     fn shown_as(&self, given: Given) -> Household {
-        let mut seen = Seen::default();
-        Household::open(
-            &self.roster,
-            ring(self.key()),
-            &self.records,
-            given,
-            &mut seen,
-        )
+        self.shown_after(&mut Seen::default(), given)
+    }
+
+    /// On a device that has seen this before.
+    fn shown_after(&self, seen: &mut Seen, given: Given) -> Household {
+        Household::open(&self.roster, ring(self.key()), &self.records, given, seen)
     }
 
     pub fn member(&self, n: u8) -> Member {
@@ -1249,6 +1247,54 @@ fn a_part_of_an_unknown_kind_is_left_out_alone() {
     assert_eq!(home.name_of(SAM).as_deref(), Some("Sam"));
     assert!(home.member(SAM).away);
     assert_eq!(home.shown().ignored, []);
+}
+
+/// A kind that is not known here says nothing of who may write it. But whoever may write
+/// nothing at all in a record cannot answer for it either, or a server and one member
+/// could make every device refuse the honest record for good.
+#[test]
+fn an_unknown_part_counts_only_from_who_may_write_in_that_record() {
+    let present = Home::with_names();
+    let mut removed = present.clone();
+    removed.lists(ALEX, RosterChange::Remove { of: id(SAM) });
+    // As a changed app makes it, as of the list in which Sam was here.
+    let unknown = |by: u8, slot: Slot| {
+        let part = present.part(by, slot, u32::MAX, &Said::Away(true));
+        let part = signed_again(&part, slot, keys_of(by), |part| part.kind = 77);
+        sealed(slot, u32::MAX, 2, &[part])
+    };
+    let mut later = present.clone();
+    later.lists(ALEX, RosterChange::Add { member: id(NOBODY) });
+    later.makes(ALEX, name(NOBODY, "Lou"));
+
+    let cases = [
+        ("a plain member", &present, SAM, Slot::Household, &present),
+        ("a plain member", &present, SAM, slot_of(KIM), &present),
+        ("a removed one", &removed, SAM, Slot::Household, &removed),
+        ("a removed one", &removed, SAM, slot_of(KIM), &removed),
+        ("an unknown slot", &present, ALEX, slot_of(NOBODY), &later),
+    ];
+    for (what, home, by, slot, honest) in cases {
+        let mut seen = Seen::default();
+        let mut fooled = home.clone();
+        fooled.stores(unknown(by, slot));
+        let shown = fooled.shown_after(&mut seen, Given::Together);
+        let told = (slot, Unread::Broken);
+        assert!(shown.ignored.contains(&told), "{what}: {:?}", shown.ignored);
+
+        // The honest record opens afterwards.
+        let shown = honest.shown_after(&mut seen, Given::Together);
+        assert_eq!(shown, honest.shown(), "{what}, {slot:?}");
+    }
+
+    // From someone who may write there, a newer version may have made it.
+    for (by, slot) in [
+        (ALEX, Slot::Household),
+        (ALEX, slot_of(KIM)),
+        (SAM, slot_of(SAM)),
+    ] {
+        assert_eq!(present.fault_of(&unknown(by, slot)), Some(Unread::TooNew));
+    }
 }
 
 #[test]

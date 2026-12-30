@@ -62,9 +62,12 @@ impl Seen {
         highest.is_some_and(|seen| record.version < seen.version || record.key < seen.key)
     }
 
-    /// Remembers a record. Only for one that a member answers for, and that is no older
-    /// than what is known: a server could otherwise make up a number so high that the
-    /// device would never take the right record again.
+    /// Remembers a record. Only for one that is no older than what is known, and that a
+    /// member answers for who might write in it when they did: anyone could otherwise
+    /// make up a number so high that the device would never take the right record again.
+    ///
+    /// With the server's help, such a member can still do just that, also one who is a
+    /// former manager by now, as nobody can tell when they signed.
     pub(crate) fn note(&mut self, record: &SealedRecord) {
         let SealedRecord { version, key, .. } = *record;
         self.0.insert(record.slot, Highest { version, key });

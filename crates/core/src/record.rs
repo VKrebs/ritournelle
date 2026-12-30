@@ -228,12 +228,7 @@ impl SealedRecord {
     /// far as the server can tell. It does not see what is inside: a manager may only
     /// write whether someone else with a login is away, and the devices check that.
     pub fn check(&self, by: Id, present: Option<u32>, roster: &Roster) -> Result<(), Refused> {
-        let action = match self.slot {
-            Slot::Household => Action::ChangeSettings,
-            // The most that anyone but the member may change there.
-            Slot::Member(of) => Action::SetAway { of },
-        };
-        may(by, &action, &roster.people()).map_err(Refused::NotAllowed)?;
+        may(by, &least_action(self.slot), &roster.people()).map_err(Refused::NotAllowed)?;
         self.check_follows(present, roster)
     }
 
@@ -323,15 +318,16 @@ impl SealedRecord {
             return Err(Unread::Broken);
         }
         let kind = Kind::of(part.kind);
-        if let Some(kind) = kind {
-            let action = action(self.slot, kind).ok_or(Unread::Broken)?;
-            may(part.by, &action, &then.people()).map_err(|_| Unread::Broken)?;
-        }
+        let action = match kind {
+            Some(kind) => action(self.slot, kind).ok_or(Unread::Broken)?,
+            // Who may write it is not known here, but it is nobody who may write nothing.
+            None => least_action(self.slot),
+        };
+        may(part.by, &action, &then.people()).map_err(|_| Unread::Broken)?;
         let author = then.public_of(part.by).ok_or(Unread::Broken)?;
         let message = part.message(roster.household(), self.slot);
         crypto::verify(&author.sign, SIGN_PURPOSE, &message, &part.signature)
             .map_err(|_| Unread::Broken)?;
-        // Who may write an unknown kind is not known here either.
         Said::from_bytes(kind.ok_or(Unread::TooNew)?, &part.content)
     }
 
@@ -497,6 +493,16 @@ fn action(slot: Slot, kind: Kind) -> Option<Action> {
         (Slot::Member(of), Kind::Profile) => Some(Action::ChangeProfile { of }),
         (Slot::Member(of), Kind::Away) => Some(Action::SetAway { of }),
         _ => None,
+    }
+}
+
+/// What everyone may do who may write anything at all in this record: the server lets
+/// nobody else replace it. In that of a member, it is the most that anyone but the
+/// member may change.
+fn least_action(slot: Slot) -> Action {
+    match slot {
+        Slot::Household => Action::ChangeSettings,
+        Slot::Member(of) => Action::SetAway { of },
     }
 }
 
