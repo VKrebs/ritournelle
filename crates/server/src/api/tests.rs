@@ -59,14 +59,18 @@ struct Server {
     folder: TempDir,
 }
 
-fn serve((folder, storage): (TempDir, Storage)) -> Server {
+fn serve(data: (TempDir, Storage)) -> Server {
+    serve_at(data, stopped)
+}
+
+fn serve_at((folder, storage): (TempDir, Storage), clock: Clock) -> Server {
     let storage = Arc::new(storage);
     let router = web::router_with(
         storage.clone(),
         |_| None,
         "https://example.org/",
         by_header,
-        stopped,
+        clock,
     );
     Server {
         router,
@@ -1090,6 +1094,17 @@ fn a_limit_has_an_answer_of_its_own() {
             .block_on(to_bytes(body, 100));
         assert_eq!(body.unwrap(), format!(r#"{{"error":"{error}"}}"#));
     }
+}
+
+#[tokio::test]
+async fn an_address_goes_by_the_clock_that_it_is_given() {
+    let years_ahead = || stopped() + 3 * 365 * 24 * 3600;
+    let server = serve_at(devices::only_a(), years_ahead);
+    let adas = look(&server, &ada()).await;
+
+    let answer = change(&server, &ada(), &adas.invite(LINK, None)).await;
+
+    assert_refused(&answer, StatusCode::CONFLICT, "wrong_time", "invite");
 }
 
 #[tokio::test]

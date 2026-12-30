@@ -22,7 +22,8 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 clap = { version = "4", features = ["derive"] }
 ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
 flate2 = "1"
-# Randomness, for the browser and its tests only.
+# Randomness, for the variant of `core` that the browser test loads, and for the tests
+# of `core` and of the server. Neither uses it itself outside of tests.
 getrandom = { version = "0.4", default-features = false, features = ["sys_rng", "wasm_js"] }
 hkdf = "0.13"
 hpke = { version = "0.15", default-features = false, features = ["alloc", "mlkem", "x25519", "chacha"] }

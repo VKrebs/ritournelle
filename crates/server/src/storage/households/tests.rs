@@ -16,8 +16,9 @@ use tempfile::TempDir;
 use super::*;
 use crate::devices::{
     A, ADA, B, BO, Device, KIM, LINK, Look, NEW, OPEN, SAM, THEIRS, UNKNOWN, a_and_b, ada, alone,
-    forge, forge_renewal, id, link_of, new_keys_of, now, only_a, rng, sam,
+    forge, forge_renewal, id, link_of, new_keys_of, only_a, rng, sam,
 };
+use crate::storage::now;
 
 /// The rows that a query gives, each as one text.
 fn rows(storage: &Storage, query: &str) -> Vec<String> {
@@ -124,6 +125,13 @@ fn someone_who_is_no_member_with_a_login_gets_nothing() {
     let (_folder, storage) = a_and_b();
     let honest = ada().looks(&storage);
     let (cancel, record) = (honest.cancel(OPEN), honest.away(KIM, true));
+    let mended = Mended {
+        older: vec![Older {
+            number: 1,
+            sealed_with: 2,
+            sealed: vec![0; 73],
+        }],
+    };
     let before = all(&storage);
 
     // Kim has no login, Bo is of another household, and nobody has the last ones.
@@ -138,6 +146,7 @@ fn someone_who_is_no_member_with_a_login_gets_nothing() {
             storage.write_record(&caller, &record),
             // Even what is there already.
             storage.write_record(&caller, &honest.everything.records[0]),
+            storage.mend(&caller, &mended),
         ];
         for answer in asked {
             let refused = answer.unwrap_err();
@@ -145,6 +154,8 @@ fn someone_who_is_no_member_with_a_login_gets_nothing() {
         }
     }
     assert!(all(&storage) == before);
+    // It is fine from someone who is.
+    storage.mend(&ada().caller(), &mended).unwrap();
 }
 
 #[test]

@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use getrandom::SysRng;
 use getrandom::rand_core::UnwrapErr;
@@ -17,7 +16,7 @@ use ritournelle_core::{Change, Household, Id, Present, Profile, Role, Wanted};
 use tempfile::TempDir;
 
 use crate::storage::households::{Caller, Denied};
-use crate::storage::{Storage, database_path};
+use crate::storage::{Storage, database_path, now};
 
 // Household A: a manager, a member, a member without a login, an open invitation.
 pub const A: u8 = 0xa0;
@@ -48,11 +47,6 @@ pub fn id(n: u8) -> Id {
 
 pub fn rng() -> UnwrapErr<SysRng> {
     UnwrapErr(SysRng)
-}
-
-pub fn now() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.unwrap().as_secs().try_into().unwrap()
 }
 
 // Keys take most of the time, so each is made once for all tests.
