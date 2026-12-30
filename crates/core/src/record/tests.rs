@@ -1130,8 +1130,12 @@ fn a_record_newer_than_the_list_is_not_written_over_without_a_word() {
     let mut other_key = Home::with_names();
     other_key.lists(ALEX, RosterChange::Remove { of: id(KIM) });
 
-    // A key that the list does not announce leaves nothing that could be checked.
-    for (mut home, why) in [(same_key, Unread::OtherList), (other_key, Unread::Broken)] {
+    // A key that the list does not announce says as much, though nothing inside can be
+    // checked: an honest server takes no such record.
+    for (mut home, why) in [
+        (same_key, Unread::OtherList),
+        (other_key, Unread::OtherList),
+    ] {
         home.makes(SAM, name(SAM, "Samuel"));
         home.roster = old_list.clone();
 

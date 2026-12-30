@@ -259,8 +259,8 @@ impl SealedRecord {
                 let why = match given {
                     _ if !newer => why,
                     Given::Apart => Unread::OlderList,
-                    // Only the server says that there is such a key.
-                    Given::Together => Unread::Broken,
+                    // An honest server takes a record only with the key of its list.
+                    Given::Together => Unread::OtherList,
                 };
                 reading.faults.push((None, why));
                 return reading;
