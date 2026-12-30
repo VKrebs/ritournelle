@@ -200,11 +200,27 @@ impl SealedRecord {
         (STEP..=LARGEST).contains(&length) && length.is_multiple_of(STEP)
     }
 
-    /// Whether it can take the place of the record with version `present`, as far
-    /// as the server can tell. It has to be the next version, so that nobody writes
+    /// Whether `by` may put it in the place of the record with version `present`, as
+    /// far as the server can tell. It does not see what is inside: a manager may only
+    /// write whether someone else with a login is away, and the devices check that.
+    pub fn check(&self, by: Id, present: Option<u32>, roster: &Roster) -> Result<(), Refused> {
+        let action = match self.slot {
+            Slot::Household => Action::ChangeTimeZone,
+            // The most that anyone but the member may change there.
+            Slot::Member(of) => Action::SetAway { of },
+        };
+        may(by, &action, &roster.people()).map_err(Refused::NotAllowed)?;
+        self.check_follows(present, roster)
+    }
+
+    /// Whether it can take the place of the record with version `present`. It has to be the next version, so that nobody writes
     /// over what they have not seen, or uses up the versions, and sealed with the
     /// household key that the list announces.
-    pub fn check_follows(&self, present: Option<u32>, roster: &Roster) -> Result<(), Refused> {
+    pub(crate) fn check_follows(
+        &self,
+        present: Option<u32>,
+        roster: &Roster,
+    ) -> Result<(), Refused> {
         if !self.has_a_right_size() {
             return Err(Refused::Broken);
         }

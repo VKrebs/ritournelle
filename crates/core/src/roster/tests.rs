@@ -475,8 +475,6 @@ fn table() -> Vec<(RosterChange, Answer, Answer)> {
         (invite(SECOND, Some(NOBODY)), no, unknown),
         (cancel(THIRD), no, ok),
         (role(ALEX, member), no, Err(LastManager)),
-        (role(ALEX, manager), no, ok),
-        (role(SAM, member), no, ok),
         (role(SAM, manager), no, ok),
         (role(KIM, member), no, Err(NoLogin)),
         (role(KIM, manager), no, Err(NoLogin)),
@@ -778,8 +776,6 @@ fn the_link_of_who_is_no_manager_any_more_stops_working() {
         let mut home = Home::of_two_managers();
         home.does(SAM, invite(SECOND, None));
         home.does(ALEX, invite(THIRD, None));
-        // Being made a manager once more closes nothing.
-        home.does(ALEX, role(SAM, Role::Manager));
         assert_eq!(home.open(), [id(SECOND), id(THIRD)]);
 
         home.does(ALEX, closes);
@@ -1015,6 +1011,23 @@ fn two_changes_made_at_once_cannot_both_be_accepted() {
     home.does(SAM, remove(KIM));
 }
 
+/// Such changes would make the list longer for ever, each with a new household key,
+/// and no limit counts them.
+#[test]
+fn a_role_that_someone_has_already_is_not_given_again() {
+    let mut home = Home::of_two_managers();
+    for (of, has, other) in [
+        (ALEX, Role::Manager, Role::Member),
+        (SAM, Role::Manager, Role::Member),
+    ] {
+        assert_eq!(home.try_write(ALEX, role(of, has)), Err(Refused::Broken));
+        assert!(home.try_write(ALEX, role(of, other)).is_ok());
+    }
+    home.does(ALEX, role(SAM, Role::Member));
+    let again = home.try_write(ALEX, role(SAM, Role::Member));
+    assert_eq!(again, Err(Refused::Broken));
+}
+
 /// Whoever, or whatever link, must not open what comes next: every change that sees
 /// to that has to bring a new household key.
 #[test]
@@ -1030,11 +1043,9 @@ fn a_new_key_comes_with_just_these_changes() {
         (ALEX, cancel(SECOND), true),
         (LEE, join, true),
         (ALEX, role(SAM, Role::Member), true),
-        // Their own role, and one who is a plain member already.
         (ALEX, role(ALEX, Role::Member), true),
         (ALEX, remove(KIM), true),
         (ALEX, renew(secret(ALEX + 10).public()), true),
-        (ALEX, role(SAM, Role::Manager), false),
         (ALEX, add(LEE), false),
         (ALEX, invite(THIRD, Some(KIM)), false),
     ] {
@@ -1045,6 +1056,37 @@ fn a_new_key_comes_with_just_these_changes() {
             let expected = if right { Ok(()) } else { Err(Refused::Broken) };
             assert_eq!(home.roster.clone().accept(&signed), expected, "{change:?}");
         }
+    }
+    // Made a manager, someone gets no key that they lack.
+    let promotes = role(SAM, Role::Manager);
+    let home = Home::of_three();
+    assert!(home.try_write(ALEX, promotes.clone()).is_ok());
+    let entry = home.next(ALEX, promotes, Some(home.key_to_come()));
+    let with_a_key = sign_rightly(&home.roster, &entry);
+    assert_eq!(
+        home.roster.clone().accept(&with_a_key),
+        Err(Refused::Broken)
+    );
+}
+
+#[test]
+fn what_closes_nothing_is_what_a_limit_counts() {
+    let join = RosterChange::Join {
+        invitation: id(FIRST),
+        member: id(LEE),
+        public: secret(LEE).public(),
+    };
+    for (change, counts) in [
+        (add(LEE), true),
+        (invite(FIRST, None), true),
+        (role(SAM, Role::Manager), true),
+        (renew(secret(LEE).public()), true),
+        (cancel(FIRST), false),
+        (join, false),
+        (role(SAM, Role::Member), false),
+        (remove(SAM), false),
+    ] {
+        assert_eq!(change.opens_something(), counts, "{change:?}");
     }
 }
 

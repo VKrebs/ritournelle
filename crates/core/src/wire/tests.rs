@@ -66,6 +66,13 @@ static HOME: LazyLock<Stored> = LazyLock::new(|| {
     home
 });
 
+/// The same with Sam as a manager too.
+static OF_TWO_MANAGERS: LazyLock<Stored> = LazyLock::new(|| {
+    let mut home = HOME.clone();
+    home.does(ALEX, &role(SAM, Role::Manager));
+    home
+});
+
 fn add(member: u8) -> Wanted<'static> {
     Wanted::Add {
         member: id(member),
@@ -488,21 +495,22 @@ fn a_change_is_made_with_everything_that_it_needs() {
     type Makes<'a> = Box<dyn Fn(&Stored) -> Submitted + 'a>;
     // Who gets a lock, and whose keys are still those of before.
     let (all, both): (&[u8], &[u8]) = (&[ALEX, SAM, OPEN], &[ALEX, SAM]);
-    let made: [(Makes<'_>, &[u8], &[u8]); 10] = [
-        (Box::new(by(ALEX, add(NOBODY))), &[], both),
-        (Box::new(by(ALEX, invite(MORE))), &[MORE], both),
-        (Box::new(by(ALEX, role(SAM, Role::Manager))), &[], both),
-        (Box::new(by(ALEX, role(SAM, Role::Member))), all, both),
-        (Box::new(by(ALEX, cancel(OPEN))), both, both),
-        (Box::new(joining), &[ALEX, SAM, NOBODY], both),
-        (Box::new(by(ALEX, remove(SAM))), &[ALEX, OPEN], &[ALEX]),
-        (Box::new(by(ALEX, forgets)), all, both),
-        (Box::new(by(SAM, renew(SAM))), all, &[ALEX]),
+    let (one, two) = (&*HOME, &*OF_TWO_MANAGERS);
+    let made: [(&Stored, Makes<'_>, &[u8], &[u8]); 10] = [
+        (one, Box::new(by(ALEX, add(NOBODY))), &[], both),
+        (one, Box::new(by(ALEX, invite(MORE))), &[MORE], both),
+        (one, Box::new(by(ALEX, role(SAM, Role::Manager))), &[], both),
+        (two, Box::new(by(ALEX, role(SAM, Role::Member))), all, both),
+        (one, Box::new(by(ALEX, cancel(OPEN))), both, both),
+        (one, Box::new(joining), &[ALEX, SAM, NOBODY], both),
+        (one, Box::new(by(ALEX, remove(SAM))), &[ALEX, OPEN], &[ALEX]),
+        (one, Box::new(by(ALEX, forgets)), all, both),
+        (one, Box::new(by(SAM, renew(SAM))), all, &[ALEX]),
         // The links of a lost device end with it.
-        (Box::new(by(ALEX, renew(ALEX))), both, &[SAM]),
+        (one, Box::new(by(ALEX, renew(ALEX))), both, &[SAM]),
     ];
-    for (number, (make, holders, still)) in made.into_iter().enumerate() {
-        let submitted = make(&HOME);
+    for (number, (before, make, holders, still)) in made.into_iter().enumerate() {
+        let submitted = make(before);
 
         let holders: Vec<Id> = holders.iter().map(|n| id(*n)).collect();
         assert_eq!(locked_for(&submitted), holders, "{number}");
@@ -516,7 +524,7 @@ fn a_change_is_made_with_everything_that_it_needs() {
         assert_eq!(older, [(2, 3)][..usize::from(brings)], "{number}");
 
         // The server takes it, and everyone who is left can go on.
-        let mut home = HOME.clone();
+        let mut home = before.clone();
         home.takes(submitted);
         for member in still {
             assert!(!home.opens(*member).lacks_present_key, "{number}");
@@ -602,8 +610,12 @@ fn record_of(member: u8, version: u32, key: u32) -> SealedRecord {
 
 /// A change by `by`, and the list with it.
 fn submitted(by: u8, wanted: &Wanted<'_>) -> (Submitted, Roster) {
-    let submitted = HOME.makes(by, wanted);
-    let mut roster = HOME.roster.clone();
+    submitted_in(&HOME, by, wanted)
+}
+
+fn submitted_in(home: &Stored, by: u8, wanted: &Wanted<'_>) -> (Submitted, Roster) {
+    let submitted = home.makes(by, wanted);
+    let mut roster = home.roster.clone();
     roster.accept(&submitted.entry).unwrap();
     (submitted, roster)
 }
@@ -726,6 +738,30 @@ fn an_invitation_ends_within_7_days_and_an_hour() {
     }
 }
 
+/// So that a removal always fits into what the server takes at once.
+#[test]
+fn a_household_has_room_for_200_who_get_its_key() {
+    // Alex and Sam, the open link, and more.
+    for (more, answer) in [(196, Ok(())), (197, Err(Refused::Full))] {
+        let mut opened = HOME.opens(ALEX);
+        opened
+            .roster
+            .fill(more, id(ALEX), &link(OPEN).public(), EXPIRES);
+        assert_eq!(holders(&opened.roster, NOW).len(), 3 + usize::from(more));
+
+        let made = try_make(&opened, ALEX, &invite(MORE), NOW);
+        assert_eq!(made.map(|_| ()), answer.map_err(NotMade::List));
+
+        // Nor does the server take it from an app that does not ask.
+        let (invitation, mut roster) = submitted(ALEX, &invite(MORE));
+        roster.fill(more, id(ALEX), &link(OPEN).public(), EXPIRES);
+        assert_eq!(invitation.check(&roster, NOW), answer);
+        // Those that have expired take no place.
+        roster.fill(more, id(ALEX), &link(OPEN).public(), NOW);
+        assert_eq!(invitation.check(&roster, NOW), answer);
+    }
+}
+
 /// What can be wrong with a change that brings key 3. The first lock is that of a
 /// member, and the last one that of the open invitation.
 const WITH_A_KEY: Cases<'static> = &[
@@ -805,8 +841,12 @@ fn whatever_else_brings_a_key_comes_with_as_much() {
     let mut with_nobody = HOME.roster.clone();
     with_nobody.accept(&joined.entry).unwrap();
 
-    let others = [cancel(OPEN), role(SAM, Role::Member), renew(ALEX)];
-    let others = others.map(|wanted| submitted(ALEX, &wanted));
+    let others = [
+        (&*HOME, cancel(OPEN)),
+        (&*HOME, renew(ALEX)),
+        (&*OF_TWO_MANAGERS, role(SAM, Role::Member)),
+    ];
+    let others = others.map(|(home, wanted)| submitted_in(home, ALEX, &wanted));
     for (right, roster) in others.iter().chain([&(joined, with_nobody)]) {
         only_takes(right, roster, WITH_A_KEY);
         only_takes(right, roster, FORGET);

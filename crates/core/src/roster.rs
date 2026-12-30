@@ -125,6 +125,9 @@ pub enum Refused {
     /// An invitation that would end in the past or too late: the clock of the device
     /// is wrong. Only the server says so, as the list does not know the time.
     WrongTime,
+    /// The household has as many members with a login and open invitations as it can.
+    /// Only whoever knows the time can tell.
+    Full,
     /// The whole list lacks an entry that is known to be in it: this is an older list,
     /// or another one.
     OtherList,
@@ -213,6 +216,28 @@ impl RosterChange {
             | Self::ChangeRole {
                 to: Role::Manager, ..
             } => false,
+        }
+    }
+
+    /// Whether it makes the list longer without closing anything. Nothing ever shortens
+    /// the list, so the server limits how many of these it takes. The others need no
+    /// limit: each closes something that one of these opened, and a removal must
+    /// never be refused for a limit.
+    pub fn opens_something(&self) -> bool {
+        match self {
+            Self::Add { .. }
+            | Self::Invite { .. }
+            | Self::ChangeRole {
+                to: Role::Manager, ..
+            }
+            | Self::RenewKeys { .. } => true,
+            Self::Found { .. }
+            | Self::CancelInvitation { .. }
+            | Self::Join { .. }
+            | Self::ChangeRole {
+                to: Role::Member, ..
+            }
+            | Self::Remove { .. } => false,
         }
     }
 }
@@ -507,6 +532,22 @@ impl Roster {
         self.fingerprints.starts_with(&known.fingerprints)
     }
 
+    /// Opens so many invitations at once, which nobody can use, as each has the same
+    /// keys.
+    #[cfg(test)]
+    pub(crate) fn fill(&mut self, count: u8, by: Id, public: &Public, expires_at: i64) {
+        self.invited.extend((0..count).map(|number| Invited {
+            invitation: Invitation {
+                id: Id::from_bytes([[number; 8], [0xff; 8]].concat().try_into().unwrap()),
+                by,
+                to: None,
+                public: public.clone(),
+                expires_at,
+            },
+            open: true,
+        }));
+    }
+
     /// Entry `number`, or a place that no list has.
     #[cfg(test)]
     pub(crate) fn place_of(&self, number: u32) -> Place {
@@ -672,7 +713,12 @@ impl Roster {
                     && self.is_invited(*member, *invitation)
                     && self.is_unknown(public)
             }
-            RosterChange::ChangeRole { .. } => true,
+            // The same role once more would be a change that closes nothing, and that
+            // no limit counts.
+            RosterChange::ChangeRole { of, to } => {
+                let mut people = self.people().into_iter();
+                people.any(|person| person.id == *of && person.role != *to)
+            }
             // The author makes the next key. Who removed themself would have the
             // key that is meant to keep them out.
             RosterChange::Remove { of } => entry.by != *of,

@@ -25,7 +25,7 @@ use tokio::runtime::Builder;
 use tracing::{info, warn};
 
 use crate::api::{self, Identify};
-use crate::storage::Storage;
+use crate::storage::{Storage, now};
 use crate::{log, protection};
 
 /// How long requests in progress may take once the server was asked to stop.
@@ -168,9 +168,29 @@ async fn run(listen: SocketAddr, storage: Storage, source: &str) -> Result<()> {
         .with_context(cannot_listen)?;
     let address = listener.local_addr().with_context(cannot_listen)?;
     announce(embedded, address);
-    let app = router(Arc::new(storage), embedded, source);
-    answer(listener, app, stop, HEADER_TIME).await;
+    let storage = Arc::new(storage);
+    let app = router(storage.clone(), embedded, source);
+    tokio::select! {
+        () = answer(listener, app, stop, HEADER_TIME) => {}
+        () = clear_the_past_regularly(storage) => {}
+    }
     Ok(())
+}
+
+/// How often the server deletes what has expired.
+const CLEARING: Duration = Duration::from_secs(3600);
+
+/// Deletes what has expired for as long as the server runs, also when nobody asks
+/// it for anything. The start did it once already. It never ends.
+async fn clear_the_past_regularly(storage: Arc<Storage>) {
+    loop {
+        tokio::time::sleep(CLEARING).await;
+        let storage = storage.clone();
+        // Off the threads that answer requests. If it crashes, that is logged, and the
+        // next time comes all the same.
+        let cleared = tokio::task::spawn_blocking(move || storage.clear_the_past(now()));
+        let _ = cleared.await;
+    }
 }
 
 /// What the person who runs the server needs to know once it listens.
@@ -713,6 +733,37 @@ mod tests {
         let with = said(fake_page);
         assert!(!with.contains(MISSING_PAGE), "{with}");
         assert!(with.ends_with(listening), "{with}");
+    }
+
+    /// The time of the test runs by itself, and only when nothing else is to be done.
+    #[tokio::test(start_paused = true)]
+    async fn a_running_server_deletes_what_has_expired_every_hour() {
+        let (_folder, storage) = crate::devices::only_a();
+        storage
+            .hold_database()
+            .execute_batch("UPDATE invitation SET expires_at = 1")
+            .unwrap();
+        let storage = Arc::new(storage);
+        let left = || -> i64 {
+            let database = storage.hold_database();
+            let count = "SELECT count(*) FROM invitation";
+            database.query_row(count, [], |row| row.get(0)).unwrap()
+        };
+        let minutes = |count: u64| tokio::time::sleep(Duration::from_secs(60 * count));
+        let clearing = tokio::spawn(clear_the_past_regularly(storage.clone()));
+
+        minutes(59).await;
+        assert_eq!(left(), 1);
+        minutes(2).await;
+        assert_eq!(left(), 0);
+
+        // And again.
+        let insert = "INSERT INTO invitation SELECT household_id, id, NULL, id, 1 FROM member
+                      WHERE manager = 1";
+        storage.hold_database().execute_batch(insert).unwrap();
+        minutes(60).await;
+        assert_eq!(left(), 0);
+        clearing.abort();
     }
 
     /// Short, so that the tests do not take long.

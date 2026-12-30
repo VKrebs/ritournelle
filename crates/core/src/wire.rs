@@ -25,6 +25,11 @@ const FORMAT: u8 = 1;
 /// How long an invitation can be used, in seconds.
 pub const INVITATION_TIME: i64 = 7 * 24 * 3600;
 
+/// The most members with a login and open invitations that a household has together.
+/// Each gets a lock of every new household key, and all of them have to fit into one
+/// change: with more, nobody could be removed any more.
+const MOST_HOLDERS: usize = 200;
+
 /// How far the clocks of a device and of the server may be apart, in seconds,
 /// before the server refuses what the device made of the time.
 const CLOCKS_DIFFER: i64 = 3600;
@@ -193,7 +198,10 @@ impl Submitted {
     pub fn check(&self, roster: &Roster, now: i64) -> Result<(), Refused> {
         let change = self.entry.read()?.change;
         match change {
-            RosterChange::Invite { expires_at, .. } => check_expiry(expires_at, now)?,
+            RosterChange::Invite { expires_at, .. } => {
+                check_expiry(expires_at, now)?;
+                check_room(roster, now)?;
+            }
             RosterChange::Join { invitation, .. } => {
                 // As one that was used or cancelled, which the list refuses.
                 let link = roster.any_invitation(invitation);
@@ -279,6 +287,14 @@ impl Submitted {
         }
         Ok(())
     }
+}
+
+/// Whether there are not too many who get each new key, with a new invitation.
+pub(crate) fn check_room(roster: &Roster, now: i64) -> Result<(), Refused> {
+    if holders(roster, now).len() > MOST_HOLDERS {
+        return Err(Refused::Full);
+    }
+    Ok(())
 }
 
 /// Whether an invitation ends when it should. If not, the clock of the device is

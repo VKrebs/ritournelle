@@ -11,7 +11,7 @@ use crate::household::{Change, Household, Present, Rejected};
 use crate::keys::{HouseholdKey, KeyRing, LinkSecret, MemberSecret};
 use crate::record::Profile;
 use crate::roster::{Refused, Roster, RosterChange};
-use crate::wire::{INVITATION_TIME, Submitted, holders};
+use crate::wire::{INVITATION_TIME, Submitted, check_room, holders};
 use crate::{Id, Role};
 
 /// What someone wants to change. New identifiers and secrets come from the caller.
@@ -171,6 +171,7 @@ impl Submitted {
                 },
                 None,
             ) => {
+                check_room(&after, now)?;
                 let present = keys.present().ok_or(Rejected::WrongKeys)?;
                 let locked = present.lock_for(household, *invitation, &link.public(), rng);
                 vec![(*invitation, locked.map_err(|_| Refused::Broken)?)]

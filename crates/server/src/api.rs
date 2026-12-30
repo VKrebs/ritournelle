@@ -2,7 +2,6 @@
 
 use std::panic;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::body::Bytes;
@@ -18,8 +17,8 @@ use ritournelle_core::{Id, Refusal};
 use serde_json::json;
 use tracing::error;
 
-use crate::storage::Storage;
 use crate::storage::households::{self, Caller, Denied};
+use crate::storage::{Storage, now};
 use crate::web;
 
 /// Says who sends a request with these headers, or that nobody is signed in.
@@ -32,7 +31,8 @@ pub fn nobody(_: &Storage, _: &HeaderMap) -> Option<Caller> {
 
 /// The most that a body takes. The longest is a change that brings a new household
 /// key, with a lock of about 1.2 kB for each member with a login and each open
-/// invitation: room for more than 200 of them.
+/// invitation, of which `core` allows 200, and with older keys of 80 bytes: room for
+/// more than 50 of them beside that.
 const MOST_BODY: usize = 256 * 1024;
 
 /// The type of what `wire` writes.
@@ -197,6 +197,9 @@ impl Refused {
             // The app is newer than this server, and says that the server needs an
             // upgrade.
             Self::Denied(Denied::TooNew) => (StatusCode::CONFLICT, "too_new"),
+            Self::Denied(Denied::TooMany) => (StatusCode::TOO_MANY_REQUESTS, "too_many"),
+            // Another day does not help: somebody has to go, or an invitation.
+            Self::Denied(Denied::Full) => (StatusCode::CONFLICT, "household_full"),
             Self::Denied(Denied::WrongTime) => (StatusCode::CONFLICT, "wrong_time"),
             Self::Denied(Denied::Refused(refusal)) => match refusal {
                 Refusal::NotAManager => (StatusCode::FORBIDDEN, "not_a_manager"),
@@ -287,12 +290,6 @@ fn read<T: Message>(asked: &Asked) -> Result<T, Refused> {
 
 fn done() -> Response {
     StatusCode::NO_CONTENT.into_response()
-}
-
-/// In whole seconds since 1970.
-fn now() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.unwrap_or_default().as_secs() as i64
 }
 
 #[cfg(test)]

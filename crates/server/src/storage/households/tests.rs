@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 
 use ritournelle_core::Person;
-use ritournelle_core::keys;
+use ritournelle_core::crypto::fingerprint;
+use ritournelle_core::keys::{self, MemberSecret};
 use ritournelle_core::wire::holders;
 use rusqlite::OpenFlags;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
@@ -15,7 +16,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::devices::{
     A, ADA, B, BO, Device, KIM, LINK, Look, NEW, OPEN, SAM, THEIRS, UNKNOWN, a_and_b, ada, alone,
-    forge, forge_renewal, id, link_of, new_keys_of, now, only_a, sam,
+    forge, forge_renewal, id, link_of, new_keys_of, now, only_a, rng, sam,
 };
 
 /// The rows that a query gives, each as one text.
@@ -364,7 +365,7 @@ fn the_tables_refuse_what_nothing_can_be() {
     let entry = |home: &str, number, first, second| {
         format!(
             "roster_entry VALUES (x'{home}', {number}, x'01', zeroblob({first}),
-                                  zeroblob({second}))"
+                                  zeroblob({second}), 0)"
         )
     };
     let lock = |number, length| {
@@ -578,6 +579,13 @@ fn a_cancelled_or_expired_link_leaves_no_lock_behind() {
     let role = ada.looks(&storage).role(SAM, Role::Manager);
     storage.change(&ada.caller(), &role, in_a_month).unwrap();
     assert_eq!(files_with(folder.path(), &[&lock]), Vec::<String>::new());
+
+    // Whoever takes other keys closes the links that they made.
+    ada.does(&storage, |look| look.invite(LINK + 1, None));
+    let locks = storage.test_locks(id(A)).into_iter();
+    let (_, _, lock) = locks.last().unwrap();
+    ada.does(&storage, |look| look.renew(new_keys_of(A, ADA)));
+    assert_eq!(files_with(folder.path(), &[&lock]), Vec::<String>::new());
 }
 
 /// Catches a checkpoint without a timeout of its own, not one with a long one.
@@ -616,7 +624,7 @@ fn a_removal_does_not_wait_for_a_backup_that_is_reading() {
     let log = log.text();
     assert!(log.contains("WARN"), "{log}");
     assert!(
-        log.contains("may still be in the data folder until the next start"),
+        log.contains("may still be in the data folder") && log.contains("every hour"),
         "{log}"
     );
     assert_eq!(log.lines().count(), 1, "{log}");
@@ -633,6 +641,42 @@ fn a_removal_does_not_wait_for_a_backup_that_is_reading() {
     let _storage = Storage::open(folder.path()).unwrap();
 
     assert_eq!(files_with(folder.path(), &name), Vec::<String>::new());
+}
+
+/// Nothing changes any more after a removal that a backup got in the way of.
+#[test]
+fn what_could_not_be_cleared_is_cleared_later() {
+    let (folder, storage) = with_bertille();
+    let backup = Connection::open(folder.path().join(super::super::DATABASE)).unwrap();
+    backup
+        .execute_batch("BEGIN; SELECT count(*) FROM account;")
+        .unwrap();
+    ada().does(&storage, |look| look.remove(NEW));
+    backup.execute_batch("COMMIT").unwrap();
+    let name = [NAME.as_bytes()];
+    assert!(!files_with(folder.path(), &name).is_empty());
+
+    storage.clear_the_past(now());
+
+    assert_eq!(files_with(folder.path(), &name), Vec::<String>::new());
+}
+
+/// Nobody looks at the household or changes it any more.
+#[test]
+fn an_expired_link_goes_without_any_change() {
+    let (folder, storage) = only_a();
+    let expires_at = end_of_the_link(&storage);
+    let locks = storage.test_locks(id(A)).into_iter();
+    let mut lock = locks.filter(|(holder, ..)| *holder == id(OPEN));
+    let (_, _, lock) = lock.next().unwrap();
+    let there = || locked_for(&storage, A).contains(&(2, id(OPEN)));
+
+    storage.clear_the_past(expires_at - 1);
+    assert!(there());
+    storage.clear_the_past(expires_at);
+
+    assert!(!there());
+    assert_eq!(files_with(folder.path(), &[&lock]), Vec::<String>::new());
 }
 
 /// The data as a server without the lock in memory would see it, so that
@@ -682,6 +726,11 @@ fn of_two_changes_at_once_one_is_out_of_date() {
 fn only_one_is_stored(pair: usize, changes: AtOnce) {
     let (folder, storage) = only_a();
     let (ada, sam) = (ada(), sam());
+    // One time for all, as the server stores it.
+    let time = now();
+    let change = |storage: &Storage, by: &Device, submitted: &Submitted| {
+        storage.change(&by.caller(), submitted, time)
+    };
     let promotion = ada.looks(&storage).role(SAM, Role::Manager);
     change(&storage, &ada, &promotion).unwrap();
     let other = beside(folder.path());
@@ -719,6 +768,194 @@ fn only_one_is_stored(pair: usize, changes: AtOnce) {
     change(&alone, &ada, &promotion).unwrap();
     change(&alone, &winner, stored).unwrap();
     assert!(all(&storage) == all(&alone), "pair {pair}");
+}
+
+/// The same for two records in the same place.
+#[test]
+fn of_two_records_at_once_one_is_out_of_date() {
+    for _ in 0..5 {
+        let (folder, storage) = only_a();
+        let (ada, sam) = (ada(), sam());
+        let other = beside(folder.path());
+        storage
+            .hold_database()
+            .busy_handler(Some(does_not_sleep))
+            .unwrap();
+        let away = ada.looks(&storage).away(SAM, true);
+        let name = sam.looks(&storage).name(SAM, "Samuel");
+        let barrier = Barrier::new(2);
+        let send = |storage: &Storage, by: &Device, record: &SealedRecord| {
+            barrier.wait();
+            storage.write_record(&by.caller(), record)
+        };
+
+        let results = std::thread::scope(|scope| {
+            let first = scope.spawn(|| send(&storage, &ada, &away));
+            let second = scope.spawn(|| send(&other, &sam, &name));
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+
+        let stored = match results {
+            [Ok(()), Err(Denied::OutOfDate)] => &away,
+            [Err(Denied::OutOfDate), Ok(())] => &name,
+            _ => panic!("{results:?}"),
+        };
+        assert!(ada.looks(&storage).everything.records.contains(stored));
+    }
+}
+
+const HOUR: i64 = 3600;
+const DAY: i64 = 24 * HOUR;
+
+/// Puts so many members into the list as if their entries had been sent at `at`.
+fn adds_before(storage: &Storage, by: &Device, at: i64, count: u32) {
+    let mut roster = by.looks(storage).opened.roster;
+    let first = roster.number() + 1;
+    let entries = (first..first + count).map(|number| {
+        let member = Id::from_bytes((u128::from(number) << 64 | 1).to_be_bytes());
+        let entry = Entry {
+            household: id(A),
+            number,
+            previous: roster.place().fingerprint,
+            by: id(by.member),
+            change: RosterChange::Add { member },
+            key: None,
+        };
+        let entry = forge(&entry, by.secret);
+        roster.accept(&entry).unwrap();
+        entry
+    });
+    let entries: Vec<_> = entries.collect();
+    storage.put_test_entries(id(A), first, &entries, at);
+}
+
+/// All entries came at `at`.
+fn date_all(storage: &Storage, at: i64) {
+    let connection = storage.hold_database();
+    connection
+        .execute("UPDATE roster_entry SET received_at = ?1", [at])
+        .unwrap();
+}
+
+fn too_many(denied: &Denied) -> bool {
+    matches!(denied, Denied::TooMany)
+}
+
+/// A plain member can do nothing to the list but this, and each time everyone gets a
+/// new household key. The list is never shortened.
+#[test]
+fn nobody_renews_their_keys_without_end() {
+    let (_folder, storage) = only_a();
+    let start = now();
+    date_all(&storage, start - 400 * DAY);
+    let mut sam = sam();
+    let mut renews = |at: i64| {
+        let new: &'static _ = Box::leak(Box::new(MemberSecret::random(&mut rng())));
+        let renewal = sam.looks(&storage).renew(new);
+        let answer = storage.change(&sam.caller(), &renewal, at);
+        if answer.is_ok() {
+            sam.secret = new;
+        }
+        answer.map(|()| renewal)
+    };
+
+    for _ in 0..4 {
+        renews(start).unwrap();
+    }
+    let fifth = renews(start).unwrap();
+    // Sent again, it is no other one.
+    let again = Caller {
+        household: id(A),
+        member: id(SAM),
+    };
+    storage.change(&again, &fifth, start).unwrap();
+    assert!(too_many(&renews(start + DAY - 1).unwrap_err()));
+    renews(start + DAY).unwrap();
+    // It is for each member: Ada still can.
+    ada().does(&storage, |look| look.renew(new_keys_of(A, ADA)));
+    // 30 in a year: 24 more, of which the last are refused whatever the day.
+    let mut at = start + DAY;
+    for _ in 0..24 {
+        at += 6 * HOUR;
+        renews(at).unwrap();
+    }
+    assert!(too_many(&renews(at + 9 * DAY).unwrap_err()));
+    assert!(too_many(&renews(start + 365 * DAY - 1).unwrap_err()));
+    renews(start + 365 * DAY).unwrap();
+}
+
+#[test]
+fn a_household_does_not_grow_without_end_but_can_always_close_things() {
+    let (_folder, storage) = only_a();
+    let (ada, sam) = (ada(), sam());
+    date_all(&storage, now() - 400 * DAY);
+    ada.does(&storage, |look| look.role(SAM, Role::Manager));
+    adds_before(&storage, &ada, now() - HOUR, 97);
+    ada.does(&storage, |look| look.invite(LINK, None));
+    // It closes something, so it takes the place of nothing.
+    ada.does(&storage, |look| look.cancel(OPEN));
+    // The last of 100, by whoever.
+    sam.does(&storage, |look| look.add(NEW, "Lee"));
+
+    let look = ada.looks(&storage);
+    for more in [
+        look.add(NEW + 1, "Max"),
+        look.invite(LINK + 1, None),
+        look.renew(new_keys_of(A, ADA)),
+    ] {
+        refuses(&storage, &ada, &more, too_many);
+    }
+    // What closes something is never refused, and is not counted.
+    change(&storage, &ada, &look.role(SAM, Role::Member)).unwrap();
+    let again = ada.looks(&storage).role(SAM, Role::Manager);
+    refuses(&storage, &ada, &again, too_many);
+    ada.joins(&storage, [LINK, UNKNOWN], "lou");
+    ada.does(&storage, |look| look.remove(UNKNOWN));
+    ada.does(&storage, |look| look.forget(SAM));
+}
+
+/// The server alone reads this list, as it checks no signature twice: the entries have
+/// a false one, or the test would take seconds.
+#[test]
+fn a_household_does_not_grow_by_more_than_1000_in_a_year() {
+    let (_folder, storage) = only_a();
+    let start = now();
+    date_all(&storage, start - 400 * DAY);
+    let look = ada().looks(&storage);
+    let mut next = look.role(SAM, Role::Manager).entry.read().unwrap();
+    let first = next.number;
+    let mut entries = Vec::new();
+    let false_one = look.everything.entries[0].clone();
+    for number in first..first + 1000 {
+        let member = Id::from_bytes((u128::from(number) << 64 | 1).to_be_bytes());
+        next.change = RosterChange::Add { member };
+        let entry = SignedEntry {
+            entry: postcard::to_extend(&next, vec![1]).unwrap(),
+            ..false_one.clone()
+        };
+        next.number += 1;
+        next.previous = fingerprint("ritournelle/v1/roster-entry-name", &entry.entry);
+        entries.push(entry);
+    }
+    storage.put_test_entries(id(A), first, &entries, start);
+    next.change = RosterChange::ChangeRole {
+        of: id(SAM),
+        to: Role::Manager,
+    };
+    let one_more = alone(forge(&next, ada().secret));
+
+    let sent = |at| storage.change(&ada().caller(), &one_more, at);
+    assert!(too_many(&sent(start + 365 * DAY - 1).unwrap_err()));
+    sent(start + 365 * DAY).unwrap();
+}
+
+/// The clock of the server was wrong once, and right again since.
+#[test]
+fn entries_from_the_future_do_not_count() {
+    let (_folder, storage) = only_a();
+    adds_before(&storage, &ada(), now() + 1000 * DAY, 100);
+
+    ada().does(&storage, |look| look.add(NEW, "Lee"));
 }
 
 #[test]

@@ -663,7 +663,9 @@ async fn a_member_invented_by_the_server_is_not_accepted() {
             .signature,
         ..honest.entry(&ada(), invent)
     };
-    server.storage.put_test_entry(id(A), number, &invented);
+    server
+        .storage
+        .put_test_entries(id(A), number, &[invented], now());
 
     let (status, _, body) = ask(&server, &ada(), Method::GET, HOUSEHOLD, b"").await;
 
@@ -1016,14 +1018,49 @@ async fn a_body_that_cannot_be_read_is_refused_alike() {
     assert!(server.storage.everything_stored(None) == before);
 }
 
+/// Nobody must become impossible to remove because the household is large, or because
+/// someone spoilt many keys.
 #[tokio::test]
-async fn a_change_for_200_members_and_invitations_fits_into_a_body() {
+async fn a_removal_for_200_holders_with_50_older_keys_fits_into_a_body() {
     let adas = look(&only_a(), &ada()).await;
-    let mut largest = adas.renew(new_keys_of(A, ADA));
-    let lock = largest.locks[0].clone();
-    largest.locks = vec![lock; 200];
+    for mut largest in [adas.remove(SAM), adas.renew(new_keys_of(A, ADA))] {
+        let lock = largest.locks[0].clone();
+        largest.locks = vec![lock; 200];
+        // Numbers take the most bytes when they are large.
+        largest.older[0].number = u32::MAX;
+        largest.older[0].sealed_with = u32::MAX;
+        largest.older = vec![largest.older[0].clone(); 50];
 
-    assert!(largest.to_bytes().len() <= MOST_BODY);
+        assert!(largest.to_bytes().len() <= MOST_BODY);
+    }
+}
+
+#[test]
+fn a_limit_has_an_answer_of_its_own() {
+    for (denied, status, error) in [
+        (Denied::TooMany, StatusCode::TOO_MANY_REQUESTS, "too_many"),
+        (Denied::Full, StatusCode::CONFLICT, "household_full"),
+        (
+            ListRefused::Full.into(),
+            StatusCode::CONFLICT,
+            "household_full",
+        ),
+        (
+            ListRefused::WrongTime.into(),
+            StatusCode::CONFLICT,
+            "wrong_time",
+        ),
+    ] {
+        let answer = Refused::from(denied).answer();
+        assert_eq!(answer.status(), status, "{error}");
+        let (answer, body) = answer.into_parts();
+        assert_eq!(answer.headers[header::CONTENT_TYPE], "application/json");
+        let body = Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(to_bytes(body, 100));
+        assert_eq!(body.unwrap(), format!(r#"{{"error":"{error}"}}"#));
+    }
 }
 
 #[tokio::test]
@@ -1110,7 +1147,9 @@ async fn a_damaged_list_is_unavailable_and_said_once() {
     // The first entry once more.
     let number = adas.opened.roster.number() + 1;
     let first = &adas.everything.entries[0];
-    server.storage.put_test_entry(id(A), number, first);
+    server
+        .storage
+        .put_test_entries(id(A), number, std::slice::from_ref(first), now());
     let (log, _guard) = log::captured::start("info");
 
     let answer = ask(&server, &ada(), Method::GET, HOUSEHOLD, b"").await;

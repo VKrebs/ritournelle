@@ -8,7 +8,7 @@ use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::config::DbConfig;
@@ -86,6 +86,8 @@ const STEPS: &[&str] = &[
         content BLOB NOT NULL,
         signature BLOB NOT NULL CHECK (length(signature) = 3373),
         second BLOB CHECK (length(second) = 3373),
+        -- By the clock of this server, for the limits on how fast the list grows.
+        received_at INTEGER NOT NULL,
         PRIMARY KEY (household_id, number)
     ) STRICT;
     CREATE TABLE member (
@@ -325,6 +327,12 @@ fn beside(file: &Path, end: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// In whole seconds since 1970.
+pub fn now() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.unwrap_or_default().as_secs() as i64
+}
+
 /// The opened data folder. No other server can use it until this is dropped.
 pub struct Storage {
     // Fields are dropped in this order: the database closes, then the folder
@@ -337,7 +345,7 @@ impl Storage {
     /// Creates the folder when missing and brings its data up to date.
     pub fn open(folder: &Path) -> Result<Self> {
         let storage = open_with(folder, STEPS)?;
-        storage.clear_the_past();
+        storage.clear_the_past(now());
         Ok(storage)
     }
 

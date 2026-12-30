@@ -13,7 +13,7 @@ use ritournelle_core::keys::Older;
 use ritournelle_core::record::{SealedRecord, Slot};
 use ritournelle_core::roster::{self, Entry, Roster, RosterChange, SignedEntry};
 use ritournelle_core::wire::{Everything, Submitted};
-use ritournelle_core::{Action, Id, Refusal, Role, may};
+use ritournelle_core::{Id, Refusal, Role};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use tracing::warn;
 
@@ -37,6 +37,10 @@ pub enum Denied {
     TooNew,
     /// The clock of the device is wrong.
     WrongTime,
+    /// The list of members grew too fast. Later it may be longer.
+    TooMany,
+    /// The household has as many members with a login and open invitations as it can.
+    Full,
     /// No honest device sends this.
     Broken,
     /// The stored list of members does not hold together.
@@ -67,6 +71,7 @@ impl From<roster::Refused> for Denied {
             roster::Refused::OutOfDate => Self::OutOfDate,
             roster::Refused::TooNew => Self::TooNew,
             roster::Refused::WrongTime => Self::WrongTime,
+            roster::Refused::Full => Self::Full,
             // The second is said of whole lists, and only to devices.
             roster::Refused::Broken | roster::Refused::OtherList => Self::Broken,
         }
@@ -115,6 +120,7 @@ impl Storage {
         check_sender(&entry, caller)?;
         roster.accept(&submitted.entry)?;
         submitted.check(&roster, now)?;
+        check_limits(&transaction, &entries, &entry, now)?;
 
         let deleted = store(&transaction, &roster, submitted, &entry, now)?;
         transaction.commit()?;
@@ -127,9 +133,8 @@ impl Storage {
     /// Takes a sealed record in the place of the one before it.
     ///
     /// The server sees whose record it is and who sends it, but not what it says.
-    /// So it cannot tell that a manager changed the name of someone who has a
-    /// login, that something was left out, or whether the parts inside are signed
-    /// at all. The devices check that, and leave out what was not allowed.
+    /// So it cannot tell that something was left out, or whether the parts inside are
+    /// signed at all. The devices check that, and leave out what was not allowed.
     pub fn write_record(&self, caller: &Caller, record: &SealedRecord) -> Result<(), Denied> {
         let mut connection = self.connection();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -139,32 +144,27 @@ impl Storage {
         if present.as_ref() == Some(record) {
             return Ok(());
         }
-        let action = match record.slot {
-            Slot::Household => Action::ChangeTimeZone,
-            // The most that anyone but the member may change there.
-            Slot::Member(of) => Action::SetAway { of },
-        };
-        may(caller.member, &action, &roster.people())?;
-        record.check_follows(present.map(|present| present.version), &roster)?;
+        let version = present.map(|present| present.version);
+        record.check(caller.member, version, &roster)?;
 
         put_record(&transaction, caller.household, record)?;
         transaction.commit()?;
         Ok(())
     }
 
-    /// For the start of a server: deletes what has expired, and finishes what a
-    /// removal could not. A server that cannot do so starts all the same.
-    pub(super) fn clear_the_past(&self) {
+    /// Deletes what has expired at `now`, and what an earlier change deleted but could
+    /// not clear from the files. For the start of a server, which starts also when this
+    /// fails, and for every hour while it runs.
+    pub fn clear_the_past(&self, now: i64) {
         let connection = self.connection();
         // Their locks go with them.
-        let deleted =
-            connection.execute("DELETE FROM invitation WHERE expires_at <= unixepoch()", []);
+        let deleted = connection.execute("DELETE FROM invitation WHERE expires_at <= ?1", [now]);
         if let Err(failure) = deleted {
             // Only the kind of the failure: its message may hold data.
             let kind = failure.sqlite_error_code();
             warn!(
                 "Could not delete the expired invitations ({kind:?}). Nobody can use them, \
-                 and the next start tries again. Check the free disk space."
+                 and the server tries again every hour. Check the free disk space."
             );
         }
         empty_wal(&connection);
@@ -205,6 +205,55 @@ fn check_sender(entry: &Entry, caller: &Caller) -> Result<(), Denied> {
     Ok(())
 }
 
+const DAY: i64 = 24 * 3600;
+
+/// How many changes that open something the server takes: a number of days, the most
+/// `RenewKeys` of one member in these days, and the most changes of a household.
+///
+/// Renewing their keys is all that a plain member can do to the list, and each time
+/// everyone gets another household key.
+const LIMITS: [(i64, usize, usize); 2] = [(1, 5, 100), (365, 30, 1000)];
+
+/// Whether the list does not grow too fast with this entry. `entries` are those
+/// before it. What closes something is never refused.
+fn check_limits(
+    transaction: &Transaction<'_>,
+    entries: &[SignedEntry],
+    entry: &Entry,
+    now: i64,
+) -> Result<(), Denied> {
+    if !entry.change.opens_something() {
+        return Ok(());
+    }
+    let renews = |entry: &Entry| matches!(entry.change, RosterChange::RenewKeys { .. });
+    let times = times_of_receipt(transaction, entry.household)?;
+    for (days, most_renewals, most) in LIMITS {
+        // None from the future, which are there if the clock of the server was wrong.
+        let recent = times
+            .iter()
+            .zip(entries)
+            .filter(|(at, _)| (now - days * DAY + 1..=now).contains(*at));
+        let (mut renewals, mut all) = (0, 0);
+        for (_, signed) in recent {
+            let earlier = signed.read().map_err(|_| Denied::BadList)?;
+            all += usize::from(earlier.change.opens_something());
+            renewals += usize::from(earlier.by == entry.by && renews(&earlier));
+        }
+        if all >= most || renews(entry) && renewals >= most_renewals {
+            return Err(Denied::TooMany);
+        }
+    }
+    Ok(())
+}
+
+/// When the server received each entry of the list, in the order of `entries`.
+fn times_of_receipt(transaction: &Transaction<'_>, household: Id) -> rusqlite::Result<Vec<i64>> {
+    transaction
+        .prepare("SELECT received_at FROM roster_entry WHERE household_id = ?1 ORDER BY number")?
+        .query_map([household.as_bytes()], |row| row.get(0))?
+        .collect()
+}
+
 /// Stores a change that was checked, with all that came with it. `roster` is the
 /// list with the change. Tells whether something was deleted, which should then be
 /// in no file any more.
@@ -216,7 +265,7 @@ fn store(
     now: i64,
 ) -> rusqlite::Result<bool> {
     let household = roster.household();
-    insert_entry(transaction, household, entry.number, &submitted.entry)?;
+    insert_entry(transaction, household, entry.number, &submitted.entry, now)?;
     let deleted = follow(transaction, roster, now)?;
     insert_keys(transaction, roster, submitted, now)?;
     if let Some(record) = &submitted.record {
@@ -271,7 +320,7 @@ fn older_keys(transaction: &Transaction<'_>, household: Id) -> rusqlite::Result<
     transaction
         .prepare(
             "SELECT number, sealed_with, sealed FROM older_key
-             WHERE household_id = ?1 ORDER BY sealed_with",
+             WHERE household_id = ?1 ORDER BY sealed_with, number",
         )?
         .query_map([household.as_bytes()], |row| {
             Ok(Older {
@@ -334,16 +383,19 @@ fn insert_entry(
     household: Id,
     number: u32,
     signed: &SignedEntry,
+    now: i64,
 ) -> rusqlite::Result<usize> {
     transaction.execute(
-        "INSERT INTO roster_entry (household_id, number, content, signature, second)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO roster_entry
+         (household_id, number, content, signature, second, received_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         (
             household.as_bytes(),
             number,
             &signed.entry,
             signed.signature.as_bytes(),
             signed.second.as_ref().map(Signature::as_bytes),
+            now,
         ),
     )
 }
@@ -517,7 +569,7 @@ fn delete_record(
 /// deleted is in neither.
 fn empty_wal(connection: &Connection) {
     // Without waiting: a backup that is reading would hold up every request.
-    // What was deleted stays deleted, and the next start does this again.
+    // What was deleted stays deleted, and this is done again every hour.
     let emptied = connection.busy_timeout(Duration::ZERO).and_then(|()| {
         connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
             Ok(row.get::<_, i64>(0)? == 0)
@@ -526,8 +578,8 @@ fn empty_wal(connection: &Connection) {
     let restored = connection.busy_timeout(BUSY_TIMEOUT);
     if !matches!((emptied, restored), (Ok(true), Ok(()))) {
         warn!(
-            "Deleted data may still be in the data folder until the next start: it could not be \
-             cleared now, as while a backup is being made."
+            "Deleted data may still be in the data folder: it could not be cleared now, as while \
+             a backup is being made. The server tries again every hour."
         );
     }
 }
@@ -585,11 +637,13 @@ impl Storage {
         Ok(())
     }
 
-    /// Stores an entry as a server that checks nothing.
-    pub fn put_test_entry(&self, household: Id, number: u32, entry: &SignedEntry) {
+    /// Stores entries as a server that checks nothing. The first has this number.
+    pub fn put_test_entries(&self, household: Id, first: u32, entries: &[SignedEntry], at: i64) {
         let mut connection = self.hold_database();
         let transaction = connection.transaction().unwrap();
-        insert_entry(&transaction, household, number, entry).unwrap();
+        for (number, entry) in (first..).zip(entries) {
+            insert_entry(&transaction, household, number, entry, at).unwrap();
+        }
         transaction.commit().unwrap();
     }
 
