@@ -21,7 +21,6 @@ import {
   prepared,
   seen,
   to,
-  written,
 } from "./keeper-tools.ts";
 
 const { password } = lilas;

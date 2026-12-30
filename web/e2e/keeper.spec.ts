@@ -29,6 +29,7 @@ import {
   secretsOf,
   seen,
   to,
+  written,
 } from "./keeper-tools.ts";
 
 const { password, userName } = lilas;

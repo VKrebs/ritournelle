@@ -140,7 +140,7 @@ export function readCode(code: string): Buffer {
 }
 
 /** These bytes as they may stand in a request: as they are, in hexadecimal and in base64. */
-function written(bytes: Buffer): Buffer[] {
+export function written(bytes: Buffer): Buffer[] {
   // In base64, how bytes are written depends on their place among those before them. What the
   // neighbours decide is left out.
   const base64 = [0, 1, 2].map((before) => {
