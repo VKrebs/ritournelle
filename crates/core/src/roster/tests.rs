@@ -230,6 +230,48 @@ static HISTORY: LazyLock<Home> = LazyLock::new(|| {
     home
 });
 
+/// Every change that is allowed, of each kind and for each case that the rules know.
+/// Whatever these rules become, this list must be taken as it is.
+static ALLOWED: LazyLock<Home> = LazyLock::new(|| {
+    const FOURTH: u8 = 24;
+    const FIFTH: u8 = 25;
+    let mut home = Home::new();
+    home.does(ALEX, add(KIM));
+    home.does(ALEX, add(LEE));
+    // Someone new comes in, and one who was added by name, with a second link open.
+    home.does(ALEX, invite(FIRST, None));
+    home.joins(FIRST, SAM);
+    home.does(ALEX, invite(SECOND, Some(KIM)));
+    home.does(ALEX, invite(THIRD, Some(KIM)));
+    home.joins(SECOND, KIM);
+    // A manager more, who takes the role from the other, who took it from themself.
+    home.does(ALEX, role(SAM, Role::Manager));
+    home.does(ALEX, role(ALEX, Role::Member));
+    home.does(SAM, role(ALEX, Role::Manager));
+    home.does(SAM, role(ALEX, Role::Member));
+    // A plain member and a manager take other keys.
+    home.renews(ALEX);
+    home.renews(SAM);
+    let sam = |home: &Home, change: RosterChange| {
+        let (by, key) = (id(SAM), home.next_key(&change));
+        home.roster.write(by, change, key, secret(SAM + 10))
+    };
+    // One link is cancelled, and one ends with whom it was for.
+    for change in [
+        invite(FOURTH, None),
+        cancel(FOURTH),
+        invite(FIFTH, Some(LEE)),
+        remove(LEE),
+        role(KIM, Role::Manager),
+        // A member, and a manager.
+        remove(ALEX),
+        remove(KIM),
+    ] {
+        home.take(sam(&home, change));
+    }
+    home
+});
+
 /// The household before entry `number` of the history.
 fn before(number: u32) -> Home {
     let entries = &HISTORY.entries[..usize::try_from(number).unwrap() - 1];
@@ -1582,8 +1624,8 @@ fn stored(entries: &[SignedEntry]) -> Vec<u8> {
 
 #[test]
 fn stored_forms_still_open() {
-    // One of each kind of change, made with fixed secrets. A change that no
-    // longer reads them would lose every household.
+    // Every change that is allowed, made with fixed secrets. A change of the form or
+    // of the rules that no longer takes them would lose every household.
     let bytes: &[u8] = include_bytes!("stored/list.bin");
     let parts: Stored = postcard::from_bytes(bytes).unwrap();
     let entries: Vec<SignedEntry> = parts
@@ -1600,16 +1642,21 @@ fn stored_forms_still_open() {
 
     let roster = read(&entries, &anchor).unwrap();
 
-    assert_eq!(roster.people().len(), 2);
+    assert_eq!(roster.people(), [person(SAM, Role::Manager, true)]);
     let kinds = entries.iter().map(|signed| {
         let entry = signed.read().unwrap();
         // The place of the kind in the form.
         entry.to_bytes()[66]
     });
-    assert_eq!(kinds.collect::<Vec<_>>(), [0, 1, 2, 4, 5, 2, 2, 3, 7, 6]);
+    assert_eq!(kinds.collect::<Vec<_>>(), KINDS);
     // What is made again from the same secrets must be what was stored.
-    assert_eq!(roster, HISTORY.roster);
-    assert!(stored(&HISTORY.entries) == bytes);
+    assert_eq!(roster, ALLOWED.roster);
+    assert!(stored(&ALLOWED.entries) == bytes);
 }
 
+/// The kinds of the stored changes: founding, adding, inviting, cancelling, joining,
+/// roles, removing and other keys, from 0 to 7.
+const KINDS: [u8; 21] = [
+    0, 1, 1, 2, 4, 2, 2, 4, 5, 5, 5, 5, 7, 7, 2, 3, 2, 6, 5, 6, 6,
+];
 const STORED_ANCHOR: &str = "4d2018784b1572b963f145a29e4184bd0271077755c10e3fcbff8a3cf169055b";

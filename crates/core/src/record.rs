@@ -45,6 +45,8 @@ const SIGN_PURPOSE: &str = "ritournelle/v1/record-part";
 /// The number that the content of a record begins with, and that of each part.
 /// What grows takes the next one, so that an older device knows that it is too
 /// old, and does not write over it without a word.
+///
+/// The rules for names and time zones are part of it: see `can_name_a_member`.
 const FORMAT: u8 = 1;
 
 /// The length of the sealed bytes is a multiple of this. A signed part takes
@@ -458,7 +460,7 @@ fn action(slot: Slot, kind: Kind) -> Option<Action> {
 }
 
 /// Only the form is checked: which time zones exist changes over the years, and
-/// every browser keeps its own list.
+/// every browser keeps its own list. Part of format 1, as `can_name_a_member`.
 fn can_name_a_time_zone(name: &str) -> bool {
     (1..=64).contains(&name.len())
         && name
@@ -469,6 +471,12 @@ fn can_name_a_time_zone(name: &str) -> bool {
 /// A name stands in other people's screens, so it must show as something, on one
 /// line, and leave the text around it alone. That two names look alike is for the
 /// screens to show.
+///
+/// This is part of format 1. A device that refused a name which another one took would
+/// show someone without a name, and one that takes more would write what others refuse:
+/// so it changes only with a new number for the part. A newer Unicode changes nothing
+/// here, as the characters are listed below. Only `is_whitespace` and `is_control` come
+/// with the compiler, and Unicode has promised to keep the second.
 fn can_name_a_member(name: &str) -> bool {
     let end = name.trim_end_matches(picks_a_shape);
     // The name as it is seen.

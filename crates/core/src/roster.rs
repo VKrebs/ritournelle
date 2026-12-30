@@ -31,8 +31,18 @@ const SECOND_PURPOSE: &str = "ritournelle/v1/roster-entry-second";
 const FINGERPRINT_PURPOSE: &str = "ritournelle/v1/roster-entry-name";
 
 /// The number that the bytes of an entry begin with. A new kind of change takes
-/// the next one, so that an older device says that it is too old for the list
-/// and not that the list is damaged.
+/// the next one, and so does a new role, so that an older device says that it is too
+/// old for the list and not that the list is damaged.
+///
+/// It stands for more than the form: every rule that decides whether an entry is
+/// taken is part of it, here and in `permission`. Everyone reads the whole list again
+/// each time. A rule that refused later what it allowed before would make a list
+/// unreadable for good, and one that differs between two versions would split a
+/// household.
+///
+/// `TooNew` is told before any signature is checked, so a dishonest server can claim
+/// it. It gains nothing but to stop a device, which it can do anyway. An app must not
+/// answer it by getting itself from another place than usual.
 const FORMAT: u8 = 1;
 
 /// What the first entry says of the one before it.

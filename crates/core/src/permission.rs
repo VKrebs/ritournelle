@@ -1,4 +1,10 @@
 //! Who may do what. The server and the devices ask here before every change.
+//!
+//! These answers are part of format 1 of the signed list of members, and of what
+//! members sign in records: each device judges with them what was written long ago.
+//! So an answer that was given once never changes. A new rule takes a new format
+//! number, and what was written before keeps the old one. `stored/list.bin` in the
+//! tests of `roster` holds every kind of change that is allowed.
 
 use serde::{Deserialize, Serialize};
 
