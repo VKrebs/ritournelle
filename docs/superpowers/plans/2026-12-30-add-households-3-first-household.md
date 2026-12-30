@@ -138,6 +138,15 @@ keeper.signOut(): Promise<void>;
 - [ ] **Step 1: Failing tests,** in the browser, against a server of their own: `the first screen does not wait for the encryption` (the file is held back, and the screen is there), `the screen answers while a password is worked on` (no pause above 100 ms), `the password and the recovery code are in no request` (every body, address and header, also in other encodings), `accents typed in two ways open the same household`, `signing out in one tab signs out the other`, `an unreachable server signs nobody out`, `a list from before the last known change is refused`. In Node: the store, the form of names, the failures.
 - [ ] **Step 2: See them fail, write the code, see them pass**
 - [ ] **Step 3: Measure** the size of the shared program, and the time to the first screen on a slowed-down processor (Chrome's 6×) before and after. Write both into the plan.
+
+  | Measured on 2026-12-30 | Before | After |
+  |---|---|---|
+  | The shared program, compressed (150,000 bytes allowed) | 6,482 bytes, the version alone | 134,937 bytes |
+  | First screen painted, first visit, Chrome's 6× | 560 ms | 576 ms |
+  | First screen painted, kept on the device, Chrome's 6× | 364 ms | 356 ms |
+
+  The times are medians of 40 openings each, taken in turns on a busy machine with two processors. Half of them lie within 45 to 80 ms, so the differences say nothing.
+
 - [ ] **Step 4: Commit** `feat(web): keep keys and encryption in a worker`
 
 ### Task 5: Sign-in screen and signing out (OpenSpec 3.4)
