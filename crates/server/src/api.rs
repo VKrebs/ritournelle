@@ -43,8 +43,10 @@ const SMALL_BODY: usize = 1024;
 /// each, as the first ones hold little.
 const SET_UP_BODY: usize = 32 * 1024;
 
-/// How long someone whom the server does not know may take to send a body.
-const BODY_TIME: Duration = Duration::from_secs(10);
+/// How long a body may take to arrive: a short one of someone whom the server does not
+/// know, and a longer one of a member, whose phone may have a bad connection.
+const BODY_OF_ANYONE: Duration = Duration::from_secs(10);
+const BODY_OF_A_MEMBER: Duration = Duration::from_secs(60);
 
 /// The type of what `wire` writes.
 const BYTES: &str = "application/octet-stream";
@@ -229,7 +231,7 @@ async fn a_member_asks(
         let asked = Asked {
             named: named(params),
             headers: headers.clone(),
-            body: body_of(request).await?,
+            body: body_of(request, BODY_OF_A_MEMBER).await?,
             now: (server.clock)(),
         };
         waiting(move || handler(&server.storage, &caller, &asked)).await?
@@ -246,18 +248,18 @@ async fn anyone_asks(
     request: Request,
 ) -> Result<Response, Refused> {
     let headers = request.headers().clone();
-    let body = tokio::time::timeout(BODY_TIME, body_of(request));
     let asked = Asked {
         named: nobody(),
         headers,
-        body: body.await.map_err(|_| Refused::TooSlow)??,
+        body: body_of(request, BODY_OF_ANYONE).await?,
         now: (server.clock)(),
     };
     waiting(move || handler(&server, &asked)).await?
 }
 
-async fn body_of(request: Request) -> Result<Bytes, Refused> {
-    let body = Bytes::from_request(request, &()).await;
+async fn body_of(request: Request, within: Duration) -> Result<Bytes, Refused> {
+    let body = tokio::time::timeout(within, Bytes::from_request(request, &()));
+    let body = body.await.map_err(|_| Refused::TooSlow)?;
     body.map_err(|rejection| match rejection.status() {
         StatusCode::PAYLOAD_TOO_LARGE => Refused::TooLarge,
         _ => Refused::BadRequest,

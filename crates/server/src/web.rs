@@ -27,6 +27,7 @@ use tracing::{info, warn};
 use crate::api::{self, Identify};
 use crate::first_start::{self, FirstStart};
 use crate::storage::{Clock, Storage, now};
+use crate::unread::Impatient;
 use crate::{log, protection, sessions};
 
 /// How long requests in progress may take once the server was asked to stop.
@@ -139,6 +140,10 @@ pub fn router_with(
 /// connection may stay idle between two.
 const HEADER_TIME: Duration = Duration::from_secs(10);
 
+/// How long a client may take nothing of its answer. Slow is fine, as long as something
+/// arrives.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 /// How long to wait before accepting again after a failure.
 const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 
@@ -184,7 +189,7 @@ async fn run(listen: SocketAddr, storage: Storage, source: &str) -> Result<()> {
     let storage = Arc::new(storage);
     let app = router(storage.clone(), embedded, source, first_start);
     tokio::select! {
-        () = answer(listener, app, stop, HEADER_TIME) => {}
+        () = answer(listener, app, stop, HEADER_TIME, PATIENCE) => {}
         () = clear_the_past_regularly(storage) => {}
     }
     Ok(())
@@ -222,6 +227,7 @@ async fn answer(
     router: Router,
     stop: impl Future<Output = ()>,
     header_time: Duration,
+    patience: Duration,
 ) {
     let mut http = http1::Builder::new();
     // Without a timer, hyper ignores the limit. It runs while hyper waits for a
@@ -235,6 +241,7 @@ async fn answer(
             connection = next_connection(|| listener.accept()) => connection,
             () = &mut stop => break,
         };
+        let stream = Impatient::new(stream, patience);
         let service = TowerToHyperService::new(router.clone());
         let connection = connections.watch(http.serve_connection(TokioIo::new(stream), service));
         // An error here is the client's: it left, or it was too slow.
@@ -796,12 +803,14 @@ mod tests {
             tokio::time::sleep(HEADER_TIME * 3).await;
             "done"
         });
-        let router = Router::new().route("/slow", slow);
+        let long = get_route(|| async { vec![7; LONG_ANSWER] });
+        let router = Router::new().route("/slow", slow).route("/long", long);
         tokio::spawn(answer(
             listener,
             router,
             std::future::pending(),
             HEADER_TIME,
+            SHORT_PATIENCE,
         ));
         address
     }
@@ -818,6 +827,32 @@ mod tests {
             .read_to_string(&mut received)
             .expect("the server did not close the connection");
         received
+    }
+
+    /// Longer than a busy machine may keep a client that does read from doing so.
+    const SHORT_PATIENCE: Duration = Duration::from_secs(1);
+
+    /// More than the system keeps on both sides for whoever does not read yet.
+    const LONG_ANSWER: usize = 50_000_000;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_that_reads_nothing_is_disconnected() {
+        let address = listening().await;
+        let read_after = |pause: Duration| {
+            let mut stream = TcpStream::connect(address).unwrap();
+            let limit = Some(Duration::from_secs(5));
+            stream.set_read_timeout(limit).unwrap();
+            let asked = b"GET /long HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+            stream.write_all(asked).unwrap();
+            thread::sleep(pause);
+            let mut received = Vec::new();
+            // Either end is fine: the connection may be reset.
+            let _ = stream.read_to_end(&mut received);
+            received.len()
+        };
+
+        assert!(read_after(Duration::ZERO) > LONG_ANSWER);
+        assert!(read_after(SHORT_PATIENCE * 5 / 2) < LONG_ANSWER);
     }
 
     #[tokio::test(flavor = "multi_thread")]

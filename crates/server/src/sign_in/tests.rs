@@ -16,11 +16,11 @@ use tempfile::TempDir;
 use tokio::runtime::Builder;
 
 use super::*;
-use crate::api::ADDRESSES;
 use crate::api::tests::{
     Answer, PASSWORD_LOCK, SESSION, Server, WORK, ask, assert_done, assert_refused, filled, look,
     method_of, new_lock, only_a, request, send, serve, serve_at, stopped,
 };
+use crate::api::{ADDRESSES, OPEN_ADDRESSES};
 use crate::devices::{
     self, DRAFT, KIM, PASSWORD, SAM, SETUP_CODE, ada, cookie_of, device_of, id, mended, sam,
     sign_in_as,
@@ -375,17 +375,26 @@ impl HttpBody for Never {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stranger_has_ten_seconds_to_send_a_body() {
+async fn a_body_has_to_arrive_in_time() {
     let server = only_a();
-    for path in [WORK, SESSION] {
+    let strangers = OPEN_ADDRESSES
+        .iter()
+        .map(|one| (None, one.path, method_of(one), 10));
+    let members = ADDRESSES
+        .iter()
+        .map(|one| (Some(ada()), one.path, method_of(one), 60));
+    for (who, path, method, seconds) in strangers.chain(members) {
         let start = tokio::time::Instant::now();
-        let mut asked = request(None, Method::POST, path, b"");
+        let path = filled(path, &id(SAM).to_string());
+        let mut asked = request(who.as_ref(), method, &path, b"");
         *asked.body_mut() = Body::new(Never);
 
-        let answer = send(&server.router, asked).await;
+        let limit = std::time::Duration::from_secs(3600);
+        let answer = tokio::time::timeout(limit, send(&server.router, asked)).await;
 
-        assert_refused(&answer, StatusCode::REQUEST_TIMEOUT, "too_slow", path);
-        assert_eq!(start.elapsed().as_secs(), 10);
+        let answer = answer.expect("it waits for ever");
+        assert_refused(&answer, StatusCode::REQUEST_TIMEOUT, "too_slow", &path);
+        assert_eq!(start.elapsed().as_secs(), seconds, "{path}");
     }
 }
 

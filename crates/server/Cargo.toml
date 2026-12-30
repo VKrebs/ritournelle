@@ -34,7 +34,7 @@ postcard.workspace = true
 # To let something happen in the middle of a transaction.
 rusqlite = { workspace = true, features = ["hooks"] }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 tower.workspace = true
 
 [lints]
