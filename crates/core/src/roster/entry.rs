@@ -186,7 +186,7 @@ impl SignedEntry {
         Entry::from_bytes(&self.entry)
     }
 
-    pub(super) fn fingerprint(&self) -> [u8; 32] {
+    pub(crate) fn fingerprint(&self) -> [u8; 32] {
         crypto::fingerprint(FINGERPRINT_PURPOSE, &self.entry)
     }
 

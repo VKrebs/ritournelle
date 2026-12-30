@@ -24,7 +24,7 @@ use crate::names::can_name_a_device;
 use crate::record::{Profile, SealedRecord, Settings, Slot, Unread};
 use crate::roster::Refused;
 use crate::unlock::{self, Bundle, Means, Proof, RecoveryCode, UserName, Work, from_password};
-use crate::wire::{Everything, NotOpened, Opened, SetUp, Submitted};
+use crate::wire::{Everything, NotOpened, Opened, SetUp, SignIn, Submitted};
 
 /// The number that the bytes of `Kept` begin with. What changes takes the next one, so
 /// that a later version can still read what a device has.
@@ -288,7 +288,22 @@ impl SetUpDraft {
         }
     }
 
+    /// Signs in with the password that was just chosen, if the server says that it was set
+    /// up already: it may have taken this very message, and lost its answer.
+    pub fn sign_in(&self, device: &DeviceName) -> SignIn {
+        SignIn {
+            user_name: self.user_name.clone(),
+            proof: self.proof.copy(),
+            device: device.clone(),
+        }
+    }
+
     /// What the device keeps once the server has taken it.
+    pub fn kept(&self) -> &Kept {
+        &self.kept
+    }
+
+    /// The same, for whoever needs the rest no more.
     pub fn into_kept(self) -> Kept {
         self.kept
     }

@@ -11,6 +11,7 @@ pub mod device;
 mod form;
 mod household;
 mod id;
+pub mod keeper;
 pub mod keys;
 mod making;
 mod names;
