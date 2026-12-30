@@ -52,7 +52,7 @@ The device applies its waiting operations on top of the numbered ones. When they
 Device clocks can be wrong. Devices measure their difference from the server at each contact and correct for it. When replaying, a time later than the operation's arrival counts as the time of arrival.
 
 ### Permission depends on the number
-Role changes are operations too. An operation is allowed if its author had the role at that point in the order. A person who lost the manager role while offline therefore cannot apply edits that arrive afterwards, even if they made them earlier.
+Roles stand in the signed list of members, which has an order of its own. This change has to tie the two together: each operation names the last entry of the list that its author knew, as the parts of a record do, and the server gives both one sequence. An operation is allowed if its author had the role at that point in the order. A person who lost the manager role while offline therefore cannot apply edits that arrive afterwards, even if they made them earlier.
 
 ### Noticing a dishonest server
 Each operation contains the last number its author knew and a fingerprint of everything up to it. If the server hides, reorders or removes operations, fingerprints stop matching and the app warns its members. The server can still delay operations; it cannot forge them.

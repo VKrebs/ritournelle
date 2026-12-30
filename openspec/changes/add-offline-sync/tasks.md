@@ -11,7 +11,7 @@
 - [ ] 2.1 Store encrypted operations in sequence; verify that repeating one changes nothing and that the server has no way to read them
 - [ ] 2.2 Turn the records of change 2 into the first operations; verify with a data folder made by change 2, including a second manager who connects at the same moment
 - [ ] 2.3 Add addresses for sending and fetching changes; verify that removed members and ended sessions are refused
-- [ ] 2.4 Keep the checked list of members in memory, and send only what follows the entry that a device already has; verify that a household with a very long list does not slow the others down
+- [ ] 2.4 Keep the checked list of members in memory, and send only what follows the entry that a device already has, also of the older household keys, of which each member can store one for each pair; verify that a household with a very long list, or a member who stores as many keys as allowed, does not slow the others down
 - [ ] 2.5 Add live updates to open devices; verify delivery within 5 seconds and recovery after a dropped connection
 - [ ] 2.6 Measure 50 simulated households syncing on a small server; record the results and verify that no request takes longer than 1 second
 

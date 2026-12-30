@@ -6,7 +6,7 @@
 
 **Architecture:** All of the encryption is in `crates/core`, which the browser and the server share. Two things are stored: a *list of members*, made of signed changes that the server can read and check, and *records*, which are sealed and hold parts signed by who wrote them. The server runs the same check of the list as the devices do. The addresses of group 1 that changed roles and members are replaced by one that takes a signed change.
 
-**Tech Stack:** New in `core`: `chacha20poly1305` 0.11, `argon2` 0.6, `ed25519-dalek` 3, `ml-dsa` 0.1, `hpke` 0.15 (X-Wing, which is X25519 with ML-KEM-768; HKDF-SHA-256; ChaCha20-Poly1305), `hkdf` 0.13, `sha2` 0.11, `rand_core` 0.10, `zeroize` 1, `serde` 1, `postcard` 1. For the browser only: `getrandom` 0.4. A trial with all of them gave about 70 kB after compression, of the 150 kB allowed.
+**Tech Stack:** New in `core`: `chacha20poly1305` 0.11, `argon2` 0.6, `ed25519-dalek` 3, `ml-dsa` 0.1, `hpke` 0.15 (X-Wing, which is X25519 with ML-KEM-768; HKDF-SHA-256; ChaCha20-Poly1305), `hkdf` 0.13, `sha2` 0.11, `rand_core` 0.10, `zeroize` 1, `serde` 1, `postcard` 1. For the browser only: `getrandom` 0.4. A trial before the work gave about 70 kB after compression. What was built takes about 119 kB when all of it is used, of the 150 kB allowed for the program shared with the browser; group 3 has to settle where the rest comes from.
 
 **Spec:** `openspec/changes/add-households/`: `design.md` (End-to-end encryption), `specs/household-encryption/spec.md`, and group 2 of `tasks.md`.
 
@@ -82,6 +82,8 @@ On the server: `storage/households.rs`, `api.rs`, and a third step in `STEPS`.
 
 ---
 
+**The tasks below stand as they were first written.** Where a later decision above, or the code, says something else, these win: among others, the end of an invitation is signed, more changes bring a new household key, several older keys can come with a change or alone (`/api/household/older-keys`), and `making.rs` makes whole changes.
+
 ### Task 1: Building blocks (OpenSpec 2.1)
 
 **Files:**
@@ -100,7 +102,7 @@ On the server: `storage/households.rs`, `api.rs`, and a third step in `STEPS`.
   - `fingerprint(purpose, content) -> [u8; 32]`: SHA-256
   - `vectors::check() -> Vec<(&'static str, bool)>`
 
-- [ ] **Step 1: Write the failing tests.** `vectors.rs` checks the libraries with the settings used here against XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha, A.3.1), Argon2id (RFC 9106, 5.3), HKDF-SHA-256 (RFC 5869, A.1), Ed25519 (RFC 8032, 7.1, tests 1 to 3), ML-DSA-65 (Wycheproof), and HPKE with X-Wing, HKDF-SHA-256 and ChaCha20-Poly1305 (test vectors of draft-ietf-hpke-pq, opening the first message). Then, in `crypto.rs`:
+- [x] **Step 1: Write the failing tests.** `vectors.rs` checks the libraries with the settings used here against XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha, A.3.1), Argon2id (RFC 9106, 5.3), HKDF-SHA-256 (RFC 5869, A.1), Ed25519 (RFC 8032, 7.1, tests 1 to 3), ML-DSA-65 (Wycheproof), and HPKE with X-Wing, HKDF-SHA-256 and ChaCha20-Poly1305 (test vectors of draft-ietf-hpke-pq, opening the first message). Then, in `crypto.rs`:
 
 ```rust
 fn what_is_sealed_opens_only_with_the_same_key_purpose_and_about()
@@ -114,11 +116,11 @@ fn secrets_cannot_be_printed()                       // Debug output holds no by
 fn stored_forms_still_open()                         // fixed bytes of format 1
 ```
 
-- [ ] **Step 2: See them fail.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Check the same values in the browser.** The feature `vectors` exports `check_vectors()`. `cargo xtask check` builds that variant into a folder of its own, never into the app, and one Playwright test runs it in Chromium, with real randomness from `getrandom` for one round of sealing and locking. It prints the compressed size of the variant and refuses it over the budget of the app.
-- [ ] **Step 5: See everything pass**, with `cargo xtask check`.
-- [ ] **Step 6: Commit** `feat(core): add the building blocks for encryption`
+- [x] **Step 2: See them fail.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Check the same values in the browser.** The feature `vectors` exports `check_vectors()`. `cargo xtask check` builds that variant into a folder of its own, never into the app, and one Playwright test runs it in Chromium, with real randomness from `getrandom` for one round of sealing and locking. It prints the compressed size of the variant and refuses it over the budget of the app.
+- [x] **Step 5: See everything pass**, with `cargo xtask check`.
+- [x] **Step 6: Commit** `feat(core): add the building blocks for encryption`
 
 ### Task 2: Keys (OpenSpec 2.2)
 
@@ -133,7 +135,7 @@ fn stored_forms_still_open()                         // fixed bytes of format 1
   - `struct KeyNotice { number: u32, fingerprint: [u8; 32] }`, which the list of members signs
   - `KeyRing::open(household: Id, newest: HouseholdKey, older: &[Older], notices: &[KeyNotice]) -> Result<KeyRing, Unreadable>`, `get(number: u32) -> Option<&HouseholdKey>`, `newest()`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 fn a_member_with_the_newest_key_reads_everything()    // four keys, content of each
@@ -145,8 +147,8 @@ fn a_missing_or_swapped_older_key_is_unreadable()
 fn a_link_and_a_member_never_share_keys()             // same bytes, different keys
 ```
 
-- [ ] **Steps 2 to 4:** see them fail, implement, see `cargo xtask check` pass.
-- [ ] **Step 5: Commit** `feat(core): add member and household keys`
+- [x] **Steps 2 to 4:** see them fail, implement, see `cargo xtask check` pass.
+- [x] **Step 5: Commit** `feat(core): add member and household keys`
 
 ### Task 3: Unlocking (OpenSpec 2.3)
 
@@ -161,7 +163,7 @@ fn a_link_and_a_member_never_share_keys()             // same bytes, different k
   - `RecoveryCode::random(rng)`, `Display` as `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`, `FromStr`, `unlock_key()`: 128 random bits in 26 characters of Crockford's base 32, and 2 check characters that notice any one or two wrong ones. Reading ignores case, spaces and dashes, and takes O for 0, I and L for 1.
   - `enum Means { Password, Passkey, Recovery }`; `lock(bundle, means, key: &UnlockKey, rng) -> Vec<u8>`, `unlock(…) -> Result<Bundle, Unreadable>`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 fn each_means_opens_the_same_bundle()
@@ -176,8 +178,8 @@ fn two_swapped_neighbours_are_noticed()
 fn the_real_work_gives_the_expected_values()          // the one slow test, fixed values
 ```
 
-- [ ] **Steps 2 to 4:** see them fail, implement, see `cargo xtask check` pass.
-- [ ] **Step 5: Commit** `feat(core): add unlocking by password, passkey and recovery code`
+- [x] **Steps 2 to 4:** see them fail, implement, see `cargo xtask check` pass.
+- [x] **Step 5: Commit** `feat(core): add unlocking by password, passkey and recovery code`
 
 ### Task 4: Approving a device (OpenSpec 2.4)
 
@@ -197,7 +199,7 @@ The person confirms on both devices. Confirming only on the known one would leav
 **Interfaces:**
 - Produces: states as types, each step using up the one before. New device: `NewDevice::start(member: Id, rng) -> (NewDevice, Vec<u8>)`, `NewDevice::reveal(self, second: &[u8]) -> Result<(Revealed, Vec<u8>), Unreadable>`, `Revealed::code() -> Code`, `Revealed::confirm(self) -> Confirmed`, `Confirmed::finish(self, fourth: &[u8]) -> Result<Bundle, Unreadable>`. Known device: `KnownDevice::answer(member: Id, first: &[u8], rng) -> Result<(KnownDevice, Vec<u8>), Unreadable>`, `KnownDevice::check(self, third: &[u8]) -> Result<Checked, Unreadable>`, `Checked::code() -> Code`, `Checked::approve(self, bundle: &Bundle, rng) -> Result<Vec<u8>, Unreadable>`. `confirm` and `approve` stand for the person saying, on that device, that the digits match. `Code` shows 6 digits as `123 456`, made from the member and everything exchanged.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 fn both_devices_show_the_same_code_and_the_bundle_arrives()
@@ -210,8 +212,8 @@ fn a_code_keeps_its_zeros_in_front()
 
 The codes in these tests come from fixed randomness, so that two that must differ never agree by chance.
 
-- [ ] **Steps 2 to 4:** see them fail, implement, see `cargo xtask check` pass.
-- [ ] **Step 5: Commit** `feat(core): add approval of a new device`
+- [x] **Steps 2 to 4:** see them fail, implement, see `cargo xtask check` pass.
+- [x] **Step 5: Commit** `feat(core): add approval of a new device`
 
 ### Task 5: The signed list of members (OpenSpec 2.5)
 
@@ -234,7 +236,7 @@ The codes in these tests come from fixed randomness, so that two that must diffe
 
 Rules, besides `may`: `Found` comes first and only then. The number and fingerprint follow the previous entry (`OutOfDate` if not). An identifier is new, and not all zeros. `Join` answers an open invitation, for the member it names, and uses it up. `Remove` and `RenewKeys` announce the next household key, and nothing else does. A removal drops the invitations created by the member and those for them. `RenewKeys` drops those that its author created, as a lost device may hold their links.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 fn a_household_from_its_founding_to_a_removal()       // every kind of change, read again from bytes
@@ -253,8 +255,8 @@ fn a_device_refuses_a_list_shorter_than_the_one_it_knows()
 fn stored_forms_still_open()
 ```
 
-- [ ] **Steps 2 to 4:** see them fail, implement, see `cargo xtask check` pass.
-- [ ] **Step 5: Commit** `feat(core): add the signed list of members`
+- [x] **Steps 2 to 4:** see them fail, implement, see `cargo xtask check` pass.
+- [x] **Step 5: Commit** `feat(core): add the signed list of members`
 
 ### Task 6: Sealed records (OpenSpec 2.5)
 
@@ -267,7 +269,7 @@ fn stored_forms_still_open()
   - Household record: `Settings { time_zone: String }`. Member record: `Profile { name: String }` and `Away(bool)`. A name has 1 to 50 characters, without spaces around it.
   - `Household::open(roster: &Roster, keys: &KeyRing, records: &[SealedRecord]) -> Household`, which leaves out what is not allowed and lists it in `ignored: Vec<Slot>`; `Household::write(&self, by, secret, change: Change, …) -> Result<SealedRecord, Rejected>`, which keeps the other parts as they are
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 fn a_household_reads_back_as_written()
@@ -283,8 +285,8 @@ fn a_member_without_a_record_has_no_name()
 fn stored_forms_still_open()
 ```
 
-- [ ] **Steps 2 to 4:** see them fail, implement, see `cargo xtask check` pass.
-- [ ] **Step 5: Commit** `feat(core): add sealed records`
+- [x] **Steps 2 to 4:** see them fail, implement, see `cargo xtask check` pass.
+- [x] **Step 5: Commit** `feat(core): add sealed records`
 
 ### Task 7: The server keeps what it cannot read (OpenSpec 2.5)
 
@@ -316,7 +318,7 @@ More refusals: 409 `out_of_date` when the entry, the version or the household ke
 
 The third step in `STEPS` makes `invitation` and `member` again, which are still empty everywhere, and adds the tables for entries, locks, older keys and records. A record is not linked to `member`, as it stays after a removal without `forget`. The identifier of zeros is refused by the tables. A repeated change with the same entry succeeds without doing anything, since a device may not have received the first answer.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 async fn a_household_lives_through_the_addresses()
@@ -338,11 +340,11 @@ async fn a_member_who_spoils_the_household_key_can_be_removed()   // everything 
 
 `no_address_reveals_another_household` covers the new addresses. It now also gives each identifier *inside a body* to the server in turn, signed by a member of the first household.
 
-- [ ] **Step 2: See them fail.**
-- [ ] **Step 3: Implement.** The list is read again from storage inside the transaction, without checking old signatures a second time.
-- [ ] **Step 4: Break it on purpose:** take out the check on each address, and see a test fail each time. Undo.
-- [ ] **Step 5: See everything pass**, with `cargo xtask check`.
-- [ ] **Step 6: Commit** `feat(server): store signed changes and sealed records`
+- [x] **Step 2: See them fail.**
+- [x] **Step 3: Implement.** The list is read again from storage inside the transaction, without checking old signatures a second time.
+- [x] **Step 4: Break it on purpose:** take out the check on each address, and see a test fail each time. Undo.
+- [x] **Step 5: See everything pass**, with `cargo xtask check`.
+- [x] **Step 6: Commit** `feat(server): store signed changes and sealed records`
 
 ### Task 8: Threats, and how to report a weakness (OpenSpec 2.6)
 
@@ -361,11 +363,11 @@ async fn a_member_who_spoils_the_household_key_can_be_removed()   // everything 
 5. The building blocks with their settings, and each stored form; what stands against quantum computers, including the connection to the server (Caddy and current browsers) and sign-in, and what does not
 6. What is planned and not there yet, by the name of its OpenSpec change
 
-- [ ] **Step 1: Write both files.** Every protection names a test or a file that exists; a claim without one is moved to the limits or to what is planned.
-- [ ] **Step 2: Check each claim against the code,** by a reviewer who did not write it.
-- [ ] **Step 3: Commit** `docs: describe threats and how to report a weakness`
+- [x] **Step 1: Write both files.** Every protection names a test or a file that exists; a claim without one is moved to the limits or to what is planned.
+- [x] **Step 2: Check each claim against the code,** by a reviewer who did not write it.
+- [x] **Step 3: Commit** `docs: describe threats and how to report a weakness`
 
 ### Finish
 
-- [ ] Tick group 2 in `openspec/changes/add-households/tasks.md`, and validate OpenSpec.
-- [ ] Review the whole branch, fix, and update the pull request. One reviewer looks only at the encryption, as an attacker with the server in hand.
+- [x] Tick group 2 in `openspec/changes/add-households/tasks.md`, and validate OpenSpec.
+- [x] Review the whole branch, fix, and update the pull request. One reviewer looks only at the encryption, as an attacker with the server in hand.

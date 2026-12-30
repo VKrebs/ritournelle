@@ -85,7 +85,7 @@ The server stores household content it cannot read. This has to come before the 
 Invitations and resets are random secrets in links. Only a hash or a public key made from the secret is stored, so a copy of the database does not contain usable links. The secret is placed after the `#` in the address, which keeps it out of server and proxy logs.
 
 ### Permissions
-"Can this member do this?" is one function in `core`, applied by every device to every change. The server keeps a copy of the roles, but only to decide who may create links, end sessions or remove access.
+"Can this member do this?" is one function in `core`, applied by every device to every change. The server applies it too, as far as it can see: it checks each change against the signed list of members, and who may replace which record. Its own tables follow that list and decide nothing.
 
 ## Risks / Trade-offs
 
