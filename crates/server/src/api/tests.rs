@@ -863,11 +863,11 @@ async fn a_removal_that_forgets_someone_is_refused() {
         submitted.locks.push((id(holder), vec![0; keys::LOCK]));
         wrong.push((format!("one more for {holder:x}"), submitted));
     }
-    // The link comes last. Without its lock the device may have a wrong clock, or
-    // not have seen it.
+    // The link comes last. By the list that the entry follows, the device knew it: so
+    // it took it for expired, and its clock is wrong.
     let (_, without_the_link) = wrong.remove(2);
     let answer = change(&server, &ada(), &without_the_link).await;
-    assert_refused(&answer, StatusCode::CONFLICT, "out_of_date", "the link");
+    assert_refused(&answer, StatusCode::CONFLICT, "wrong_time", "the link");
     for (what, submitted) in wrong {
         let answer = change(&server, &ada(), &submitted).await;
 

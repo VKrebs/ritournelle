@@ -141,8 +141,9 @@ pub enum Refused {
     OutOfDate,
     /// It was made by a newer version of these rules.
     TooNew,
-    /// An invitation that would end in the past or too late: the clock of the device
-    /// is wrong. Only the server says so, as the list does not know the time.
+    /// An invitation that would end in the past or too late, or a new household key that
+    /// leaves out one which has not expired: the clock of the device is wrong. Only the
+    /// server says so, as the list does not know the time.
     WrongTime,
     /// The household has as many members with a login and open invitations as it can.
     /// Only whoever knows the time can tell.

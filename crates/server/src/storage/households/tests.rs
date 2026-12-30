@@ -52,6 +52,10 @@ fn out_of_date(denied: &Denied) -> bool {
     matches!(denied, Denied::OutOfDate)
 }
 
+fn wrong_time(denied: &Denied) -> bool {
+    matches!(denied, Denied::WrongTime)
+}
+
 fn not_found(denied: &Denied) -> bool {
     matches!(denied, Denied::NotFound)
 }
@@ -1102,11 +1106,31 @@ fn a_link_that_is_left_out_has_an_hour_left_at_most() {
     let without = look.remove(SAM);
     let before = all(&storage);
 
+    // To look again would not help: the list is the right one.
     let refused = storage.change(&ada().caller(), &without, expires_at - 3601);
-    assert!(out_of_date(&refused.unwrap_err()));
+    assert!(wrong_time(&refused.unwrap_err()));
     assert!(all(&storage) == before);
     let taken = storage.change(&ada().caller(), &without, expires_at - 3600);
     taken.unwrap();
+}
+
+/// Only a device whose list was the right one is told that its clock is wrong.
+#[test]
+fn a_device_that_has_not_seen_an_invitation_is_told_to_look_again() {
+    let (_folder, storage) = only_a();
+    let ada = ada();
+    ada.does(&storage, |look| look.role(SAM, Role::Manager));
+    let mut before = ada.looks(&storage);
+    let honest = before.remove(KIM);
+    // One whose clock is wrong as well.
+    before.now = end_of_the_link(&storage);
+    let with_a_wrong_clock = before.remove(KIM);
+    sam().does(&storage, |look| look.invite(LINK, None));
+
+    for removal in [honest, with_a_wrong_clock] {
+        refuses(&storage, &ada, &removal, out_of_date);
+    }
+    ada.does(&storage, |look| look.remove(KIM));
 }
 
 #[test]
@@ -1137,7 +1161,7 @@ fn a_link_ends_within_7_days_by_the_clock_of_the_server() {
     // The clock of the device is a year, or a little too much, ahead or behind.
     for wrong in [time + 52 * week, time + hour + 1, time - week, 0] {
         let refused = invites(wrong).unwrap_err();
-        assert!(matches!(refused, Denied::WrongTime), "{refused:?}");
+        assert!(wrong_time(&refused), "{refused:?}");
     }
     assert!(all(&storage) == before);
     invites(time + hour).unwrap();

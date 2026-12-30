@@ -260,6 +260,11 @@ impl Submitted {
     /// lock for one that is open in the list is taken in any case, and one that is
     /// missing is no fault if the invitation has an hour left or less. The server
     /// keeps no lock for one that has expired by its own clock.
+    ///
+    /// One that is missing for longer is the fault of a clock, and to look again would
+    /// not help: the entry follows the list in which the invitation is open, so its
+    /// author knew it. Who did not is told so before, as their entry follows an
+    /// earlier list.
     fn check_locks(&self, change: &RosterChange, roster: &Roster, now: i64) -> Result<(), Refused> {
         let mut given = BTreeSet::new();
         for (holder, locked) in &self.locks {
@@ -283,7 +288,7 @@ impl Submitted {
         }
         let mut left_out = links.iter().filter(|link| !has(link.id));
         if left_out.any(|link| link.expires_at > now + CLOCKS_DIFFER) {
-            return Err(Refused::OutOfDate);
+            return Err(Refused::WrongTime);
         }
         Ok(())
     }

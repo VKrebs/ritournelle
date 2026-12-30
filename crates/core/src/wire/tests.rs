@@ -862,8 +862,8 @@ fn a_link_that_is_about_to_end_may_be_left_out() {
     assert_eq!(without.locks.len() + 1, right.locks.len());
 
     for (now, expected) in [
-        (NOW, Err(Refused::OutOfDate)),
-        (EXPIRES - 3601, Err(Refused::OutOfDate)),
+        (NOW, Err(Refused::WrongTime)),
+        (EXPIRES - 3601, Err(Refused::WrongTime)),
         (EXPIRES - 3600, Ok(())),
         (EXPIRES + 3600, Ok(())),
     ] {
