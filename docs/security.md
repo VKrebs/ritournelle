@@ -8,7 +8,7 @@ This page is for people who want to judge Ritournelle before they trust it. It s
 
 This is how it is meant to be once people can sign in:
 
-- **What your household writes is sealed on its members' devices.** The server keeps it and cannot read it. Someone who steals the server's disk cannot either, unless they also guess a member's password, or have an open invitation link or a recovery code, even an old one.
+- **What your household writes is sealed on its members' devices.** The server keeps it and cannot read it. Someone who steals the server's disk cannot either, unless they also guess a member's password, or have an open invitation link or a recovery code. An old one still opens copies made in its time.
 - **The server does know some things:** who has an account, how many members there are, who is a manager, and when something changes.
 - **You have to trust whoever runs the server, all the same.** The server also delivers the app. Whoever controls it could deliver a changed app that gives the keys away. If you run it yourself, that is you.
 - **Removing someone protects what is written afterwards.** What they could read before, they may have kept.
