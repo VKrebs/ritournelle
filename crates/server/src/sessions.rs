@@ -117,8 +117,8 @@ pub fn identify(
     }
 }
 
-/// Whether this server is new, or whether who asks is signed in. Whoever cannot be told
-/// that hears so: nobody is signed out by a database that fails.
+/// Whether this server is new, or whether who asks is signed in. If the database fails,
+/// the answer says so, and not that nobody is signed in.
 pub fn state(server: &Server, asked: &Asked) -> Result<Response, Refused> {
     let caller = (server.identify)(&server.storage, &asked.headers, asked.now)?;
     let state = match caller {
