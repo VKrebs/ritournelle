@@ -414,10 +414,8 @@ fn only_the_founder_sends_a_set_up_again() {
         storage.set_up(&sent, now())
     };
 
-    storage
-        .caller_of(&sends("ada").unwrap(), now())
-        .unwrap()
-        .unwrap();
+    let again = sends("ada", &founding).unwrap();
+    storage.caller_of(&again, now()).unwrap().unwrap();
 
     // Made anew by the founder, it is not the one that is stored.
     let anew = Submitted::found(id(A), id(ADA), ada().secret, &mut devices::rng());
