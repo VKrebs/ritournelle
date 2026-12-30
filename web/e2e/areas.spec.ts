@@ -63,7 +63,6 @@ test("each area says that it has nothing yet", async ({ page }) => {
     ["/calendar", "Nothing planned yet."],
     ["/history", "Nothing done yet."],
     ["/chores", "No chores yet."],
-    ["/household", "No members yet."],
   ] as const) {
     await page.goto(path);
     await expect(page.getByRole("main")).toContainText(words);
@@ -436,35 +435,68 @@ for (const viewport of [phone, computer]) {
   });
 }
 
+/** Everything that can be pressed or typed into, with its size. */
+const targets = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("a, button, input, select, textarea")]
+      // The switch of the display is in two places, of which a width shows one.
+      .filter((element) => element.checkVisibility())
+      // A radio button and its label are one target.
+      .map((element) =>
+        element.matches('[type="radio"]') ? (element.closest("label") ?? element) : element,
+      )
+      // A link inside a sentence has the height of its line.
+      .filter((element) => {
+        const sentence = element.closest("p")?.textContent?.trim();
+        return sentence === undefined || sentence === element.textContent?.trim();
+      })
+      .map((element) => {
+        const { width, height } = element.getBoundingClientRect();
+        return { text: element.textContent, width, height };
+      }),
+  );
+
+const smallTargets = async (page: Page) =>
+  (await targets(page)).filter(({ width, height }) => width < 44 || height < 44);
+
 for (const viewport of [phone, computer]) {
   test(`touch targets measure at least 44 by 44 pixels, ${viewport.width} px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     for (const path of paths) {
       await page.goto(path);
       await expect(heading(page)).toBeVisible();
-      const targets = await page.evaluate(() =>
-        [...document.querySelectorAll("a, button, input, select, textarea")]
-          // The switch of the display is in two places, of which a width shows one.
-          .filter((element) => element.checkVisibility())
-          // A radio button and its label are one target.
-          .map((element) =>
-            element.matches('[type="radio"]') ? (element.closest("label") ?? element) : element,
-          )
-          // A link inside a sentence has the height of its line.
-          .filter((element) => {
-            const sentence = element.closest("p")?.textContent?.trim();
-            return sentence === undefined || sentence === element.textContent?.trim();
-          })
-          .map((element) => {
-            const { width, height } = element.getBoundingClientRect();
-            return { text: element.textContent, width, height };
-          }),
-      );
-      expect(targets.length, path).toBeGreaterThanOrEqual(areas.length + 1);
-      expect(
-        targets.filter(({ width, height }) => width < 44 || height < 44),
-        path,
-      ).toEqual([]);
+      expect((await targets(page)).length, path).toBeGreaterThanOrEqual(areas.length + 1);
+      expect(await smallTargets(page), path).toEqual([]);
     }
   });
 }
+
+test.describe("signed out", () => {
+  test.use({ signedIn: false });
+
+  for (const [locale, width, textSize] of [
+    ["en-US", 320, "100%"],
+    ["fr-FR", 320, "100%"],
+    ["fr-FR", 360, "200%"],
+  ] as const) {
+    test.describe(`in ${locale}`, () => {
+      test.use({ locale });
+
+      test(`nothing is cut off or too small, ${width} px, text at ${textSize}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 640 });
+        for (const path of ["/", "/about", "/server-knows"]) {
+          await page.goto(path);
+          await expect(heading(page)).toBeVisible();
+          await page.evaluate(async (size) => {
+            document.documentElement.style.fontSize = size;
+            await document.fonts.ready;
+          }, textSize);
+          expect(await faults(page), path).toEqual([]);
+          expect(await smallTargets(page), path).toEqual([]);
+        }
+      });
+    });
+  }
+});

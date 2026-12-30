@@ -311,7 +311,7 @@ export const newStranger = (browser: Browser) =>
 
 /**
  * `newServer` has no household. `server` has a copy of the one that was founded for this run, and
- * `context` and `page` are of a browser that is signed in there: `page.goto(server.url)`.
+ * `context` and `page` are of a browser that is signed in there: `page.goto("/")`.
  * `stranger` is a browser that was never there.
  */
 export const test = base.extend<{
@@ -334,5 +334,6 @@ export const test = base.extend<{
     await use(context);
     await context.close();
   },
+  baseURL: ({ server }, use) => use(server.url),
   storageState: async ({ server }, use) => use(signedInAt(server.url)),
 });

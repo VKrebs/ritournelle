@@ -10,7 +10,9 @@ const html = (page: Page) => page.locator("html");
 const language = (page: Page) => page.getByRole("group", { name: /^(Language|Langue)$/ });
 const spoken = (page: Page, name: string) => language(page).getByRole("radio", { name });
 const country = (page: Page) => page.getByRole("combobox", { name: /^(Country|Pays)$/ });
-const example = (page: Page) => page.getByRole("main").getByRole("status");
+/** "Dates and numbers", the section around the list of countries. */
+const section = (page: Page) => page.locator("section", { has: country(page) });
+const example = (page: Page) => section(page).getByRole("status");
 const area = (page: Page, name: string) =>
   page.getByRole("navigation").getByRole("link", { name, exact: true });
 /** The countries of the list, without the first choice, which is none. */

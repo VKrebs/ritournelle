@@ -1,0 +1,30 @@
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: var(--form);
+}
+
+/* What whoever was signed in should know, before the fields. */
+.why:not(:empty) {
+  padding-block-end: var(--space-3);
+}
+
+.answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* A line to tap, as high as a control, with the browser's own mark. */
+.forgot {
+  width: fit-content;
+  min-height: var(--touch);
+  padding-block: calc((var(--touch) - var(--line-room)) / 2);
+  cursor: pointer;
+}
+
+.invitation {
+  color: var(--ink-soft);
+}

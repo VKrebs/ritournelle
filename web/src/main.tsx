@@ -6,6 +6,7 @@ import { App } from "./App";
 import { keeper } from "./keeper";
 import { startLanguage } from "./language";
 import { startOffline } from "./offline";
+import { startSession } from "./session";
 
 const root = document.getElementById("root");
 if (root === null) {
@@ -20,6 +21,7 @@ async function start(root: HTMLElement): Promise<void> {
       <App />
     </StrictMode>,
   );
+  startSession();
   // After the drawing, which needs none of this. But at once, so that a tab left open on an
   // earlier build has all of it when a newer one takes over.
   await keeper.start();

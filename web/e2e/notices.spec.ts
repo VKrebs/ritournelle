@@ -1,35 +1,38 @@
 // The two notices: the warning about an address without HTTPS, and how to install on an iPhone.
 import AxeBuilder from "@axe-core/playwright";
-import { type Browser, type BrowserContext, chromium, expect, type Page } from "@playwright/test";
+import {
+  type Browser,
+  type BrowserContext,
+  chromium,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { test as base } from "./signed-in.ts";
 import { choicesKept } from "./storage.ts";
 
 const words = {
   "en-US": {
     warning:
-      "This address is not protected by HTTPS. Passkeys, notifications and offline use will not work. The person who runs this server can turn HTTPS on.",
+      "This address is not protected by HTTPS: what is sent could be read on the way. So nobody can sign in here, and passkeys, notifications and offline use do not work either. The person who runs this server can turn HTTPS on.",
     hint: 'Keep Ritournelle at hand: open the Share menu, then choose "Add to Home Screen".',
     close: "Close",
     warningName: "Warning",
     hintName: "Installation",
-    calendar: "Calendar",
-    today: "Today",
+    knows: "What this server knows",
   },
   "fr-FR": {
     warning:
-      "Cette adresse n’est pas protégée par HTTPS. Les clés d’accès, les notifications et l’utilisation hors ligne ne fonctionneront pas. La personne qui gère ce serveur peut activer HTTPS.",
+      "Cette adresse n’est pas protégée par HTTPS : ce qui est envoyé pourrait être lu en chemin. Personne ne peut donc se connecter ici, et les clés d’accès, les notifications et l’utilisation hors ligne ne fonctionnent pas non plus. La personne qui gère ce serveur peut activer HTTPS.",
     hint: "Gardez Ritournelle à portée de main : ouvrez le menu Partager, puis choisissez « Sur l’écran d’accueil ».",
     close: "Fermer",
     warningName: "Avertissement",
     hintName: "Installation",
-    calendar: "Calendrier",
-    today: "Aujourd’hui",
+    knows: "Ce que sait ce serveur",
   },
 } as const;
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
-const link = (page: Page, name: string) =>
-  page.getByRole("navigation").getByRole("link", { name, exact: true });
 
 /**
  * Makes the browser say what Apple's says: whether the app was opened from the Home Screen, and how
@@ -78,17 +81,14 @@ const test = base.extend<{ insecure: Insecure }, { insecureBrowser: Browser }>({
   },
 });
 
-/** The notice lies between the header and the screen, and the navigation is clear of it. */
-async function expectInTheFlow(page: Page, name: string) {
+/** The notice lies between the header and the screen, and what is at the end is clear of it. */
+async function expectInTheFlow(page: Page, name: string, end: Locator) {
   const boxes = await Promise.all(
-    [
-      page.getByRole("banner"),
-      page.getByRole("region", { name }),
-      heading(page),
-      page.getByRole("navigation"),
-    ].map((part) => part.boundingBox()),
+    [page.getByRole("banner"), page.getByRole("region", { name }), heading(page), end].map((part) =>
+      part.boundingBox(),
+    ),
   );
-  const [header, notice, title, navigation] = boxes.map((box) => {
+  const [header, notice, title, last] = boxes.map((box) => {
     if (box === null) {
       throw new Error("A part of the page is not shown.");
     }
@@ -101,7 +101,7 @@ async function expectInTheFlow(page: Page, name: string) {
   ];
   expect(notice.top).toBeGreaterThanOrEqual(header.bottom);
   expect(notice.bottom).toBeLessThanOrEqual(title.top);
-  expect(notice.bottom).toBeLessThanOrEqual(navigation.top);
+  expect(notice.bottom).toBeLessThanOrEqual(last.top);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 }
 
@@ -112,25 +112,38 @@ async function expectTarget(page: Page, close: string) {
   expect(box?.height).toBeGreaterThanOrEqual(44);
 }
 
-test("the app warns when it is reached without HTTPS", async ({ insecure }) => {
+test("without HTTPS the screen says why nobody can sign in, and asks for nothing", async ({
+  insecure,
+}) => {
+  const page = await insecure();
+  await page.goto("/calendar");
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
+  await expect(heading(page)).toHaveText("Welcome back");
+  // Once, in the screen itself.
+  await expect(page.getByText(words["en-US"].warning)).toHaveCount(1);
+  await expect(page.getByRole("main")).toContainText(words["en-US"].warning);
+  await expect(page.locator("input")).toHaveCount(0);
+});
+
+test("the pages that need no account warn without HTTPS", async ({ insecure }) => {
   const page = await insecure();
   const words_ = words["en-US"];
-  await page.goto("/");
-  expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
+  await page.goto("/about");
   const warning = page.getByRole("region", { name: words_.warningName });
   await expect(warning).toContainText(words_.warning);
-  // It stays on every screen until it is closed.
-  await link(page, words_.calendar).click();
+  // It stays on every such page until it is closed.
+  await page.getByRole("main").getByRole("link", { name: words_.knows }).click();
+  await expect(heading(page)).toHaveText(words_.knows);
   await expect(warning).toContainText(words_.warning);
 
   await warning.getByRole("button", { name: words_.close }).click();
   await expect(warning).toHaveCount(0);
   await expect(heading(page)).toBeFocused();
-  await link(page, words_.today).click();
-  await expect(heading(page)).toHaveText(words_.today);
-  await expect(warning).toHaveCount(0);
+  await page.goBack();
+  await expect(heading(page)).toHaveText("About");
   // Closing it is kept nowhere.
-  expect(await page.evaluate(() => ({ ...localStorage, ...sessionStorage }))).toEqual({});
+  expect(await page.evaluate(() => ({ ...sessionStorage }))).toEqual({});
+  expect(Object.keys(await choicesKept(page))).toEqual(["ritournelle.source"]);
 
   await page.reload();
   await expect(warning).toContainText(words_.warning);
@@ -139,7 +152,7 @@ test("the app warns when it is reached without HTTPS", async ({ insecure }) => {
 test("without HTTPS, an iPhone shows the warning alone", async ({ insecure }) => {
   const page = await insecure();
   await appleSays(page, false);
-  await page.goto("/");
+  await page.goto("/about");
   await expect(page.getByText(words["en-US"].warning)).toBeVisible();
   await expect(page.getByText(words["en-US"].hint)).toHaveCount(0);
   // Not even once the warning is gone: an app installed from here would not work offline.
@@ -213,7 +226,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`the warning has no accessibility fault, ${colorScheme}`, async ({ insecure }) => {
     const page = await insecure();
     await page.emulateMedia({ colorScheme });
-    await page.goto("/");
+    await page.goto("/about");
     await expect(page.getByText(words["en-US"].warning)).toBeVisible();
     const { violations } = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
@@ -226,13 +239,11 @@ for (const colorScheme of ["light", "dark"] as const) {
 for (const locale of ["en-US", "fr-FR"] as const) {
   const { warning, hint, warningName, hintName, close } = words[locale];
 
-  test(`the warning covers neither the screen nor the navigation, ${locale}`, async ({
-    insecure,
-  }) => {
+  test(`the warning covers nothing of the screen, ${locale}`, async ({ insecure }) => {
     const page = await insecure(locale);
-    await page.goto("/");
+    await page.goto("/about");
     await expect(page.getByRole("region", { name: warningName })).toContainText(warning);
-    await expectInTheFlow(page, warningName);
+    await expectInTheFlow(page, warningName, page.locator("svg").last());
     await expectTarget(page, close);
   });
 
@@ -243,7 +254,7 @@ for (const locale of ["en-US", "fr-FR"] as const) {
       await appleSays(page, false);
       await page.goto("/");
       await expect(page.getByRole("region", { name: hintName })).toContainText(hint);
-      await expectInTheFlow(page, hintName);
+      await expectInTheFlow(page, hintName, page.getByRole("navigation"));
       await expectTarget(page, close);
     });
   });

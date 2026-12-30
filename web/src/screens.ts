@@ -24,5 +24,6 @@ export const screens: readonly {
   path: string;
   title: TextName;
   area?: boolean;
+  open?: boolean;
   Screen: () => ReactNode;
 }[] = screenList.map((screen) => ({ ...screen, Screen: components[screen.path] }));

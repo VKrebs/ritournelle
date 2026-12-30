@@ -176,19 +176,21 @@ test("the app opens when the server cannot be reached", async ({ page, build }) 
   await visit(page, build.url);
   await build.stop();
   const failed: string[] = [];
-  // The worker's own tries to reach the server are expected to fail, and About asks it for the
-  // address of the source.
+  // The worker's own tries to reach the server are expected to fail, and so are the questions to
+  // the server itself: for the household, and for the address of the source.
   page.on("requestfailed", (request) => {
     // The next page gives up what the one before was still loading.
     const givenUp = request.failure()?.errorText === "net::ERR_ABORTED";
-    if (!givenUp && request.serviceWorker() === null && !request.url().endsWith("/api/about")) {
+    if (!givenUp && request.serviceWorker() === null && !request.url().includes("/api/")) {
       failed.push(request.url());
     }
   });
   for (const { path } of [...screenList, { path: "/?x=1" }, { path: "/nowhere" }]) {
     await page.goto(build.url + path);
     await expect(heading(page)).toBeVisible();
+    await expect(page.getByRole("navigation")).toBeVisible();
   }
+  await expect(page.getByText("Your household could not be opened.")).toBeVisible();
   await page.goto(`${build.url}/about`);
   await expect(page.getByTestId("core-version")).toHaveText(/^Version \d/);
   await page.evaluate(() => document.fonts.ready);

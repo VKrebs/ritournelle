@@ -56,12 +56,13 @@ test("only the file of the chosen language is asked for, and nothing about the c
   // The example below shows the day.
   await page.clock.setFixedTime(new Date("2026-12-28T09:00:00"));
   await open(page, "/household");
+  await expect(page.getByRole("main")).toContainText("Rue des Lilas");
   // The French texts have a file of their own, named after them.
   const french = () => asked.filter((path) => /\/fr-[^/]*\.js$/.test(path));
   expect(french()).toEqual([]);
   const before = asked.length;
   await page.getByRole("combobox", { name: "Country" }).selectOption("FR");
-  await expect(page.getByRole("main").getByRole("status")).toContainText("28/12/");
+  await expect(page.getByText(/Weeks start on/)).toContainText("28/12/");
   expect(asked.slice(before)).toEqual([]);
   await page.getByRole("radio", { name: "Français" }).check();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Foyer");

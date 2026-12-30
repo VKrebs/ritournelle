@@ -279,8 +279,8 @@ const areaNames = ["Today", "Calendar", "History", "Chores", "Household"];
 const theSwitch = toWhiteboard;
 
 for (const [device, width, order, inBanner] of [
-  ["phone", 360, ["Ritournelle", theSwitch, ...areaNames, "Same as device"], 1],
-  ["computer", 1280, ["Ritournelle", ...areaNames, theSwitch, "Same as device"], 0],
+  ["phone", 360, ["Ritournelle", theSwitch, ...areaNames, "Sign out"], 1],
+  ["computer", 1280, ["Ritournelle", ...areaNames, theSwitch, "Sign out"], 0],
 ] as const) {
   test(`on a ${device} there is one switch, and Tab reaches it where it is seen`, async ({
     page,

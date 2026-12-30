@@ -25,6 +25,14 @@
   cursor: pointer;
 }
 
+/* Without a box around it. */
+.quiet {
+  composes: field;
+  padding-inline-end: calc(var(--arrow) + var(--space-3));
+  border-color: transparent;
+  color: var(--ink-soft);
+}
+
 .arrow {
   position: absolute;
   inset-block: 0;

@@ -20,14 +20,14 @@ const pages = {
       [
         "What it can read",
         [
-          "The network address, browser and language of each device, and what it asks for, while the server answers it. It writes down nothing that says who asked.",
-          "When it was set up.",
+          "The network address, browser and language of each device, and what it asks for, while the server answers it. Its log says nothing of who asked.",
+          "When it was set up, each user name, how many members the household has and who manages it, and which kinds of device are signed in, with the day of their last use.",
         ],
       ],
       [
         "What it cannot read",
         [
-          "Anything about your household. This version has no accounts, and nothing you enter leaves this device.",
+          "The names of your household and its members, its settings, and your password. Names and settings are sealed on your device before they are sent, and the password never leaves it.",
           "Your choices of appearance, dates and numbers, which stay on this device.",
         ],
       ],
@@ -47,14 +47,14 @@ const pages = {
       [
         "Ce qu’il peut lire",
         [
-          "L’adresse réseau, le navigateur et la langue de chaque appareil, et ce qu’il demande, pendant que le serveur lui répond. Il ne note rien qui permette de savoir qui a demandé.",
-          "Le moment de son installation.",
+          "L’adresse réseau, le navigateur et la langue de chaque appareil, et ce qu’il demande, pendant que le serveur lui répond. Son journal ne dit rien de qui a demandé.",
+          "Le moment de son installation, chaque nom d’utilisateur, combien de membres compte le foyer et qui le gère, et quels types d’appareils sont connectés, avec le jour de leur dernière utilisation.",
         ],
       ],
       [
         "Ce qu’il ne peut pas lire",
         [
-          "Quoi que ce soit sur votre foyer. Cette version n’a pas de comptes, et rien de ce que vous saisissez ne quitte cet appareil.",
+          "Le nom de votre foyer et de ses membres, ses réglages, et votre mot de passe. Les noms et les réglages sont scellés sur votre appareil avant l’envoi, et le mot de passe ne le quitte jamais.",
           "Vos choix d’apparence, de dates et de nombres, qui restent sur cet appareil.",
         ],
       ],

@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { answerInstead } from "./fake-keeper.ts";
 import { test } from "./signed-in.ts";
 
 // The clocks change there on 29 March and 25 October 2026, and its day starts before the one in UTC.
@@ -43,7 +44,7 @@ test.describe("in the United States", () => {
 });
 
 test("the date changes at midnight, also when the clocks change", async ({ page }) => {
-  const example = page.getByRole("main").getByRole("status");
+  const example = page.getByText(/Weeks start on/);
   await openAt(page, "2026-03-28T23:59:00+01:00", "/household");
   await expectDay(page, "Saturday 28 March", "2026-03-28");
 
@@ -104,7 +105,11 @@ test.describe("on a journey", () => {
   // The test sets the zone itself, which it can do only where Playwright did not.
   test.use({ timezoneId: undefined });
 
-  test("the date follows the zone, also to one that is a whole day away", async ({ page }) => {
+  test("until the household is open, the date follows the device, also a whole day away", async ({
+    page,
+  }) => {
+    // Then it is that of the household: `sign-in.spec.ts`.
+    await answerInstead(page, { state: "signedIn" });
     const session = await page.context().newCDPSession(page);
     const travel = async (timezoneId: string) => {
       await session.send("Emulation.setTimezoneOverride", { timezoneId });
@@ -114,7 +119,7 @@ test.describe("on a journey", () => {
     await travel("Pacific/Kiritimati");
     await expectDay(page, "Tuesday 29 December", "2026-12-29");
     // The example's time is not a moment of the zone left behind: in the text and in the list.
-    await expect(page.getByRole("main").getByRole("status")).toContainText("14:30");
+    await expect(page.getByText(/Weeks start on/)).toContainText("14:30");
     await expect(page.getByRole("main").locator("details")).toContainText(
       "14:30 (same as country)",
     );

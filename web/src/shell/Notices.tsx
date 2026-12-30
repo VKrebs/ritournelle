@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { keep, kept } from "../device";
 import { useText } from "../language";
+import { Button } from "../parts/Button";
 import { Notice } from "../parts/Notice";
+import { Offer } from "../parts/Offer";
 import { focusHeading } from "../parts/Page";
 import { productName } from "../product";
 import styles from "./Notices.module.css";
@@ -20,21 +22,29 @@ function notInstalled(): boolean {
   return standalone === false && navigator.maxTouchPoints > 1;
 }
 
-export function Notices() {
+/** `onWayIn`: the screen itself says there that the address is not protected, and nothing else. */
+export function Notices({ onWayIn = false }: { onWayIn?: boolean }) {
   const text = useText();
   const secure = window.isSecureContext;
   // Not kept, so the warning returns at the next opening.
   const [warned, setWarned] = useState(false);
   const [hinted, setHinted] = useState(() => kept(hint) !== null);
-  const warning = !secure && !warned;
+  const warning = !secure && !warned && !onWayIn;
   // Without HTTPS, an installed app would not work offline, so there is no advice to install it.
   const advice = secure && notInstalled() && !hinted;
 
-  // The button that had the focus is gone with its notice.
-  function close(remember: () => void) {
-    remember();
-    focusHeading();
-  }
+  const closing = (remember: () => void) => (
+    <Button
+      variant="outline"
+      onClick={() => {
+        remember();
+        // The button that had the focus is gone with its notice.
+        focusHeading();
+      }}
+    >
+      {text("notice.close")}
+    </Button>
+  );
 
   if (!warning && !advice) {
     return null;
@@ -42,21 +52,22 @@ export function Notices() {
   return (
     <div className={styles.notices}>
       {warning && (
-        <Notice name={text("notice.warning")} onClose={() => close(() => setWarned(true))}>
-          {text("notice.insecure")}
+        <Notice name={text("notice.warning")}>
+          <Offer button={closing(() => setWarned(true))}>
+            <p>{text("notice.insecure")}</p>
+          </Offer>
         </Notice>
       )}
       {advice && (
-        <Notice
-          name={text("notice.installation")}
-          onClose={() =>
-            close(() => {
+        <Notice name={text("notice.installation")}>
+          <Offer
+            button={closing(() => {
               keep(hint, "closed");
               setHinted(true);
-            })
-          }
-        >
-          {text("notice.iphone", { name: productName })}
+            })}
+          >
+            <p>{text("notice.iphone", { name: productName })}</p>
+          </Offer>
         </Notice>
       )}
     </div>

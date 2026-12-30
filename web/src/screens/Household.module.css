@@ -1,3 +1,11 @@
+/* The household and the way out. Narrow, so that a button is near its sentence. */
+.home {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: var(--form);
+}
+
 .pages {
   display: flex;
   flex-wrap: wrap;

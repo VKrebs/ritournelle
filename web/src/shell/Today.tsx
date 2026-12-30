@@ -1,6 +1,7 @@
-import { type Day, useDay } from "../day";
+import type { Day } from "../day";
 import { useFormats, useText } from "../language";
 import { capitalised } from "../names";
+import { useToday } from "../session";
 import styles from "./Today.module.css";
 
 /** The day as `datetime` takes it. */
@@ -9,11 +10,11 @@ function isoDay({ year, month, day }: Day): string {
   return `${year}-${twoDigits(month)}-${twoDigits(day)}`;
 }
 
-/** Which day it is today. */
+/** Which day it is today for the household. */
 export function Today() {
   const text = useText();
   const { language } = useFormats();
-  const today = useDay();
+  const today = useToday();
   return (
     <time className={styles.today} dateTime={isoDay(today)}>
       {capitalised(text("header.today", { today }), language)}

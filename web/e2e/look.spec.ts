@@ -94,17 +94,24 @@ async function open(page: Page, path: string) {
   });
 }
 
+/** What someone sees who is not signed in: the sign-in screen, and one of the open pages. */
+const signedOut = ["/", "/about"].map((path) => ({ path, signedIn: false }));
+
 // Every screen, and what an address without one shows. Each is opened once in a language; the display
 // and the width change in place, which is much faster.
-for (const path of [...screenList.map((screen) => screen.path), "/nowhere"]) {
+for (const { path, signedIn } of [
+  ...[...screenList.map(({ path }) => path), "/nowhere"].map((path) => ({ path, signedIn: true })),
+  ...signedOut,
+]) {
+  const who = signedIn ? "" : ", signed out";
   for (const [locale, language] of [
     ["en-US", "en"],
     ["fr-FR", "fr"],
   ] as const) {
     test.describe(`in ${locale}`, () => {
-      test.use({ locale });
+      test.use({ locale, signedIn });
 
-      test(`the look of ${path}, ${language}`, async ({ page, baseURL }) => {
+      test(`the look of ${path}${who}, ${language}`, async ({ page, baseURL }) => {
         const fontHosts: string[] = [];
         page.on("request", (request) => {
           if (request.resourceType() === "font") {
@@ -112,6 +119,9 @@ for (const path of [...screenList.map((screen) => screen.path), "/nowhere"]) {
           }
         });
         await open(page, path);
+        if (path === "/household") {
+          await expect(page.locator("[data-member]")).toHaveText(["Léa"]);
+        }
         for (const width of [360, 1280]) {
           await page.setViewportSize({ width, height: 800 });
           for (const display of displays) {

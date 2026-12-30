@@ -44,7 +44,9 @@ test("the browser can format every locale of the table of countries", async ({ p
   expect(unknown).toEqual([]);
 });
 
-const example = (page: Page) => page.getByRole("main").getByRole("status");
+/** "Dates and numbers", the section around the list of countries. */
+const section = (page: Page) => page.locator("section", { has: country(page) });
+const example = (page: Page) => section(page).getByRole("status");
 const country = (page: Page) => page.getByRole("combobox", { name: /^(Country|Pays)$/ });
 const part = (page: Page) => page.locator("details");
 const summary = (page: Page) => page.locator("summary");
