@@ -29,14 +29,12 @@ export function Household() {
   const [display, setDisplay] = useDisplay();
   return (
     <Page title="household.title">
-      <div className={styles.home}>
+      <div className={styles.narrow}>
         {household === null ? (
           opening && <Waiting>{text("household.opening")}</Waiting>
         ) : (
           <Members household={household} />
         )}
-        {/* If the household did not open, the notice above has it already. */}
-        {failure === null && <SignOut />}
       </div>
       <Choices
         legend={text("household.language")}
@@ -60,6 +58,12 @@ export function Household() {
         value={display}
         onChange={setDisplay}
       />
+      {/* If the household did not open, the notice above has it already. */}
+      {failure === null && (
+        <div className={styles.narrow}>
+          <SignOut />
+        </div>
+      )}
       {/* The pages about the app itself, which is why they are not in the navigation. */}
       <div className={styles.pages}>
         <StandaloneLink to="/about">{text("about.title")}</StandaloneLink>

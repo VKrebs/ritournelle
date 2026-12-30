@@ -6,6 +6,7 @@ import { StandaloneLink } from "../parts/StandaloneLink";
 import { Waiting } from "../parts/Waiting";
 import { productName } from "../product";
 import { screens } from "../screens";
+import { KeysLeft } from "../screens/KeysLeft";
 import { NewServer } from "../screens/NewServer";
 import { NotReached } from "../screens/NotReached";
 import { SignIn } from "../screens/SignIn";
@@ -89,7 +90,8 @@ function WayIn({ session }: { session: Before }) {
   const text = useText();
   // Without HTTPS nobody can sign in, whatever the server says: so nothing is awaited.
   const shown = window.isSecureContext ? session : { at: "signedOut" as const, why: null };
-  const title = tabTitles[shown.at];
+  const keysLeft = shown.at === "signedOut" && shown.why === "not_deleted";
+  const title = keysLeft ? "signOut.keysLeft" : tabTitles[shown.at];
   useTabTitle(title && text(title));
   return (
     <>
@@ -101,7 +103,7 @@ function WayIn({ session }: { session: Before }) {
       )}
       {shown.at === "unknown" && <NotReached failure={shown.failure} trying={shown.again} />}
       {shown.at === "new" && <NewServer />}
-      {shown.at === "signedOut" && <SignIn why={shown.why} />}
+      {shown.at === "signedOut" && (keysLeft ? <KeysLeft /> : <SignIn why={shown.why} />)}
       {/* The pages about the app itself, which everyone may read before they sign in. */}
       <div className={styles.pages}>
         <StandaloneLink to="/about">{text("about.title")}</StandaloneLink>

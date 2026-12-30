@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useRef } from "react";
 import type { Text } from "../language";
 import { Button } from "./Button";
 import styles from "./Form.module.css";
+import { useDoing } from "./Waiting";
 
 type Props = {
   /** The fields. */
@@ -25,6 +26,7 @@ type Props = {
 export function Form(props: Props) {
   const { children, action, onSubmit, doing, message, pause = null, asking = false, help } = props;
   const button = useRef<HTMLButtonElement>(null);
+  const said = useDoing(doing);
   const busy = doing !== null || pause !== null || asking;
 
   function submit(event: FormEvent) {
@@ -46,7 +48,7 @@ export function Form(props: Props) {
         {action}
       </Button>
       <div className={styles.message}>
-        <p role="status">{doing ?? message}</p>
+        <p role="status">{said ?? message}</p>
         {pause !== null && <p>{pause}</p>}
         {help}
       </div>

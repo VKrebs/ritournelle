@@ -3,6 +3,7 @@ import { type BrowserContext, expect, type Page } from "@playwright/test";
 import type { Household } from "../src/keeper/messages.ts";
 import { type Answers, answerInstead } from "./fake-keeper.ts";
 import { type Asked, answerWith, lilas, newStranger, type Server, test } from "./households.ts";
+import { addMember } from "./keeper-tools.ts";
 
 const phone = { width: 390, height: 844 };
 const computer = { width: 1280, height: 800 };
@@ -389,7 +390,7 @@ const fakes = (page: Page, answers: Answers) =>
   answerInstead(page, { state: "signedIn", open: home, ...answers });
 
 for (const [failure, words, button] of [
-  ["other_household", "Either a backup was restored, or someone has tampered", "Try again"],
+  ["other_household", "Either the server was set up anew, or someone has tampered", "Try again"],
   ["out_of_step", "you are then asked whether to go on with the older state", "Try again"],
   ["too_new", "A newer version of the app wrote this.", "Load the page again"],
   ["not_loaded", "A part of the app did not load.", "Load the page again"],
@@ -557,12 +558,173 @@ test("signing out without the server says what is left of it", async ({ page, se
   await expect(heading(page)).toHaveText("Household");
 });
 
-test("a browser that does not delete the keys is no secret", async ({ page }) => {
-  await fakes(page, { signOut: { failure: "not_deleted" } });
+/** Runs this in the worker of the app before anything of its own, until it is given up. */
+async function changeWorker(page: Page, code: string) {
+  const file = "**/assets/worker-*.js";
+  await page.route(file, async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, body: `${code}\n${await answer.text()}` });
+  });
+  return () => page.unroute(file);
+}
+
+test("a browser that does not delete the keys says so, and asks for no password", async ({
+  page,
+}) => {
+  const giveUp = await changeWorker(
+    page,
+    "IDBObjectStore.prototype.delete = () => { throw new DOMException('Refused.'); };",
+  );
   await page.goto("/household");
+  await expect(page.getByRole("main")).toContainText("Rue des Lilas");
   await page.getByRole("button", { name: "Sign out" }).click();
+  const expectLeft = async () => {
+    await expect(heading(page)).toHaveText("Something is left on this device");
+    await expect(page.getByRole("main")).toContainText("the browser did not delete");
+    // Nobody can sign in here before.
+    await expect(page.locator("form")).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText("Rue des Lilas");
+  };
+  await expectLeft();
+  await expect(page).toHaveTitle("Something is left on this device – Ritournelle");
+  // The keeper says that someone is signed in, which leads nowhere.
+  await lookAgain(page);
+  await page.waitForTimeout(300);
+  await expectLeft();
+  const again = page.getByRole("button", { name: "Load the page again" });
+  await again.click();
+  await expectLeft();
+  // Once the browser does it, everything is as after any sign-out.
+  await giveUp();
+  await again.click();
+  await expect(page.locator("form")).toBeVisible();
+  expect(await leftBehind(page)).toMatchObject({ member: null });
+});
+
+test("with a storage that cannot be read, signing out is the way on, in every tab", async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage();
+  for (const tab of [page, other]) {
+    await changeWorker(
+      tab,
+      "IDBObjectStore.prototype.get = () => { throw new DOMException('Refused.'); };",
+    );
+    await tab.goto("/");
+    await expect(problem(tab)).toContainText("Something went wrong here.");
+  }
+  await problem(page).getByRole("button", { name: "Sign out" }).click();
+  for (const tab of [page, other]) {
+    await expect(heading(tab)).toHaveText("Welcome back");
+  }
+  // It stays so, though the keeper cannot tell that nobody is signed in.
+  await page.waitForTimeout(500);
+  for (const tab of [page, other]) {
+    await lookAgain(tab);
+    await expect(tab.locator("form")).toBeVisible();
+    await expect(tab.getByRole("navigation")).toHaveCount(0);
+  }
+});
+
+test("whoever signs out while the household opens is not told that it was ended", async ({
+  page,
+  server,
+}) => {
+  const { open, release } = gate();
+  server.put(async (asked, forward) => {
+    const answer = await forward();
+    await (asksHousehold(asked) && open);
+    return answer;
+  });
+  await page.goto("/household");
+  await expect.poll(() => server.asked.filter(asksHousehold)).toHaveLength(1);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  // The keeper waits a few seconds for what is under way.
+  await expect(heading(page)).toHaveText("Welcome back", { timeout: 10_000 });
+  release();
+  await page.waitForTimeout(500);
   await expect(heading(page)).toHaveText("Welcome back");
-  await expect(page.getByRole("main")).toContainText("the browser did not delete");
+  await expect(page.getByText("This device is not signed in any more.")).toHaveCount(0);
+});
+
+test("a backup that was restored is a question at the next sign-in", async ({ page, server }) => {
+  await page.goto("/household");
+  await expect(page.locator("[data-member]")).toHaveText(["Léa"]);
+  await addMember(page, "Hugo");
+  await page.reload();
+  await expect(page.locator("[data-member]")).toHaveText(["Léa", "Hugo"]);
+  await server.goBack();
+  await page.reload();
+  await expect(problem(page)).toContainText("The server has an older state of your household");
+  await problem(page).getByRole("button", { name: "Sign out" }).click();
+
+  await fillIn(page, lilas.userName, lilas.password);
+  await submit(page).click();
+  await expect(said(page)).toContainText(older);
+  // The question comes back until it is answered with yes.
+  await page.getByRole("button", { name: "Not now" }).click();
+  await password(page).fill(lilas.password);
+  await submit(page).click();
+  await page.getByRole("button", { name: "Go on with the older state" }).click();
+  await expect(page.locator("[data-member]")).toHaveText(["Léa"]);
+  await expect(problem(page)).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("[data-member]")).toHaveText(["Léa"]);
+  await expect(problem(page)).toHaveCount(0);
+});
+
+const long = "This takes longer than usual. If this app is open in other tabs, close them.";
+
+for (const [where, answers, path, brief] of [
+  ["before anyone knows who is here", {}, "/", "Waiting for the server…"],
+  ["while the household opens", { state: "signedIn" }, "/household", "Opening your household…"],
+  [
+    "while someone signs in",
+    { state: "signedOut" },
+    "/",
+    "Signing in… This can take a few seconds.",
+  ],
+] as const) {
+  test(`a long wait says what may be in the way, ${where}`, async ({ server, stranger }) => {
+    const page = await stranger.newPage();
+    await page.clock.install();
+    await answerInstead(page, answers);
+    await page.goto(server.url + path);
+    if ("state" in answers && answers.state === "signedOut") {
+      await fillIn(page, "léa", "sesame");
+      await submit(page).click();
+    }
+    await page.clock.runFor(1_000);
+    await expect(page.getByText(brief)).toBeVisible();
+    await page.clock.runFor(7_000);
+    await expect(page.getByText(long)).toHaveCount(0);
+    await page.clock.runFor(4_000);
+    await expect(page.getByRole("status").getByText(long)).toBeVisible();
+  });
+}
+
+test("another tab that does not answer is named", async ({ server, stranger }) => {
+  const page = await stranger.newPage();
+  await answerInstead(page, { state: { failure: "other_tab" } });
+  await page.goto(server.url);
+  await expect(page.getByRole("main")).toContainText("Another tab of this app does not answer.");
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+test("the way out stands at the end of Household", async ({ page }) => {
+  await page.goto("/household");
+  await expect(page.getByRole("main")).toContainText("Rue des Lilas");
+  const parts = page.getByRole("main").locator("h2, button, a");
+  await expect(parts).toHaveText([
+    "Rue des Lilas",
+    "Language",
+    "Dates and numbers",
+    "Appearance",
+    "Sign out",
+    "About",
+    "What this server knows",
+  ]);
 });
 
 test("a sign-out that did not happen is told beside its button", async ({ page }) => {

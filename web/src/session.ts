@@ -38,33 +38,53 @@ function show(next: Session): void {
   }
 }
 
-/** Nobody is signed in here any more. A reason that is on the screen already stays. */
+/** How often this tab learnt that nobody is signed in: what was asked before then is outdated. */
+let departures = 0;
+/** Whether the person asked for it here, so that it needs no explanation. */
+let leaving = false;
+
+/**
+ * Nobody is signed in here any more. A reason that is on the screen already stays, unless it is
+ * that the keys are still there: nothing else matters then.
+ */
 function showSignedOut(why: Failure | null): void {
-  if (session.at !== "signedOut" || (session.why === null && why !== null)) {
+  departures += 1;
+  if (
+    session.at !== "signedOut" ||
+    why === "not_deleted" ||
+    (session.why === null && why !== null)
+  ) {
     show({ at: "signedOut", why });
   }
 }
 
-/**
- * Asks who is here, and opens their household. The keeper does one step after the other, so the
- * last answer is the newest, also if this is asked twice.
- */
+/** Whether the keys could not be deleted. Only a page that is loaded again can do more. */
+const keysAreLeft = () => session.at === "signedOut" && session.why === "not_deleted";
+
+/** Asks who is here, and opens their household. */
 async function look(): Promise<void> {
+  if (keysAreLeft()) {
+    return;
+  }
   if (session.at === "unknown") {
     show({ ...session, again: true });
   }
+  const before = departures;
   try {
     const state = await keeper.state();
-    if (state === "signedIn") {
-      await open();
-    } else if (state === "signedOut") {
+    if (state === "signedOut") {
       showSignedOut(null);
+    } else if (before !== departures) {
+      // Someone signed out meanwhile. If another one signs in, a word of it comes.
+      return;
+    } else if (state === "signedIn") {
+      await open();
     } else {
       show({ at: "new" });
     }
   } catch (error) {
     const failure = failureOf(error);
-    if (session.at === "signedIn" && failure !== "unreachable") {
+    if (session.at === "signedIn" && failure !== "unreachable" && failure !== "other_tab") {
       // The keeper itself does not run. The areas do.
       show({ ...session, opening: false, failure });
     } else if (session.at !== "signedOut") {
@@ -76,17 +96,18 @@ async function look(): Promise<void> {
 
 async function open(): Promise<void> {
   show(session.at === "signedIn" ? { ...session, opening: true } : nothingYet);
+  const before = departures;
   try {
     const household = await keeper.open();
-    // Another tab may have signed out meanwhile.
-    if (session.at === "signedIn") {
+    if (before === departures) {
+      leaving = false;
       show({ at: "signedIn", household, opening: false, failure: null });
     }
   } catch (error) {
     const failure = failureOf(error);
-    if (failure === "signed_out") {
-      showSignedOut(failure);
-    } else if (session.at === "signedIn") {
+    if (failure === "signed_out" || failure === "not_deleted") {
+      showSignedOut(leaving && failure === "signed_out" ? null : failure);
+    } else if (session.at === "signedIn" && before === departures) {
       show({ ...session, opening: false, failure });
     }
   }
@@ -98,13 +119,14 @@ let ownWord = false;
 /** Someone signed in or out, in this tab or another. */
 function follow(): void {
   if (!keeper.seemsSignedIn()) {
-    // At once, so that nothing of the household stays on the screen.
+    // At once, so that nothing of the household stays on the screen. The keeper is not asked: of a
+    // storage that it cannot read, it says that someone may be signed in.
     showSignedOut(null);
   } else if (ownWord) {
     ownWord = false;
-    return;
+  } else {
+    void look();
   }
-  void look();
 }
 
 /** Something may have changed for the better: only then is a failure tried again by itself. */
@@ -130,14 +152,6 @@ export function startSession(): void {
 /** Tries again, as the person asks for it. */
 export const tryAgain = (): void => void look();
 
-/** What `keeper.signIn` takes, with the decision of a person about an older state. */
-type SignIn = (
-  userName: string,
-  password: string,
-  options: { acceptOlder: boolean },
-) => Promise<Household>;
-const askToSignIn: SignIn = keeper.signIn;
-
 /**
  * Signs in, or is rejected as `keeper.signIn` is. With `acceptOlder` it goes on although the server
  * has an older state than this browser knows: only for a person who was asked, and decided so.
@@ -149,22 +163,29 @@ export async function signIn(
 ): Promise<void> {
   ownWord = true;
   try {
-    const household = await askToSignIn(userName, password, { acceptOlder });
+    const household = await keeper.signIn(userName, password, { acceptOlder });
+    leaving = false;
     show({ at: "signedIn", household, opening: false, failure: null });
   } catch (error) {
     ownWord = false;
+    if (failureOf(error) === "not_deleted") {
+      // The keys of whoever was here before.
+      showSignedOut("not_deleted");
+    }
     throw error;
   }
 }
 
 /** Signs out. It is rejected only if someone is still signed in then. */
 export async function signOut(): Promise<void> {
+  leaving = true;
   try {
     await keeper.signOut();
     showSignedOut(null);
   } catch (error) {
     const failure = failureOf(error);
     if (failure !== "session_left" && failure !== "not_deleted") {
+      leaving = false;
       throw error;
     }
     showSignedOut(failure);

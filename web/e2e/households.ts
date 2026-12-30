@@ -226,6 +226,16 @@ export async function serve(from?: string) {
       await stop(running.child);
       running = await start(data);
     },
+    /** Puts back the data that the server began with, as a backup does. */
+    goBack: async () => {
+      if (from === undefined) {
+        throw new Error("This server began with nothing.");
+      }
+      await stop(running.child);
+      rmSync(data, { recursive: true, force: true });
+      cpSync(from, data, { recursive: true });
+      running = await start(data);
+    },
     remove: async () => {
       proxy.close();
       proxy.closeAllConnections();

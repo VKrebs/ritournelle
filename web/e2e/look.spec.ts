@@ -180,6 +180,9 @@ for (const { path, signedIn } of [
             // The slowest check. French has the same elements and colours, so once is enough there.
             if (language === "en" || (width === 360 && display === "light")) {
               await check(`the screen has no accessibility fault, ${place}`, async (name) => {
+                // At the end of the page nothing is under the navigation of a phone, which stays: the
+                // distance between the two would be that of a place, not of the look.
+                await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
                 const { violations } = await new AxeBuilder({ page })
                   .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
                   .analyze();

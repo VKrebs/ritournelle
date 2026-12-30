@@ -235,6 +235,13 @@ test.describe("signed out", () => {
     await expectRoom(page);
   });
 
+  test("longer texts have room where the keys are left", async ({ page }) => {
+    await answerInstead(page, { state: "signedIn", open: { failure: "not_deleted" } });
+    await open(page, "/");
+    await expect(page.locator("nav")).toHaveCount(0);
+    await expectRoom(page);
+  });
+
   test("longer texts have room on a new server", async ({ page }) => {
     await answerInstead(page, { state: "new" });
     await open(page, "/");

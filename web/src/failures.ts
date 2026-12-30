@@ -3,7 +3,8 @@
 import type { Failure } from "./keeper";
 import type { TextName } from "./language";
 
-const texts = {
+/** The sentence for each: what it means, and what the person can do. None can be forgotten. */
+export const failureTexts: Record<Failure, TextName> = {
   wrong: "failure.wrong",
   wait: "failure.wait",
   wrong_code: "failure.wrongCode",
@@ -33,10 +34,7 @@ const texts = {
   not_loaded: "failure.notLoaded",
   other_tab: "failure.otherTab",
   failed: "failure.failed",
-} as const;
-
-/** The sentence for each: what it means, and what the person can do. None can be forgotten. */
-export const failureTexts: Record<Failure, TextName> = texts;
+};
 
 /** Whether only loading the page again helps, for which an installed app has no button. */
 export const needsLoading = (failure: Failure) => failure === "too_new" || failure === "not_loaded";
