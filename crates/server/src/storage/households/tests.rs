@@ -16,7 +16,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::devices::{
     A, ADA, B, BO, Device, KIM, LINK, Look, NEW, OPEN, SAM, THEIRS, UNKNOWN, a_and_b, ada, alone,
-    forge, forge_renewal, id, link_of, new_keys_of, only_a, rng, sam,
+    forge, forge_renewal, id, link_of, new_keys_of, only_a, rng, sam, time_zone_of,
 };
 use crate::storage::now;
 
@@ -116,7 +116,7 @@ fn a_device_gets_what_it_needs() {
     );
     let names = [ADA, SAM, KIM].map(|member| look.name_of(member));
     assert_eq!(names, [Some("Ada"), Some("Sam"), Some("Kim")]);
-    let zone = look.opened.household.time_zone.as_deref();
+    let zone = time_zone_of(&look.opened.household);
     assert_eq!(zone, Some("Europe/Paris"));
 }
 

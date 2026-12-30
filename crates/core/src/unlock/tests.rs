@@ -11,7 +11,6 @@ const SMALL: Work = Work {
     salt: [7; 16],
 };
 
-const USER: &str = "sam";
 const PASSWORD: &str = "correct horse battery staple";
 const MEANS: [Means; 3] = [Means::Password, Means::Passkey, Means::Recovery];
 const HOUSEHOLD: u8 = 1;
@@ -36,8 +35,16 @@ fn bundle() -> Bundle {
     }
 }
 
+fn user(name: &str) -> UserName {
+    UserName::parse(name).unwrap()
+}
+
+fn sam() -> UserName {
+    user("sam")
+}
+
 fn password(text: &str) -> (Proof, UnlockKey) {
-    from_password_for_tests(USER, text, &SMALL).unwrap()
+    from_password_for_tests(&sam(), text, &SMALL).unwrap()
 }
 
 fn code() -> RecoveryCode {
@@ -253,7 +260,7 @@ fn a_wrong_password_does_not_unlock() {
 #[test]
 fn the_salt_and_the_work_change_what_a_password_gives() {
     let proof = |work| {
-        let (proof, _) = from_password_for_tests(USER, PASSWORD, &work).unwrap();
+        let (proof, _) = from_password_for_tests(&sam(), PASSWORD, &work).unwrap();
         *proof.as_bytes()
     };
     let first = proof(SMALL);
@@ -280,7 +287,7 @@ fn the_salt_and_the_work_change_what_a_password_gives() {
 #[test]
 fn the_user_name_changes_what_a_password_gives() {
     let values = |user_name| {
-        let (proof, key) = from_password_for_tests(user_name, PASSWORD, &SMALL).unwrap();
+        let (proof, key) = from_password_for_tests(&user(user_name), PASSWORD, &SMALL).unwrap();
         (*proof.as_bytes(), *key.0.expose())
     };
     let (sam, alex) = (values("sam"), values("alex"));
@@ -288,6 +295,65 @@ fn the_user_name_changes_what_a_password_gives() {
     assert_eq!(values("sam"), sam);
     assert_ne!(alex.0, sam.0);
     assert_ne!(alex.1, sam.1);
+}
+
+#[test]
+fn user_names_have_one_form() {
+    let (longest, too_long) = ("é".repeat(64), "é".repeat(65));
+    let taken = [
+        "léa",
+        "日本",
+        "a.b-c_d",
+        "7",
+        "_sam_",
+        "ольга",
+        "علی\u{200c}رضا",
+        "नेहा",
+        // Its own small letter, at the end of a word too.
+        "οδυσσεύς",
+        &longest,
+    ];
+    for name in taken {
+        assert_eq!(user(name).as_str(), name);
+    }
+
+    let refused = [
+        "",
+        &too_long,
+        // White space.
+        "sam lee",
+        " sam",
+        "sam ",
+        "sam\u{a0}lee",
+        "sam\n",
+        // Capitals: the caller settles the name first.
+        "Léa",
+        "samUEL",
+        "Ольга",
+        "ǆǅ",
+        // Neither a letter nor a digit.
+        "...",
+        "_-_",
+        "★",
+        "\u{301}",
+        // What misleads.
+        "sa\u{202e}m",
+        "sa\u{200b}m",
+        "sam\u{ad}",
+        "sam\0",
+    ];
+    for name in refused {
+        assert_eq!(UserName::parse(name), Err(NotAUserName), "{name:?}");
+    }
+    // Every sign of ASCII.
+    for sign in (0x21..=0x7e).map(char::from) {
+        let taken = sign.is_ascii_lowercase() || sign.is_ascii_digit() || "._-".contains(sign);
+        assert_eq!(
+            UserName::parse(&format!("sam{sign}")).is_ok(),
+            taken,
+            "{sign}"
+        );
+    }
 }
 
 #[test]
@@ -309,7 +375,7 @@ fn with(memory_kib: u32, passes: u32) -> Work {
 }
 
 fn refusal(work: Work) -> Option<WeakWork> {
-    from_password(USER, PASSWORD, &work).err()
+    from_password(&sam(), PASSWORD, &work).err()
 }
 
 #[test]
@@ -536,7 +602,7 @@ fn the_real_work_gives_the_expected_values() {
         passes: 3,
         salt: [7; 16],
     };
-    let (proof, key) = from_password(USER, PASSWORD, &work).unwrap();
+    let (proof, key) = from_password(&sam(), PASSWORD, &work).unwrap();
 
     assert_eq!(
         hex(proof.as_bytes()),

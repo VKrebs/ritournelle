@@ -3,6 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 
 /// What names a household, a member or an invitation. The random bytes come
@@ -17,6 +18,12 @@ pub struct NotAnId;
 
 impl Id {
     pub fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    pub(crate) fn random(rng: &mut impl CryptoRng) -> Self {
+        let mut bytes = [0; 16];
+        rng.fill_bytes(&mut bytes);
         Self(bytes)
     }
 

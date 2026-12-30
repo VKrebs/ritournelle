@@ -12,7 +12,7 @@ use ritournelle_core::record::{SealedRecord, Slot};
 use ritournelle_core::roster::{Entry, Roster, SignedEntry};
 use ritournelle_core::unlock::{Anchor, Place};
 use ritournelle_core::wire::{Everything, NotOpened, Opened, Submitted};
-use ritournelle_core::{Change, Household, Id, Present, Profile, Role, Wanted};
+use ritournelle_core::{Change, Household, Id, Present, Profile, Role, Settings, Wanted};
 use tempfile::TempDir;
 
 use crate::storage::households::{Caller, Denied};
@@ -106,7 +106,7 @@ impl Device {
     pub fn founds(storage: &Storage, household: u8, member: u8, user_name: &str) -> Self {
         let secret = keys_of(household, member);
         let founded = Submitted::found(id(household), id(member), secret, &mut rng());
-        let (roster, founding) = founded.unwrap();
+        let (roster, _, founding) = founded.unwrap();
         let stored = storage.add_test_login(&roster, &founding, user_name, now());
         stored.unwrap();
         Self {
@@ -297,7 +297,7 @@ impl Look {
     }
 
     pub fn time_zone(&self, name: &str) -> SealedRecord {
-        self.record(Change::TimeZone(name.to_owned()))
+        self.record(change_time_zone(name))
     }
 
     pub fn record(&self, change: Change) -> SealedRecord {
@@ -307,7 +307,7 @@ impl Look {
     /// The record as someone would write it for whom this list is right.
     pub fn record_in(&self, roster: &Roster, change: Change) -> SealedRecord {
         let slot = match &change {
-            Change::TimeZone(_) => Slot::Household,
+            Change::Settings(_) => Slot::Household,
             Change::Away { of, .. } | Change::Profile { of, .. } => Slot::Member(*of),
         };
         let records = &self.everything.records;
@@ -328,6 +328,20 @@ impl Look {
         let mut members = self.opened.household.members.iter();
         members.find(|one| one.id == id(member)).unwrap()
     }
+}
+
+/// The settings of a household in this time zone. Only that differs in the tests.
+pub fn change_time_zone(name: &str) -> Change {
+    Change::Settings(Settings {
+        name: "Rue des Lilas".to_owned(),
+        time_zone: name.to_owned(),
+        first_day: 1,
+    })
+}
+
+pub fn time_zone_of(household: &Household) -> Option<&str> {
+    let settings = household.settings.as_ref()?;
+    Some(&settings.time_zone)
 }
 
 pub fn change_name(of: u8, name: &str) -> Change {

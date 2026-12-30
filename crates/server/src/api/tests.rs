@@ -12,6 +12,7 @@ use axum::body::{Body, HttpBody, to_bytes};
 use axum::http::{Method, Request, header};
 use axum::routing::get;
 use http_body::Frame;
+use ritournelle_core::device::Seen;
 use ritournelle_core::keys::{self, HouseholdKey, Older};
 use ritournelle_core::record::{Given, Unread};
 use ritournelle_core::roster::{Entry, Refused as ListRefused, RosterChange, SignedEntry};
@@ -25,7 +26,7 @@ use tracing::dispatcher;
 use super::*;
 use crate::devices::{
     self, A, ADA, B, BO, CLEO, DEE, Device, KIM, LINK, Look, NEW, OPEN, SAM, THEIRS, UNKNOWN, ada,
-    alone, forge, id, keys_of, link_of, new_keys_of, sam,
+    alone, change_time_zone, forge, id, keys_of, link_of, new_keys_of, sam, time_zone_of,
 };
 use crate::storage::now;
 use crate::{log, web};
@@ -560,7 +561,7 @@ async fn a_household_lives_through_the_addresses() {
     assert_eq!(sams.name_of(KIM), Some("Kimmy"));
     assert_eq!(sams.name_of(SAM), Some("Sam"));
     assert!(sams.member(SAM).away);
-    let zone = sams.opened.household.time_zone.as_deref();
+    let zone = time_zone_of(&sams.opened.household);
     assert_eq!(zone, Some("Europe/Paris"));
 
     // Sam is removed. His name stays, and what comes next is sealed anew.
@@ -575,7 +576,7 @@ async fn a_household_lives_through_the_addresses() {
 
     let adas = look(&server, &ada).await;
     let household = &adas.opened.household;
-    assert_eq!(household.time_zone.as_deref(), Some("Asia/Tokyo"));
+    assert_eq!(time_zone_of(household), Some("Asia/Tokyo"));
     // Ada never wrote a name.
     let missing = (Slot::Member(id(ADA)), Unread::Missing);
     assert_eq!(household.ignored, [missing]);
@@ -600,7 +601,7 @@ fn as_a_manager(look: &Look, adas: &Look, change: Change) -> SealedRecord {
 async fn a_member_cannot_replace_the_households_settings() {
     let server = only_a();
     let (adas, sams) = (look(&server, &ada()).await, look(&server, &sam()).await);
-    let zone = Change::TimeZone("Asia/Tokyo".into());
+    let zone = change_time_zone("Asia/Tokyo");
     let before = server.storage.everything_stored(None);
 
     let answer = put(&server, &sam(), RECORD, &as_a_manager(&sams, &adas, zone)).await;
@@ -637,7 +638,7 @@ async fn a_member_cannot_replace_another_members_record() {
 async fn devices_ignore_what_a_tampered_server_accepted() {
     let server = only_a();
     let (adas, sams) = (look(&server, &ada()).await, look(&server, &sam()).await);
-    let zone = Change::TimeZone("Asia/Tokyo".into());
+    let zone = change_time_zone("Asia/Tokyo");
     let away = Change::Away {
         of: id(ADA),
         away: true,
@@ -653,7 +654,7 @@ async fn devices_ignore_what_a_tampered_server_accepted() {
         let look = look(&server, &device).await;
 
         let household = &look.opened.household;
-        assert_ne!(household.time_zone.as_deref(), Some("Asia/Tokyo"));
+        assert_ne!(time_zone_of(household), Some("Asia/Tokyo"));
         assert!(!look.member(ADA).away);
         // Sam's app wrote them as of a list in which he is a manager.
         let ignored = [
@@ -714,12 +715,12 @@ async fn a_member_invented_by_the_server_is_not_accepted() {
     let mut given = adas.everything;
     given.locks = vec![(1, vec![1; keys::LOCK])];
     let own = Submitted::found(id(A), id(ADA), ada().secret, &mut devices::rng());
-    given.locks.push((1, own.unwrap().1.locks[0].1.clone()));
+    given.locks.push((1, own.unwrap().2.locks[0].1.clone()));
     assert_eq!(ada().open(&given).unwrap_err(), NotOpened::NoKey);
 }
 
 /// Every text in a household that only its members may read.
-const SECRETS: [&str; 9] = [
+const SECRETS: [&str; 10] = [
     "Adelheid",
     "Samson",
     "Kimberley",
@@ -729,6 +730,8 @@ const SECRETS: [&str; 9] = [
     "Europe/Paris",
     "Asia/Tokyo",
     "America/Lima",
+    // The household itself, in all of its settings.
+    "Rue des Lilas",
 ];
 
 #[test]
@@ -769,6 +772,7 @@ fn no_name_is_ever_in_the_data_folder_or_the_log() {
             paris,
             tokyo,
             lima,
+            home,
         ] = SECRETS;
         writes(&ada, RECORD, &|look| look.time_zone(paris)).await;
         writes(&ada, RECORD, &|look| look.time_zone(tokyo)).await;
@@ -790,6 +794,8 @@ fn no_name_is_ever_in_the_data_folder_or_the_log() {
         let adas = look(&server, &ada).await;
         assert_eq!(adas.name_of(KIM), Some(kunigunde));
         assert_eq!(adas.name_of(NEW), Some(leopoldine));
+        let settings = adas.opened.household.settings.unwrap();
+        assert_eq!((&*settings.name, &*settings.time_zone), (home, lima));
 
         // And a failure, which is logged.
         server.storage.break_households();
@@ -860,14 +866,20 @@ async fn a_removed_member_opens_nothing_new() {
     // With the key that he had, he reads what he could before and nothing else.
     let keys = &known.opened.keys;
     let list = &adas.opened.roster;
-    let shown = Household::open(list, keys, &copy.records, Given::Together);
+    let shown = Household::open(
+        list,
+        keys,
+        &copy.records,
+        Given::Together,
+        &mut Seen::default(),
+    );
     let name = |of| {
         let mut members = shown.members.iter();
         let member = members.find(|one| one.id == id(of)).unwrap();
         member.profile.as_ref().map(|profile| profile.name.as_str())
     };
     assert_eq!((name(ADA), name(KIM)), (Some("Ada"), None));
-    assert_eq!(shown.time_zone, None);
+    assert_eq!(shown.settings, None);
     let missing = Unread::MissingKey;
     let ignored = [(Slot::Household, missing), (Slot::Member(id(KIM)), missing)];
     assert_eq!(shown.ignored, ignored);

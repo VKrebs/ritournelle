@@ -29,7 +29,7 @@ pub struct Person {
 /// A change to a household, or a look at what only some may see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    ChangeTimeZone,
+    ChangeSettings,
     AddMember,
     /// An invitation for a new person, or for a member added by name.
     Invite {
@@ -82,7 +82,7 @@ pub fn may(by: Id, action: &Action, members: &[Person]) -> Result<(), Refusal> {
     let target = |id: Id| find(id).ok_or(Refusal::UnknownMember);
 
     match *action {
-        Action::ChangeTimeZone
+        Action::ChangeSettings
         | Action::AddMember
         | Action::Invite { to: None }
         | Action::SeeInvitations
@@ -201,7 +201,7 @@ mod tests {
     /// compiler cannot check those two steps.
     fn kind(action: Action) -> usize {
         match action {
-            ChangeTimeZone => 0,
+            ChangeSettings => 0,
             AddMember => 1,
             Invite { .. } => 2,
             SeeInvitations => 3,
@@ -226,7 +226,7 @@ mod tests {
         let role = |of, to| ChangeRole { of, to };
 
         vec![
-            (ChangeTimeZone, no, ok),
+            (ChangeSettings, no, ok),
             (AddMember, no, ok),
             (Invite { to: None }, no, ok),
             (Invite { to: Some(me) }, no, Err(HasLogin)),

@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use super::*;
 use crate::crypto::Signature;
 use crate::crypto::test_random::NotRandom;
+use crate::device::{DeviceName, NotADeviceName};
 use crate::household::{Change, Present};
 use crate::keys::LinkSecret;
 use crate::record::tests::{ALEX, KIM, NOBODY, SAM, id, keys_of, name, slot_of};
@@ -42,7 +43,7 @@ struct Stored {
 static HOME: LazyLock<Stored> = LazyLock::new(|| {
     let mut rng = NotRandom::default();
     let founded = Submitted::found(id(HOUSEHOLD), id(ALEX), keys_of(ALEX), &mut rng);
-    let (roster, founding) = founded.unwrap();
+    let (roster, _, founding) = founded.unwrap();
     let mut home = Stored {
         everything: Everything {
             entries: Vec::new(),
@@ -314,11 +315,143 @@ fn messages_have_a_form_that_never_changes() {
     assert_eq!(SealedRecord::from_bytes(&[1, 0, 2, 3, 1, 8]), Ok(record));
 }
 
+fn text(text: &str) -> Vec<u8> {
+    [&[u8::try_from(text.len()).unwrap()], text.as_bytes()].concat()
+}
+
+const WORK: Work = Work {
+    memory_kib: 65536,
+    passes: 3,
+    salt: [7; 16],
+};
+/// How it is sent. 65536 takes three bytes.
+const WORK_FIELDS: [u8; 20] = [
+    0x80, 0x80, 4, 3, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+];
+const PROOF: [u8; 32] = [9; 32];
+
+fn ask_work_bytes() -> Vec<u8> {
+    [&[1][..], &text("léa")].concat()
+}
+
+fn work_bytes() -> Vec<u8> {
+    [&[1][..], &WORK_FIELDS].concat()
+}
+
+fn sign_in_bytes(user_name: &str, device: &str) -> Vec<u8> {
+    [&[1][..], &text(user_name), &PROOF, &text(device)].concat()
+}
+
+fn signed_in_bytes() -> Vec<u8> {
+    [&[1][..], &[HOUSEHOLD; 16], &[SAM; 16], &[2, 10, 11]].concat()
+}
+
+fn set_up_bytes() -> Vec<u8> {
+    let (.., submitted) = samples();
+    [
+        &[1][..],
+        &text("ABCD-EFGH"),
+        &text("sam"),
+        &WORK_FIELDS,
+        &PROOF,
+        &[1, 12],
+        &[1, 13],
+        // Without its format number, as everything inside another message.
+        &submitted[1..],
+        &[0, 2, 3, 1, 8],
+        &[1],
+        &[SAM; 16],
+        &[2, 3, 1, 8],
+        &text("Firefox, Android"),
+    ]
+    .concat()
+}
+
+#[test]
+fn messages_for_signing_in_have_a_form_that_never_changes() {
+    let ask = AskWork::from_bytes(&ask_work_bytes()).unwrap();
+    assert_eq!(ask.user_name.as_str(), "léa");
+    assert_eq!(ask.to_bytes(), ask_work_bytes());
+
+    assert_eq!(Work::from_bytes(&work_bytes()), Ok(WORK));
+    assert_eq!(WORK.to_bytes(), work_bytes());
+
+    let bytes = sign_in_bytes("sam", "Firefox, Android");
+    let sign_in = SignIn::from_bytes(&bytes).unwrap();
+    assert_eq!(sign_in.user_name.as_str(), "sam");
+    assert_eq!(sign_in.proof.as_bytes(), &PROOF);
+    assert_eq!(sign_in.device.as_str(), "Firefox, Android");
+    assert_eq!(sign_in.to_bytes(), bytes);
+
+    let signed_in = SignedIn {
+        household: id(HOUSEHOLD),
+        member: id(SAM),
+        lock: vec![10, 11],
+    };
+    assert_eq!(signed_in.to_bytes(), signed_in_bytes());
+    assert_eq!(SignedIn::from_bytes(&signed_in_bytes()), Ok(signed_in));
+
+    let (_, _, founding, _) = samples();
+    let set_up = SetUp::from_bytes(&set_up_bytes()).unwrap();
+    assert_eq!(set_up.code, "ABCD-EFGH");
+    assert_eq!(set_up.user_name.as_str(), "sam");
+    assert_eq!(set_up.work, WORK);
+    assert_eq!(set_up.proof.as_bytes(), &PROOF);
+    assert_eq!(
+        (&set_up.password_lock, &set_up.recovery_lock),
+        (&vec![12], &vec![13])
+    );
+    assert_eq!(set_up.founding, founding);
+    assert_eq!(
+        (set_up.settings.slot, set_up.profile.slot),
+        (Slot::Household, slot_of(SAM))
+    );
+    assert_eq!(set_up.device.as_str(), "Firefox, Android");
+    assert!(set_up.to_bytes() == set_up_bytes());
+}
+
+#[test]
+fn a_message_for_sign_in_is_never_printed() {
+    let sign_in = SignIn::from_bytes(&sign_in_bytes("sam", "Firefox, Android")).unwrap();
+    let set_up = SetUp::from_bytes(&set_up_bytes()).unwrap();
+
+    assert_eq!(format!("{:?}", sign_in.proof), "Proof");
+    assert_eq!(format!("{sign_in:?}"), "SignIn");
+    // It holds the setup code too.
+    assert_eq!(format!("{set_up:#?}"), "SetUp");
+}
+
+#[test]
+fn a_message_with_a_name_that_nobody_can_have_is_refused() {
+    let reads = |user_name, device| SignIn::from_bytes(&sign_in_bytes(user_name, device)).is_ok();
+    let longest = "x".repeat(60);
+
+    for device in ["Firefox, Android", "Ein Gerät", "7", &longest] {
+        assert!(reads("sam", device), "{device:?}");
+        assert_eq!(DeviceName::parse(device).unwrap().as_str(), device);
+    }
+    let too_long = "x".repeat(61);
+    for device in [
+        "",
+        " ",
+        "Fire\nfox",
+        "Fire\u{202e}fox",
+        "\u{200b}",
+        &too_long,
+    ] {
+        assert!(!reads("sam", device), "{device:?}");
+        assert_eq!(DeviceName::parse(device), Err(NotADeviceName), "{device:?}");
+    }
+    for user_name in ["", "Sam", "sam lee", "..."] {
+        assert!(!reads(user_name, "Firefox, Android"), "{user_name:?}");
+    }
+}
+
 #[test]
 fn a_message_is_refused_in_any_other_form() {
     let (_, everything, _, submitted) = samples();
-    fn refuses<T: Message + std::fmt::Debug + PartialEq>(bytes: &[u8]) {
-        let refused = |bytes: &[u8], why| assert_eq!(T::from_bytes(bytes), Err(why));
+    fn refuses<T: Message>(bytes: &[u8]) {
+        let refused = |bytes: &[u8], why| assert_eq!(T::from_bytes(bytes).err(), Some(why));
         refused(&[], Refused::Broken);
         refused(&[&[0][..], &bytes[1..]].concat(), Refused::Broken);
         refused(&[&[2][..], &bytes[1..]].concat(), Refused::TooNew);
@@ -331,6 +464,11 @@ fn a_message_is_refused_in_any_other_form() {
     refuses::<Submitted>(&submitted);
     refuses::<Mended>(&[1, 1, 1, 0xac, 0x02, 2, 6, 7]);
     refuses::<SealedRecord>(&[1, 0, 2, 3, 1, 8]);
+    refuses::<AskWork>(&ask_work_bytes());
+    refuses::<Work>(&work_bytes());
+    refuses::<SignIn>(&sign_in_bytes("sam", "Firefox, Android"));
+    refuses::<SignedIn>(&signed_in_bytes());
+    refuses::<SetUp>(&set_up_bytes());
     // A number written longer than needed.
     let longer = SealedRecord::from_bytes(&[1, 0, 0x82, 0, 3, 1, 8]);
     assert_eq!(longer, Err(Refused::Broken));
@@ -978,7 +1116,7 @@ fn an_expired_link_lets_nobody_in() {
 fn a_founding_comes_with_one_lock_and_no_older_key() {
     let mut rng = NotRandom::default();
     let founded = Submitted::found(id(HOUSEHOLD), id(ALEX), keys_of(ALEX), &mut rng);
-    let (roster, right) = founded.unwrap();
+    let (roster, _, right) = founded.unwrap();
     only_takes(
         &right,
         &roster,

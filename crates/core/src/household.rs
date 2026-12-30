@@ -1,11 +1,12 @@
 //! The household as a device shows it, put together from the list of members and
-//! the sealed records. The server never sees one: names, absences and the time
-//! zone are not for it to read.
+//! the sealed records. The server never sees one: names, absences and settings are
+//! not for it to read.
 
 use std::iter;
 
 use rand_core::CryptoRng;
 
+use crate::device::Seen;
 use crate::keys::{HouseholdKey, KeyRing, MemberSecret};
 use crate::record::{Given, Part, Profile, Reading, Said, SealedRecord, Settings, Slot, Unread};
 use crate::roster::Roster;
@@ -27,8 +28,8 @@ pub struct Member {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Household {
-    /// Decides when a day starts for everyone, such as `Europe/Paris`.
-    pub time_zone: Option<String>,
+    /// `None` as long as no record gives them.
+    pub settings: Option<Settings>,
     /// Everyone who was ever here, in the order of the list.
     pub members: Vec<Member>,
     /// The records of which something was left out, or everything, or that nobody
@@ -38,9 +39,16 @@ pub struct Household {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    TimeZone(String),
-    Away { of: Id, away: bool },
-    Profile { of: Id, profile: Profile },
+    /// All of them, in the place of the present ones.
+    Settings(Settings),
+    Away {
+        of: Id,
+        away: bool,
+    },
+    Profile {
+        of: Id,
+        profile: Profile,
+    },
 }
 
 /// Why a change is not made.
@@ -50,8 +58,10 @@ pub enum Rejected {
     Refused(Refusal),
     /// The text cannot be the name of a time zone.
     BadTimeZone,
-    /// The text cannot be what people call a member.
+    /// The text cannot be what people call a member or a household.
     BadName,
+    /// The number is not that of a day of the week.
+    BadFirstDay,
     /// The secret or the household key is not the present one of the list.
     WrongKeys,
     /// Something in the present record cannot be taken over, and the caller did not
@@ -78,22 +88,32 @@ pub enum Present<'a> {
 
 impl Household {
     /// Puts together what the list and the records say. What is not allowed, or
-    /// does not open, is left out and hides nothing else. What is missing is told.
-    pub fn open(roster: &Roster, keys: &KeyRing, records: &[SealedRecord], given: Given) -> Self {
+    /// does not open, is left out and hides nothing else. What is missing is told, and
+    /// what is older than this device has `seen`. The records that are taken are added
+    /// to that.
+    pub fn open(
+        roster: &Roster,
+        keys: &KeyRing,
+        records: &[SealedRecord],
+        given: Given,
+        seen: &mut Seen,
+    ) -> Self {
         let mut household = Self {
-            time_zone: None,
+            settings: None,
             members: members(roster),
             ignored: Vec::new(),
         };
-        let mut seen = Vec::new();
+        let mut there = Vec::new();
         for record in records {
             let slot = record.slot;
-            let fault = if seen.contains(&slot) {
+            let fault = if there.contains(&slot) {
                 Some(Unread::Broken)
+            } else if seen.knows_newer_than(record) {
+                Some(Unread::Older)
             } else {
-                household.take(record, roster, keys, given)
+                household.take(record, roster, keys, given, seen)
             };
-            seen.push(slot);
+            there.push(slot);
             // One reason for each record.
             let listed = household
                 .ignored
@@ -108,7 +128,7 @@ impl Household {
         let members = roster.people().into_iter();
         let members = members.map(|person| Slot::Member(person.id));
         for slot in iter::once(Slot::Household).chain(members) {
-            if !seen.contains(&slot) {
+            if !there.contains(&slot) {
                 household.ignored.push((slot, Unread::Missing));
             }
         }
@@ -169,13 +189,17 @@ impl Household {
         roster: &Roster,
         keys: &KeyRing,
         given: Given,
+        seen: &mut Seen,
     ) -> Option<Unread> {
         let reading = record.read(roster, keys, given);
+        if reading.is_answered_for() {
+            seen.note(record);
+        }
         let fault = reading.fault();
         for (_, said) in reading.parts {
             match (record.slot, said) {
                 (Slot::Household, Said::Settings(settings)) => {
-                    self.time_zone = Some(settings.time_zone);
+                    self.settings = Some(settings);
                 }
                 (Slot::Member(id), said) => self.update(id, said),
                 (Slot::Household, _) => {}
@@ -201,7 +225,7 @@ impl Change {
     /// The record that it is about, and what it says there.
     fn into_part(self) -> (Slot, Said) {
         match self {
-            Self::TimeZone(time_zone) => (Slot::Household, Said::Settings(Settings { time_zone })),
+            Self::Settings(settings) => (Slot::Household, Said::Settings(settings)),
             Self::Away { of, away } => (Slot::Member(of), Said::Away(away)),
             Self::Profile { of, profile } => (Slot::Member(of), Said::Profile(profile)),
         }
@@ -242,7 +266,7 @@ fn members(roster: &Roster) -> Vec<Member> {
 /// What has to be allowed for a change to be made.
 fn action(change: &Change) -> Action {
     match *change {
-        Change::TimeZone(_) => Action::ChangeTimeZone,
+        Change::Settings(_) => Action::ChangeSettings,
         Change::Away { of, .. } => Action::SetAway { of },
         Change::Profile { of, .. } => Action::ChangeProfile { of },
     }

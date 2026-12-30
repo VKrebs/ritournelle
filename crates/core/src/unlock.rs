@@ -8,12 +8,13 @@ use std::fmt;
 use std::str::FromStr;
 
 use rand_core::CryptoRng;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use zeroize::Zeroizing;
 
 use crate::Id;
 use crate::crypto::{self, Secret, Unreadable};
 use crate::keys::MemberSecret;
+use crate::names::misleads;
 
 const SALT_PURPOSE: &str = "ritournelle/v1/password-salt";
 // Two purposes for one password, so that neither value leads to the other.
@@ -33,6 +34,9 @@ const MOST_PASSES: u32 = 4 * LEAST_PASSES;
 /// The household, the member, the secret, the anchor, and the number and the
 /// fingerprint of the place, one after the other.
 pub(crate) const CONTENT: usize = 16 + 16 + 32 + 32 + 4 + 32;
+
+/// The length of what `lock` gives.
+pub const LOCK: usize = crypto::sealed_length(CONTENT);
 
 /// The characters of a recovery code, 5 bits each: no I, L, O or U.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -75,9 +79,27 @@ pub struct Bundle {
     pub since: Place,
 }
 
+/// What someone types to say who they are, in the one form that it has: it goes into
+/// the salt of their password, so another spelling would not open.
+///
+/// Of that form, small letters are checked here. Which characters are the same
+/// (NFKC) takes tables that a browser has already, and that would make the program
+/// for browsers larger: the page brings the name to that form before `parse`, and
+/// the server checks it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UserName(String);
+
+/// A text that cannot be a user name, or is not in its settled form.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotAUserName;
+
+/// The most characters of a user name.
+const LONGEST_USER_NAME: usize = 64;
+
 /// How hard a password is to try. It is kept with the lock and is not secret:
-/// its three fields are sent as they are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// its three fields are sent as they are. Their order and types are part of the
+/// messages in `wire`: never change them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Work {
     pub memory_kib: u32,
     pub passes: u32,
@@ -116,6 +138,36 @@ pub enum Means {
     Recovery = 3,
 }
 
+impl UserName {
+    /// Any alphabet, without white space and without what misleads. Of the signs of
+    /// ASCII only `.`, `_` and `-`, and at least one letter or digit.
+    pub fn parse(text: &str) -> Result<Self, NotAUserName> {
+        let unfit = |character: char| {
+            character.is_whitespace()
+                || misleads(character)
+                || character.is_ascii_punctuation() && !"._-".contains(character)
+        };
+        let sound = text.chars().count() <= LONGEST_USER_NAME
+            && text.contains(char::is_alphanumeric)
+            && !text.contains(unfit)
+            // One by one, as `str::to_lowercase` would add 3 kB to the browser's program.
+            && text.chars().all(|c| c.to_lowercase().eq([c]));
+        sound.then(|| Self(text.to_owned())).ok_or(NotAUserName)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for UserName {
+    /// Only what `parse` takes, so that a message with another is not read.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = <&str>::deserialize(deserializer)?;
+        Self::parse(text).map_err(|_| de::Error::custom("not a user name"))
+    }
+}
+
 impl Work {
     /// The work for a new lock, with a salt of its own.
     pub fn new(rng: &mut impl CryptoRng) -> Self {
@@ -128,7 +180,8 @@ impl Work {
         }
     }
 
-    fn check(&self) -> Result<(), WeakWork> {
+    /// Whether a device does it for a password. So the server takes no other either.
+    pub(crate) fn check(&self) -> Result<(), WeakWork> {
         if self.memory_kib < LEAST_MEMORY_KIB || self.passes < LEAST_PASSES {
             return Err(WeakWork::TooLittle);
         }
@@ -185,6 +238,24 @@ impl Proof {
     pub fn as_bytes(&self) -> &[u8; 32] {
         self.0.expose()
     }
+
+    /// Another one, for a message that is made again.
+    pub(crate) fn copy(&self) -> Self {
+        Self(Secret::from_bytes(*self.0.expose()))
+    }
+}
+
+/// In a message, its 32 bytes as they are.
+impl Serialize for Proof {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_bytes().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Proof {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <[u8; 32]>::deserialize(deserializer).map(|bytes| Self(Secret::from_bytes(bytes)))
+    }
 }
 
 /// What a password gives: the proof for the server, and the key that stays.
@@ -195,11 +266,10 @@ impl Proof {
 ///
 /// The user name goes into the salt, so that a server which gives everyone the
 /// same salt cannot see who has the same password, nor make one table for all
-/// of them. It must be what the person typed, brought to one form on the
-/// device, the one that sign-in settles, and never a spelling that the server
-/// gives back: a server could otherwise give two members one name. It is taken
-/// here as the caller writes it. A new user name therefore needs the password
-/// again, and a new lock.
+/// of them. It must be what the person typed, brought to its form on the device,
+/// and never a spelling that the server gives back: a server could otherwise give
+/// two members one name. A new user name therefore needs the password again, and a
+/// new lock.
 ///
 /// The server's address is left out, as a household may reach its server at
 /// two. So a dishonest server that asks with the salt of another can pass the
@@ -209,7 +279,7 @@ impl Proof {
 /// `work` may come from the server, so it is checked first. Its lower limit is
 /// all that is promised against guessing, as a server can always ask for that.
 pub fn from_password(
-    user_name: &str,
+    user_name: &UserName,
     password: &str,
     work: &Work,
 ) -> Result<(Proof, UnlockKey), WeakWork> {
@@ -220,14 +290,18 @@ pub fn from_password(
 /// `from_password` with any work, so that tests are fast.
 #[cfg(test)]
 pub(crate) fn from_password_for_tests(
-    user_name: &str,
+    user_name: &UserName,
     password: &str,
     work: &Work,
 ) -> Result<(Proof, UnlockKey), WeakWork> {
     stretched(user_name, password, work)
 }
 
-fn stretched(user_name: &str, password: &str, work: &Work) -> Result<(Proof, UnlockKey), WeakWork> {
+fn stretched(
+    user_name: &UserName,
+    password: &str,
+    work: &Work,
+) -> Result<(Proof, UnlockKey), WeakWork> {
     // Within the limits, only a lack of memory is left to refuse.
     let secret = crypto::stretch(
         password.as_bytes(),
@@ -244,8 +318,8 @@ fn stretched(user_name: &str, password: &str, work: &Work) -> Result<(Proof, Unl
 
 /// The salt for one user. The given salt has one length and comes first, so
 /// that it cannot run into the name.
-fn salt_of(user_name: &str, given: &[u8; 16]) -> [u8; 16] {
-    let named = [&given[..], user_name.as_bytes()].concat();
+fn salt_of(user_name: &UserName, given: &[u8; 16]) -> [u8; 16] {
+    let named = [&given[..], user_name.0.as_bytes()].concat();
     let mut salt = [0; 16];
     salt.copy_from_slice(&crypto::fingerprint(SALT_PURPOSE, &named)[..16]);
     salt

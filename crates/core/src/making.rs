@@ -104,13 +104,14 @@ impl Wanted<'_> {
 }
 
 impl Submitted {
-    /// A new household with its first manager, and its first key, locked for them.
+    /// A new household with its first manager, and its first key, locked for them. The
+    /// key is given too, to write the first records.
     pub fn found(
         household: Id,
         member: Id,
         secret: &MemberSecret,
         rng: &mut impl CryptoRng,
-    ) -> Result<(Roster, Self), Refused> {
+    ) -> Result<(Roster, KeyRing, Self), Refused> {
         let key = HouseholdKey::first(rng);
         let (roster, entry) = Roster::found(household, member, secret, &key)?;
         let founding = Self {
@@ -121,7 +122,8 @@ impl Submitted {
             record: None,
             forget: false,
         };
-        Ok((roster, founding))
+        let keys = KeyRing::open(household, vec![key], &[], roster.notices());
+        Ok((roster, keys.map_err(|_| Refused::Broken)?, founding))
     }
 
     /// The change that `by` wants, for the list and the keys that their device has

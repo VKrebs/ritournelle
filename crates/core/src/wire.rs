@@ -2,21 +2,23 @@
 //!
 //! The server cannot read what a household writes, and a device believes nothing
 //! that the server says. So each checks what it receives with the code below: the
-//! server with `Submitted::check`, a device with `Everything::open`.
+//! server with `Submitted::check` and `SetUp::check`, a device with `Kept::open`.
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use rand_core::CryptoRng;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::Receiving;
+use crate::device::{DeviceName, Seen};
 use crate::form;
 use crate::household::Household;
 use crate::keys::{self, HouseholdKey, KeyRing, MemberSecret, Older, Public};
 use crate::record::{Given, SealedRecord, Slot};
 use crate::roster::{Refused, Roster, RosterChange, SignedEntry};
-use crate::unlock::{Anchor, Place};
+use crate::unlock::{self, Anchor, Place, Proof, UserName, Work};
 use crate::{Id, Refusal};
 
 /// The number that every message begins with. A message that changes takes the
@@ -71,6 +73,65 @@ pub struct Mended {
     pub older: Vec<Older>,
 }
 
+/// Asks how much work the password of this user takes. The answer is a `Work`, also for
+/// a name that nobody has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskWork {
+    pub user_name: UserName,
+}
+
+/// Signs in with a password, which is not in it.
+#[derive(Serialize, Deserialize)]
+pub struct SignIn {
+    pub user_name: UserName,
+    pub proof: Proof,
+    pub device: DeviceName,
+}
+
+/// What a device gets that signed in: the member's keys, locked with their password,
+/// and whose they are, which `unlock` asks for. A server that says something false
+/// there gives a lock that does not open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedIn {
+    pub household: Id,
+    pub member: Id,
+    pub lock: Vec<u8>,
+}
+
+/// Everything that begins a household, with the account of its first manager. It is
+/// stored as a whole, or not at all. `device::set_up` makes it.
+#[derive(Serialize, Deserialize)]
+pub struct SetUp {
+    /// The setup code, as it was typed.
+    pub code: String,
+    pub user_name: UserName,
+    /// The device chose it. Whoever signs in with this name later is told the same.
+    pub work: Work,
+    pub proof: Proof,
+    /// The manager's keys, locked twice.
+    pub password_lock: Vec<u8>,
+    pub recovery_lock: Vec<u8>,
+    pub founding: Submitted,
+    pub settings: SealedRecord,
+    /// The name of the manager.
+    pub profile: SealedRecord,
+    pub device: DeviceName,
+}
+
+// Both hold the proof of a password, and one the setup code. So nothing of them can
+// come into a log, not even by mistake.
+impl fmt::Debug for SignIn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SignIn")
+    }
+}
+
+impl fmt::Debug for SetUp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SetUp")
+    }
+}
+
 /// Something that is sent as a whole. The order and the types of its fields are
 /// its form.
 pub trait Message: Serialize + DeserializeOwned {
@@ -78,7 +139,8 @@ pub trait Message: Serialize + DeserializeOwned {
         form::write(FORMAT, self)
     }
 
-    /// Reads the form, and checks nothing else.
+    /// Reads the form, and checks nothing else. The form of a user name or of the name
+    /// of a device is part of it.
     fn from_bytes(bytes: &[u8]) -> Result<Self, Refused> {
         Ok(form::read(FORMAT, bytes)?)
     }
@@ -88,6 +150,11 @@ impl Message for Everything {}
 impl Message for Submitted {}
 impl Message for Mended {}
 impl Message for SealedRecord {}
+impl Message for AskWork {}
+impl Message for Work {}
+impl Message for SignIn {}
+impl Message for SignedIn {}
+impl Message for SetUp {}
 
 /// What a device knows once it has checked everything.
 #[derive(Debug)]
@@ -151,6 +218,9 @@ impl Everything {
     /// `anchor` and `since` are what the device got with its keys: how it knows its
     /// household, and an entry that the list must have. `known` is the list that it
     /// had before, if it had one.
+    ///
+    /// A device that keeps something uses `Kept::open`, which also knows the records
+    /// that it saw.
     pub fn open(
         &self,
         member: Id,
@@ -158,6 +228,20 @@ impl Everything {
         anchor: &Anchor,
         since: &Place,
         known: Option<&Roster>,
+    ) -> Result<Opened, NotOpened> {
+        self.open_after(member, secret, anchor, since, known, &mut Seen::default())
+    }
+
+    /// The same for a device that has `seen` records before. Those that it takes now are
+    /// added.
+    pub(crate) fn open_after(
+        &self,
+        member: Id,
+        secret: &MemberSecret,
+        anchor: &Anchor,
+        since: &Place,
+        known: Option<&Roster>,
+        seen: &mut Seen,
     ) -> Result<Opened, NotOpened> {
         let roster = Roster::read(&self.entries, anchor, since);
         let roster = roster.map_err(|refused| match refused {
@@ -174,7 +258,7 @@ impl Everything {
         let keys = self
             .open_keys(&roster, member, secret.receiving())
             .ok_or(NotOpened::NoKey)?;
-        let household = Household::open(&roster, &keys, &self.records, Given::Together);
+        let household = Household::open(&roster, &keys, &self.records, Given::Together, seen);
         Ok(Opened {
             roster,
             lacks_present_key: keys.present().is_none(),
@@ -254,9 +338,7 @@ impl Submitted {
     fn check_record(&self, added: Option<Id>, roster: &Roster) -> Result<(), Refused> {
         match (&self.record, added) {
             (None, None) => Ok(()),
-            (Some(record), Some(member)) if record.slot == Slot::Member(member) => {
-                record.check_follows(None, roster)
-            }
+            (Some(record), Some(member)) => check_first(record, Slot::Member(member), roster),
             _ => Err(Refused::Broken),
         }
     }
@@ -311,6 +393,38 @@ impl Submitted {
         }
         Ok(())
     }
+}
+
+impl SetUp {
+    /// Whether this makes a whole household, as far as the server can see, and the list
+    /// of its members then. The server asks before it stores anything. It checks by
+    /// itself the setup code, that there is no household yet, and that the user name is
+    /// in its form (NFKC); the rest of that form was checked when this was read.
+    ///
+    /// What is sealed only the devices can check: the settings, the name of the manager,
+    /// and whether the locks open.
+    pub fn check(&self, now: i64) -> Result<Roster, Refused> {
+        let founding = &self.founding.entry;
+        let roster = Roster::begun_with(founding)?;
+        self.founding.check(&roster, now)?;
+        let manager = founding.read()?.by;
+        check_first(&self.settings, Slot::Household, &roster)?;
+        check_first(&self.profile, Slot::Member(manager), &roster)?;
+        let locks = [&self.password_lock, &self.recovery_lock];
+        let sound = locks.iter().all(|lock| lock.len() == unlock::LOCK);
+        if !sound || self.work.check().is_err() {
+            return Err(Refused::Broken);
+        }
+        Ok(roster)
+    }
+}
+
+/// Whether this can be the first record in that place.
+fn check_first(record: &SealedRecord, slot: Slot, roster: &Roster) -> Result<(), Refused> {
+    if record.slot != slot {
+        return Err(Refused::Broken);
+    }
+    record.check_follows(None, roster)
 }
 
 /// Whether these are keys before number `with`, sealed with it, each once and not too

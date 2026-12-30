@@ -151,6 +151,12 @@ impl Roster {
         Ok((roster, signed))
     }
 
+    /// The list of a new household, whose founding this is. For whoever takes one in: a
+    /// member's device knows its household already, and uses `read`.
+    pub(crate) fn begun_with(founding: &SignedEntry) -> Result<Self, Refused> {
+        Self::begin(founding, SignedEntry::check_signed)
+    }
+
     /// The list that these entries make, every one checked again. The first must
     /// be the one that the device knows its household by, and the entry of `since`
     /// must be there.
