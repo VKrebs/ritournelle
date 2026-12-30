@@ -80,7 +80,7 @@ To start them again:
 
 A new server asks for a setup code, so that nobody else who finds your address can set it up before you. The server writes the code in its log. Read it with:
 
-    docker compose logs ritournelle
+    docker compose logs --no-log-prefix ritournelle
 
 Look for these lines, where four groups of four letters and digits stand in the place of `XXXX-XXXX-XXXX-XXXX`:
 
@@ -90,6 +90,12 @@ Look for these lines, where four groups of four letters and digits stand in the 
 If there are several, the server was started several times: only the last code works. Do not show the log to anyone before you are done.
 
 Enter the code in the browser. Then name your household, choose a user name and a password of at least 16 characters, and write down the recovery code that you are shown. You are the first manager of the household, and the setup code stops working.
+
+**If you are asked to sign in, although you never set up this server,** somebody else was first: they had your code. Nothing of yours is there yet, so [delete all data](#delete-all-data) and start the server again:
+
+    docker compose up --detach --wait
+
+Then use the new code, and show it to nobody.
 
 **Without the password, nobody can open the household in this version, not even you with full control of the machine.** Keep the recovery code all the same: a later version opens the household with it.
 
