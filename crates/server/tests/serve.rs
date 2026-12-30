@@ -146,7 +146,8 @@ fn the_log_holds_nothing_from_a_request() {
         ("", ask(format!("GET /{MARKER}?{MARKER}"))),
         // Refused.
         ("404", ask(format!("GET /api/{MARKER}"))),
-        ("405", ask(format!("POST /api/health?{MARKER}"))),
+        // Not from the page of the app.
+        ("403", ask(format!("POST /api/health?{MARKER}"))),
         ("405", ask(format!("{MARKER} /{MARKER}"))),
         // A host that is not this server's.
         (
@@ -198,7 +199,7 @@ fn the_log_holds_nothing_from_a_request() {
         "GET /api/health 200 ",
         "GET (page) ",
         "GET (unknown) 404 ",
-        "POST /api/health 405 ",
+        "POST /api/health 403 ",
         "(other) (page) 405 ",
     ] {
         assert!(log.contains(line), "{line}: {log}");

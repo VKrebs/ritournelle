@@ -130,7 +130,7 @@ pub fn router_with(
             about,
         });
     // The headers last, so that every answer has them.
-    protection::headers(log::requests(routes))
+    protection::headers(log::requests(protection::only_from_our_page(routes)))
 }
 
 /// How long a client may take to send the headers of a request, and how long a
@@ -432,6 +432,7 @@ mod tests {
         let request = Request::builder()
             .method(method)
             .uri(path)
+            .header("sec-fetch-site", "same-origin")
             .body(Body::empty())
             .unwrap();
         let response = router.clone().oneshot(request).await.unwrap();

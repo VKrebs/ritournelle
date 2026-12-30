@@ -34,6 +34,9 @@ use crate::{log, web};
 /// Where the tests say who asks, as `household:member`.
 const WHO: &str = "x-test-caller";
 
+/// With what a browser says where a request comes from.
+const SITE: &str = "sec-fetch-site";
+
 const HOUSEHOLD: &str = "/api/household";
 const CHANGES: &str = "/api/household/changes";
 const RECORD: &str = "/api/household/record";
@@ -96,6 +99,7 @@ fn request(who: Option<&Device>, method: Method, path: &str, body: &[u8]) -> Req
     let mut request = Request::builder()
         .method(method)
         .uri(path)
+        .header(SITE, "same-origin")
         .header(header::CONTENT_TYPE, BYTES);
     if let Some(device) = who {
         let who = format!("{}:{}", id(device.household), id(device.member));
@@ -1061,6 +1065,143 @@ async fn a_body_that_cannot_be_read_is_refused_alike() {
         }
     }
     assert!(server.storage.everything_stored(None) == before);
+}
+
+/// What a request says of the page that it comes from, and whether that is ours.
+const PAGES: &[(&[(&str, &str)], bool)] = &[
+    (&[(SITE, "same-origin")], true),
+    (&[(SITE, "same-site")], false),
+    (&[(SITE, "cross-site")], false),
+    // An address that someone typed: never a change.
+    (&[(SITE, "none")], false),
+    (&[(SITE, "")], false),
+    (&[(SITE, "same-origin, cross-site")], false),
+    (&[(SITE, "same-origin"), (SITE, "cross-site")], false),
+    // Where it is given, it counts alone.
+    (
+        &[
+            (SITE, "cross-site"),
+            ("origin", "https://chores.example"),
+            ("host", "chores.example"),
+        ],
+        false,
+    ),
+    // A browser leaves it out over plain HTTP in a home network.
+    (
+        &[
+            ("origin", "http://192.168.1.10:8080"),
+            ("host", "192.168.1.10:8080"),
+        ],
+        true,
+    ),
+    (
+        &[
+            ("origin", "https://chores.example"),
+            ("host", "Chores.Example"),
+        ],
+        true,
+    ),
+    (
+        &[("origin", "http://[::1]:8080"), ("host", "[::1]:8080")],
+        true,
+    ),
+    (
+        &[
+            ("origin", "http://192.168.1.10:8081"),
+            ("host", "192.168.1.10:8080"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "https://evil.example"),
+            ("host", "chores.example"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "https://chores.example.evil.example"),
+            ("host", "chores.example"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "https://chores.example"),
+            ("origin", "https://evil.example"),
+            ("host", "chores.example"),
+        ],
+        false,
+    ),
+    (&[("origin", "null"), ("host", "null")], false),
+    (
+        &[("origin", "chores.example"), ("host", "chores.example")],
+        false,
+    ),
+    (&[("origin", "https://"), ("host", "")], false),
+    (&[("origin", "https://chores.example")], false),
+    (&[("host", "chores.example")], false),
+    // Programs.
+    (&[], false),
+];
+
+#[tokio::test]
+async fn a_request_from_another_site_is_refused() {
+    let methods = [
+        Method::POST,
+        Method::PUT,
+        Method::DELETE,
+        Method::PATCH,
+        Method::OPTIONS,
+    ];
+    let known = ADDRESSES.iter().map(|address| address.path);
+    let others = ["/api/health", "/api/about", "/api", "/api/nothing"];
+    let server = server();
+    for path in known.chain(others) {
+        let path = filled(path, &id(SAM).to_string());
+        for (headers, ours) in PAGES {
+            for method in &methods {
+                let noted = Arc::new(AtomicBool::new(false));
+                let mut asked = request(Some(&ada()), method.clone(), &path, b"");
+                *asked.body_mut() = Body::new(Watched(noted.clone()));
+                asked.headers_mut().remove(SITE);
+                for (name, value) in *headers {
+                    asked.headers_mut().append(*name, value.parse().unwrap());
+                }
+
+                let answer = send(&server.router, asked).await;
+
+                let asked = format!("{method} {path} {headers:?}");
+                if *ours {
+                    assert_ne!(answer.0, StatusCode::FORBIDDEN, "{asked}");
+                } else {
+                    assert_refused(&answer, StatusCode::FORBIDDEN, "wrong_origin", &asked);
+                    assert!(!noted.load(Ordering::Relaxed), "{asked}");
+                }
+            }
+        }
+    }
+}
+
+/// A link to the app, and programs that watch it, change nothing.
+#[tokio::test]
+async fn a_request_that_only_reads_may_come_from_anywhere() {
+    let server = server();
+    for path in ["/api/health", "/api/about", HOUSEHOLD] {
+        for method in [Method::GET, Method::HEAD] {
+            let mut asked = request(Some(&ada()), method, path, b"");
+            asked
+                .headers_mut()
+                .insert(SITE, "cross-site".parse().unwrap());
+
+            assert_eq!(
+                send(&server.router, asked).await.0,
+                StatusCode::OK,
+                "{path}"
+            );
+        }
+    }
 }
 
 /// Nobody must become impossible to remove because the household is large, or because
