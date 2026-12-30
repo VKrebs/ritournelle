@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 use crate::crypto::Receiving;
 use crate::household::Household;
 use crate::keys::{self, HouseholdKey, KeyRing, MemberSecret, Older, Public};
-use crate::record::{SealedRecord, Slot};
+use crate::record::{Given, SealedRecord, Slot};
 use crate::roster::{Refused, Roster, RosterChange, SignedEntry};
-use crate::unlock::Anchor;
+use crate::unlock::{Anchor, Place};
 use crate::{Id, Refusal};
 
 /// The number that every message begins with. A message that changes takes the
@@ -103,8 +103,8 @@ pub struct Opened {
 pub enum NotOpened {
     /// The list of members is not right, or too new for this device.
     List(Refused),
-    /// The list does not go on from the one that the device knows: the server
-    /// holds back changes, or shows others.
+    /// The list does not go on from the one that the device knows, or lacks the entry
+    /// that it got with its keys: the server holds back changes, or shows others.
     OtherList,
     /// By a list that is right, this is not a present member with a login.
     NotAMember,
@@ -116,16 +116,22 @@ pub enum NotOpened {
 
 impl Everything {
     /// Checks everything and puts it together, for the device of `member`.
-    /// `anchor` is what the device knows its household by, and `known` the list
-    /// that it had before, if it had one.
+    /// `anchor` and `since` are what the device got with its keys: how it knows its
+    /// household, and an entry that the list must have. `known` is the list that it
+    /// had before, if it had one.
     pub fn open(
         &self,
         member: Id,
         secret: &MemberSecret,
         anchor: &Anchor,
+        since: &Place,
         known: Option<&Roster>,
     ) -> Result<Opened, NotOpened> {
-        let roster = Roster::read(&self.entries, anchor).map_err(NotOpened::List)?;
+        let roster = Roster::read(&self.entries, anchor, since);
+        let roster = roster.map_err(|refused| match refused {
+            Refused::OtherList => NotOpened::OtherList,
+            other => NotOpened::List(other),
+        })?;
         if known.is_some_and(|known| !roster.continues(known)) {
             return Err(NotOpened::OtherList);
         }
@@ -136,7 +142,7 @@ impl Everything {
         let keys = self
             .open_keys(&roster, member, secret.receiving())
             .ok_or(NotOpened::NoKey)?;
-        let household = Household::open(&roster, &keys, &self.records);
+        let household = Household::open(&roster, &keys, &self.records, Given::Together);
         Ok(Opened {
             roster,
             lacks_present_key: keys.present().is_none(),

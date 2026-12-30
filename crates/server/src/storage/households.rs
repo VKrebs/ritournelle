@@ -67,7 +67,8 @@ impl From<roster::Refused> for Denied {
             roster::Refused::OutOfDate => Self::OutOfDate,
             roster::Refused::TooNew => Self::TooNew,
             roster::Refused::WrongTime => Self::WrongTime,
-            roster::Refused::Broken => Self::Broken,
+            // The second is said of whole lists, and only to devices.
+            roster::Refused::Broken | roster::Refused::OtherList => Self::Broken,
         }
     }
 }

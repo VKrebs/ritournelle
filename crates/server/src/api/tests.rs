@@ -13,7 +13,7 @@ use axum::http::{Method, Request, header};
 use axum::routing::get;
 use http_body::Frame;
 use ritournelle_core::keys::{self, HouseholdKey};
-use ritournelle_core::record::Unread;
+use ritournelle_core::record::{Given, Unread};
 use ritournelle_core::roster::{Entry, Refused as ListRefused, RosterChange, SignedEntry};
 use ritournelle_core::wire::{Everything, NotOpened};
 use ritournelle_core::{Change, Household, Role};
@@ -544,7 +544,9 @@ async fn a_household_lives_through_the_addresses() {
     let adas = look(&server, &ada).await;
     let household = &adas.opened.household;
     assert_eq!(household.time_zone.as_deref(), Some("Asia/Tokyo"));
-    assert_eq!(household.ignored, []);
+    // Ada never wrote a name.
+    let missing = (Slot::Member(id(ADA)), Unread::Missing);
+    assert_eq!(household.ignored, [missing]);
     let keys: Vec<_> = adas.everything.records.iter().map(|one| one.key).collect();
     // The household's was written after the removal, the others after Sam came in.
     assert_eq!(keys, [3, 2, 2]);
@@ -621,9 +623,10 @@ async fn devices_ignore_what_a_tampered_server_accepted() {
         let household = &look.opened.household;
         assert_ne!(household.time_zone.as_deref(), Some("Asia/Tokyo"));
         assert!(!look.member(ADA).away);
+        // Sam's app wrote them as of a list in which he is a manager.
         let ignored = [
-            (Slot::Household, Unread::Broken),
-            (Slot::Member(id(ADA)), Unread::Broken),
+            (Slot::Household, Unread::OtherList),
+            (Slot::Member(id(ADA)), Unread::OtherList),
         ];
         assert_eq!(household.ignored, ignored);
         // Nothing else is hidden.
@@ -823,7 +826,7 @@ async fn a_removed_member_opens_nothing_new() {
     // With the key that he had, he reads what he could before and nothing else.
     let keys = &known.opened.keys;
     let list = &adas.opened.roster;
-    let shown = Household::open(list, keys, &copy.records);
+    let shown = Household::open(list, keys, &copy.records, Given::Together);
     let name = |of| {
         let mut members = shown.members.iter();
         let member = members.find(|one| one.id == id(of)).unwrap();

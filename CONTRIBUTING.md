@@ -274,9 +274,9 @@ What a household writes is sealed on a member's device. The server keeps it with
 
 | | The server checks | The devices check |
 |---|---|---|
-| The signed list of members | Each new change: its signatures, its author's rights, that it follows the last one, that its sender is its author, and that a new invitation ends within 7 days | All of it, from the founding on, each time, and that it goes on from the list they knew |
+| The signed list of members | Each new change: its signatures, its author's rights, that it follows the last one, that its sender is its author, and that a new invitation ends within 7 days | All of it, from the founding on, each time, and that it goes on from the list they knew. A new device: that it has the last entry which the known one knew |
 | Household keys | That a new key comes with one lock for each member with a login and each open invitation, and with older keys, all of the right length. No lock is kept for an invitation that has expired | That a lock, or an older key, gives the key which the list announces. They use every one that does, and lock a new key to no invitation that has expired |
-| Sealed records | Whose record it is, that the sender may write there, its version, its key number and its length | Who signed each part inside, and that they were allowed to write it |
+| Sealed records | Whose record it is, that the sender may write there, its version, its key number and its length | Who signed each part inside, that they were allowed to write it, and that they saw the same list. That none is missing |
 
 - **The signed list alone decides who may do what.** The tables `member` and `invitation` follow it and are never asked about a right.
 - **A change of the list is made in one place,** `Submitted::make` in `making.rs`, with the new household key, the locks and the record that it needs. The devices in the server's tests use it too.

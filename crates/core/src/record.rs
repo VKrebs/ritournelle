@@ -36,6 +36,7 @@ use crate::crypto::{self, Signature};
 use crate::household::Rejected;
 use crate::keys::{HouseholdKey, KeyRing, MemberSecret};
 use crate::roster::{Refused, Roster};
+use crate::unlock::Place;
 use crate::{Action, Id, may};
 
 const SEAL_PURPOSE: &str = "ritournelle/v1/record";
@@ -110,8 +111,8 @@ pub(crate) struct Part {
     /// the later ones.
     version: u32,
     by: Id,
-    /// The number of the last entry in the list of members when it was written.
-    roster: u32,
+    /// The last entry in the list of members that its author knew.
+    roster: Place,
     /// The very bytes that were signed.
     content: Vec<u8>,
     signature: Signature,
@@ -128,18 +129,39 @@ pub(crate) struct Reading {
 }
 
 /// Why a record, or something in it, is not taken over. Where there are several
-/// reasons, the first of these is told: what the device lacks comes before what
-/// others did wrong, as it can be put right.
+/// reasons, the first of these is told: a sign of a dishonest server comes before
+/// all, and what the device lacks before what others did wrong, as it can be put
+/// right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unread {
+    /// Its author signed it as of another list of members than the one here. Either a
+    /// dishonest server shows people different lists, or the author's app says
+    /// something false. Members should compare what they see.
+    OtherList,
     /// This device does not have the household key that seals it.
     MissingKey,
-    /// It was written with a later list of members than the one here.
+    /// It names a later list of members than the one here, which was not given with
+    /// it. Once the device has fetched everything it is another reason, or none.
     OlderList,
     /// It was made by a newer version of these rules.
     TooNew,
     /// It is damaged, false, or was not allowed.
     Broken,
+    /// There is none, though the list says that there should be: of a present member,
+    /// or of the household. It was never written, or the server holds it back.
+    ///
+    /// Which of the two cannot be told here. A device has to remember the records that
+    /// it saw, by their versions. If it knew this one, writing a first one again would
+    /// lose what others wrote: it asks the person before, as for `Present::Replace`.
+    Missing,
+}
+
+/// Whether the list of members and the records are of one moment, as in
+/// `Everything`. Then no honest record names a later list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Given {
+    Together,
+    Apart,
 }
 
 impl Slot {
@@ -210,24 +232,31 @@ impl SealedRecord {
 
     /// What the record says, without what is not allowed. It never fails: a
     /// record that does not open says nothing.
-    pub(crate) fn read(&self, roster: &Roster, keys: &KeyRing) -> Reading {
+    pub(crate) fn read(&self, roster: &Roster, keys: &KeyRing, given: Given) -> Reading {
         let mut reading = Reading::default();
         let parts = match self.open(roster.household(), keys) {
             Ok(parts) => parts,
             Err(why) => {
                 let newer = why == Unread::MissingKey && self.key > roster.key().number;
-                let why = if newer { Unread::OlderList } else { why };
+                let why = match given {
+                    _ if !newer => why,
+                    Given::Apart => Unread::OlderList,
+                    // Only the server says that there is such a key.
+                    Given::Together => Unread::Broken,
+                };
                 reading.faults.push((None, why));
                 return reading;
             }
         };
         // Whoever has the household key can seal a record again, with older parts or
         // none, as any version. An honest change adds a part for just that version,
-        // so without one nobody answers for the record.
+        // so without one nobody answers for the record. Only a part counts whose
+        // signature fits the list here.
         let mut answered_for = false;
         for part in parts {
-            let judged = self.judge(&part, roster);
-            answered_for |= part.version == self.version && judged != Err(Unread::Broken);
+            let judged = self.judge(&part, roster, given);
+            let signed = matches!(judged, Ok(_) | Err(Unread::TooNew));
+            answered_for |= part.version == self.version && signed;
             match judged {
                 Ok(said) if self.still_counts(&part, roster) && !reading.has(part.kind) => {
                     reading.parts.push((part, said));
@@ -243,11 +272,11 @@ impl SealedRecord {
     }
 
     /// What a part says, if its author was allowed to write it when they did.
-    fn judge(&self, part: &Part, roster: &Roster) -> Result<Said, Unread> {
-        if part.roster > roster.number() {
-            return Err(Unread::OlderList);
+    fn judge(&self, part: &Part, roster: &Roster, given: Given) -> Result<Said, Unread> {
+        if !roster.holds(&part.roster) {
+            return Err(self.judge_of_another_list(part, roster, given));
         }
-        let then = roster.at(part.roster).ok_or(Unread::Broken)?;
+        let then = roster.at(part.roster.number).ok_or(Unread::Broken)?;
         // Whoever wrote as of that list had its household key.
         let sound = (1..=self.version).contains(&part.version) && then.key().number <= self.key;
         if !sound {
@@ -264,6 +293,25 @@ impl SealedRecord {
             .map_err(|_| Unread::Broken)?;
         // Who may write an unknown kind is not known here either.
         Said::from_bytes(kind.ok_or(Unread::TooNew)?, &part.content)
+    }
+
+    /// What to say of a part that names an entry which is not in the list here. Anyone
+    /// who has the household key could make it, so only one that its author signed says
+    /// something about the list, by any keys that they are known to have had.
+    fn judge_of_another_list(&self, part: &Part, roster: &Roster, given: Given) -> Unread {
+        if given == Given::Apart && part.roster.number > roster.number() {
+            return Unread::OlderList;
+        }
+        let message = part.message(roster.household(), self.slot);
+        let mut known = roster.every_public_of(part.by);
+        let signed = known.any(|public| {
+            crypto::verify(&public.sign, SIGN_PURPOSE, &message, &part.signature).is_ok()
+        });
+        if signed && part.roster.number > 0 {
+            Unread::OtherList
+        } else {
+            Unread::Broken
+        }
     }
 
     /// Whether a part that was allowed is still worth something. A name that
@@ -309,14 +357,14 @@ impl Part {
         secret: &MemberSecret,
         roster: &Roster,
     ) -> Self {
-        let (kind, roster_number, content) = (said.kind() as u8, roster.number(), said.to_bytes());
+        let (kind, place, content) = (said.kind() as u8, roster.place(), said.to_bytes());
         let household = roster.household();
-        let message = message(household, slot, kind, version, by, roster_number, &content);
+        let message = message(household, slot, kind, version, by, &place, &content);
         Self {
             kind,
             version,
             by,
-            roster: roster_number,
+            roster: place,
             content,
             signature: secret.signing().sign(SIGN_PURPOSE, &message),
         }
@@ -330,7 +378,7 @@ impl Part {
             self.kind,
             self.version,
             self.by,
-            self.roster,
+            &self.roster,
             &self.content,
         )
     }
@@ -516,7 +564,7 @@ fn message(
     kind: u8,
     version: u32,
     by: Id,
-    roster: u32,
+    roster: &Place,
     content: &[u8],
 ) -> Vec<u8> {
     [
@@ -525,7 +573,8 @@ fn message(
         &[kind],
         &version.to_be_bytes(),
         by.as_bytes(),
-        &roster.to_be_bytes(),
+        &roster.number.to_be_bytes(),
+        &roster.fingerprint,
         content,
     ]
     .concat()

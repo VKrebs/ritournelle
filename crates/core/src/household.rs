@@ -2,10 +2,12 @@
 //! the sealed records. The server never sees one: names, absences and the time
 //! zone are not for it to read.
 
+use std::iter;
+
 use rand_core::CryptoRng;
 
 use crate::keys::{KeyRing, MemberSecret};
-use crate::record::{Part, Profile, Reading, Said, SealedRecord, Settings, Slot, Unread};
+use crate::record::{Given, Part, Profile, Reading, Said, SealedRecord, Settings, Slot, Unread};
 use crate::roster::Roster;
 use crate::{Action, Id, Refusal, Role, may};
 
@@ -30,7 +32,7 @@ pub struct Household {
     /// Everyone who was ever here, in the order of the list.
     pub members: Vec<Member>,
     /// The records of which something was left out, or everything, or that nobody
-    /// answers for, and why.
+    /// answers for, and why. Also those that should be there and are not.
     pub ignored: Vec<(Slot, Unread)>,
 }
 
@@ -63,6 +65,8 @@ pub enum Rejected {
 /// What stands where a record is written.
 #[derive(Clone, Copy, Debug)]
 pub enum Present<'a> {
+    /// There is none. If the device ever saw one there, the person is asked first:
+    /// see `Unread::Missing`.
     None,
     /// Everything in it is kept, or nothing is written. A part that is worth
     /// nothing is no loss if the change takes its place.
@@ -74,8 +78,8 @@ pub enum Present<'a> {
 
 impl Household {
     /// Puts together what the list and the records say. What is not allowed, or
-    /// does not open, is left out and hides nothing else.
-    pub fn open(roster: &Roster, keys: &KeyRing, records: &[SealedRecord]) -> Self {
+    /// does not open, is left out and hides nothing else. What is missing is told.
+    pub fn open(roster: &Roster, keys: &KeyRing, records: &[SealedRecord], given: Given) -> Self {
         let mut household = Self {
             time_zone: None,
             members: members(roster),
@@ -87,7 +91,7 @@ impl Household {
             let fault = if seen.contains(&slot) {
                 Some(Unread::Broken)
             } else {
-                household.take(record, roster, keys)
+                household.take(record, roster, keys, given)
             };
             seen.push(slot);
             // One reason for each record.
@@ -101,11 +105,20 @@ impl Household {
                 household.ignored.push((slot, why));
             }
         }
+        let members = roster.people().into_iter();
+        let members = members.map(|person| Slot::Member(person.id));
+        for slot in iter::once(Slot::Household).chain(members) {
+            if !seen.contains(&slot) {
+                household.ignored.push((slot, Unread::Missing));
+            }
+        }
         household
     }
 
     /// The record that makes this change, for the caller to send. What it does not
-    /// touch in the present record stays as it is, signed by who wrote it.
+    /// touch in the present record stays as it is, signed by who wrote it. The list,
+    /// the keys and the present record are those that the device has just fetched,
+    /// together.
     pub fn write(
         roster: &Roster,
         keys: &KeyRing,
@@ -131,9 +144,9 @@ impl Household {
 
         let before = match present {
             Present::None => Reading::default(),
-            Present::Replace(record) => record.read(roster, keys),
+            Present::Replace(record) => record.read(roster, keys, Given::Together),
             Present::Keep(record) => {
-                let before = record.read(roster, keys);
+                let before = record.read(roster, keys, Given::Together);
                 if let Some(why) = before.loss(said.kind()) {
                     return Err(Rejected::Unread(why));
                 }
@@ -152,8 +165,14 @@ impl Household {
 
     /// Takes over what the record says, and tells what is wrong with it. About
     /// someone who is not in the list nothing is right.
-    fn take(&mut self, record: &SealedRecord, roster: &Roster, keys: &KeyRing) -> Option<Unread> {
-        let reading = record.read(roster, keys);
+    fn take(
+        &mut self,
+        record: &SealedRecord,
+        roster: &Roster,
+        keys: &KeyRing,
+        given: Given,
+    ) -> Option<Unread> {
+        let reading = record.read(roster, keys, given);
         let fault = reading.fault();
         for (_, said) in reading.parts {
             match (record.slot, said) {

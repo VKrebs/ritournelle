@@ -11,7 +11,7 @@ use getrandom::rand_core::UnwrapErr;
 use ritournelle_core::keys::{HouseholdKey, KeyRing, LinkSecret, MemberSecret};
 use ritournelle_core::record::{SealedRecord, Slot};
 use ritournelle_core::roster::{Entry, Roster, SignedEntry};
-use ritournelle_core::unlock::Anchor;
+use ritournelle_core::unlock::{Anchor, Place};
 use ritournelle_core::wire::{Everything, NotOpened, Opened, Submitted};
 use ritournelle_core::{Change, Household, Id, Present, Profile, Role, Wanted};
 use tempfile::TempDir;
@@ -94,6 +94,8 @@ pub struct Device {
     pub member: u8,
     pub secret: &'static MemberSecret,
     pub anchor: Anchor,
+    /// The last entry of the list when the device got its keys.
+    pub since: Place,
 }
 
 /// What a device knows after it asked the server.
@@ -118,6 +120,7 @@ impl Device {
             member,
             secret,
             anchor: roster.anchor(),
+            since: roster.place(),
         }
     }
 
@@ -129,7 +132,13 @@ impl Device {
     }
 
     pub fn open(&self, everything: &Everything) -> Result<Opened, NotOpened> {
-        everything.open(id(self.member), self.secret, &self.anchor, None)
+        everything.open(
+            id(self.member),
+            self.secret,
+            &self.anchor,
+            &self.since,
+            None,
+        )
     }
 
     pub fn takes(&self, everything: Everything) -> Look {
@@ -210,6 +219,7 @@ impl Device {
         Ok(Self {
             member,
             secret,
+            since: roster.place(),
             ..*self
         })
     }

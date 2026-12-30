@@ -5,7 +5,7 @@
 use super::*;
 use crate::crypto::test_random::NotRandom;
 use crate::keys::MemberSecret;
-use crate::unlock::Anchor;
+use crate::unlock::{Anchor, Place};
 
 const SAM: u8 = 2;
 const ALEX: u8 = 3;
@@ -14,6 +14,11 @@ fn id(byte: u8) -> Id {
     Id::from_bytes([byte; 16])
 }
 
+const SINCE: Place = Place {
+    number: 7,
+    fingerprint: [8; 32],
+};
+
 /// What Sam's known device holds.
 fn bundle() -> Bundle {
     Bundle {
@@ -21,6 +26,7 @@ fn bundle() -> Bundle {
         member: id(SAM),
         secret: MemberSecret::from_slice(&[5; 32]).unwrap(),
         anchor: Anchor([6; 32]),
+        since: SINCE,
     }
 }
 
@@ -31,6 +37,7 @@ fn false_bundle(member: u8) -> Bundle {
         member: id(member),
         secret: MemberSecret::from_slice(&[66; 32]).unwrap(),
         anchor: Anchor([66; 32]),
+        since: SINCE,
     }
 }
 
@@ -114,6 +121,7 @@ fn both_devices_show_the_same_code_and_the_bundle_arrives() {
     assert_eq!(got.member, id(SAM));
     assert_eq!(got.secret.to_bytes(), &[5; 32]);
     assert_eq!(got.anchor, Anchor([6; 32]));
+    assert_eq!(got.since, SINCE);
 }
 
 #[test]
@@ -243,7 +251,7 @@ fn one_exchange_keeps_its_code_and_messages() {
     assert_eq!(code, "427 758");
     assert_eq!(
         named,
-        "4df4b003157aa7588391eb737d9e46502dfe64d7b1870cb5e10e6bc9b25c3cbd"
+        "2beeb936c4143c5242086b97942bf709df3b3412da9a922466dfeb871518cc39"
     );
 }
 

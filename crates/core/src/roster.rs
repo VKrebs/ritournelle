@@ -10,7 +10,10 @@
 //! two devices on two different ends: gives each only the changes of some
 //! members. A device keeps the list that it knows, and takes no other that does
 //! not go on from there: `continues` tells. So it is never led back, nor from one
-//! end to the other, but two devices notice only when they compare.
+//! end to the other. A new device takes no list that lacks what the known one knew.
+//! And whatever a member writes names the last entry that they knew, by number and
+//! fingerprint, a `Place`: two devices on two ends notice it as soon as one reads
+//! what the other wrote.
 //!
 //! Checking a list costs one or two signature checks for each change. A new
 //! identifier or key is compared with all earlier ones, which is quadratic in
@@ -20,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::crypto::{self, Signature};
 use crate::keys::{HouseholdKey, KeyNotice, LinkSecret, MemberSecret, Public};
-use crate::unlock::Anchor;
+use crate::unlock::{Anchor, Place};
 use crate::{Action, Id, Person, Refusal, Role, may};
 
 const SIGN_PURPOSE: &str = "ritournelle/v1/roster-entry";
@@ -122,6 +125,9 @@ pub enum Refused {
     /// An invitation that would end in the past or too late: the clock of the device
     /// is wrong. Only the server says so, as the list does not know the time.
     WrongTime,
+    /// The whole list lacks an entry that is known to be in it: this is an older list,
+    /// or another one.
+    OtherList,
     /// It is damaged, false, or makes no sense.
     Broken,
 }
@@ -301,13 +307,18 @@ impl Roster {
     }
 
     /// The list that these entries make, every one checked again. The first must
-    /// be the one that the device knows its household by.
-    pub fn read(entries: &[SignedEntry], anchor: &Anchor) -> Result<Self, Refused> {
+    /// be the one that the device knows its household by, and the entry of `since`
+    /// must be there.
+    pub fn read(entries: &[SignedEntry], anchor: &Anchor, since: &Place) -> Result<Self, Refused> {
         let first = entries.first().ok_or(Refused::Broken)?;
         if first.fingerprint() != anchor.0 {
             return Err(Refused::Broken);
         }
-        Self::build(entries, SignedEntry::check_signed)
+        let roster = Self::build(entries, SignedEntry::check_signed)?;
+        if !roster.holds(since) {
+            return Err(Refused::OtherList);
+        }
+        Ok(roster)
     }
 
     /// The list that the server stored, whose signatures it checked when it took
@@ -426,6 +437,12 @@ impl Roster {
         self.now().public_of(id)
     }
 
+    /// All the keys that someone ever had in this list, if they were ever in it.
+    pub(crate) fn every_public_of(&self, id: Id) -> impl Iterator<Item = &Public> {
+        let member = self.members.iter().filter(move |member| member.id == id);
+        member.flat_map(|member| member.keys.iter().map(|(_, public)| public))
+    }
+
     /// The open ones, also those that have expired.
     pub fn invitations(&self) -> Vec<&Invitation> {
         let open = self.invited.iter().filter(|invited| invited.open);
@@ -454,6 +471,23 @@ impl Roster {
         Anchor(self.fingerprints[0])
     }
 
+    /// The last entry, for what is made now.
+    pub fn place(&self) -> Place {
+        Place {
+            number: self.number,
+            fingerprint: self.end(),
+        }
+    }
+
+    /// Whether this list has the entry that `place` names.
+    pub fn holds(&self, place: &Place) -> bool {
+        let known = place.number.checked_sub(1).and_then(|before| {
+            let place = usize::try_from(before).ok()?;
+            self.fingerprints.get(place)
+        });
+        known == Some(&place.fingerprint)
+    }
+
     /// The number of the last entry.
     pub fn number(&self) -> u32 {
         self.number
@@ -471,6 +505,16 @@ impl Roster {
     /// refuses a list that does not go on from the one it knows.
     pub fn continues(&self, known: &Roster) -> bool {
         self.fingerprints.starts_with(&known.fingerprints)
+    }
+
+    /// Entry `number`, or a place that no list has.
+    #[cfg(test)]
+    pub(crate) fn place_of(&self, number: u32) -> Place {
+        let place = usize::try_from(number).unwrap().wrapping_sub(1);
+        Place {
+            number,
+            fingerprint: self.fingerprints.get(place).copied().unwrap_or_default(),
+        }
     }
 
     fn now(&self) -> View<'_> {

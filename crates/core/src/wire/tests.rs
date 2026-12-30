@@ -106,6 +106,11 @@ fn anchor() -> Anchor {
     HOME.roster.anchor()
 }
 
+/// All that a device knows of the list at first.
+fn founding() -> Place {
+    HOME.roster.place_of(1)
+}
+
 fn writes(
     opened: &Opened,
     present: Present<'_>,
@@ -194,14 +199,22 @@ impl Stored {
 
 fn opens(everything: &Everything, member: u8) -> Result<Opened, NotOpened> {
     let first = everything.entries[0].clone();
-    let anchor = Roster::from_checked(&[first]).unwrap().anchor();
-    everything.open(id(member), keys_of(member), &anchor, None)
+    let founding = Roster::from_checked(&[first]).unwrap();
+    let (anchor, since) = (founding.anchor(), founding.place());
+    everything.open(id(member), keys_of(member), &anchor, &since, None)
 }
 
 fn name_of(opened: &Opened, member: u8) -> Option<String> {
     let mut members = opened.household.members.iter();
     let member = members.find(|one| one.id == id(member)).unwrap();
     member.profile.as_ref().map(|profile| profile.name.clone())
+}
+
+/// What is wrong with the records that are there. Most have none here.
+fn wrong(opened: &Opened) -> Vec<(Slot, Unread)> {
+    let ignored = opened.household.ignored.iter();
+    let there = ignored.filter(|(_, why)| *why != Unread::Missing);
+    there.copied().collect()
 }
 
 /// A signature of these bytes, which fits nothing.
@@ -323,7 +336,7 @@ fn a_device_puts_together_what_the_server_gives() {
             HOME.roster.key().fingerprint
         );
         assert_eq!(name_of(&opened, ALEX).as_deref(), Some("Alex"));
-        assert_eq!(opened.household.ignored, []);
+        assert_eq!(wrong(&opened), []);
     }
 }
 
@@ -331,12 +344,12 @@ fn a_device_puts_together_what_the_server_gives() {
 fn a_device_takes_no_list_that_is_not_right() {
     let given = HOME.given_to(SAM);
     let refused = |given: &Everything, known, why| {
-        let opened = given.open(id(SAM), keys_of(SAM), &anchor(), known);
+        let opened = given.open(id(SAM), keys_of(SAM), &anchor(), &founding(), known);
         assert_eq!(opened.unwrap_err(), why);
     };
 
     let other = Anchor([7; 32]);
-    let opened = given.open(id(SAM), keys_of(SAM), &other, None);
+    let opened = given.open(id(SAM), keys_of(SAM), &other, &founding(), None);
     assert_eq!(opened.unwrap_err(), NotOpened::List(Refused::Broken));
 
     let mut false_one = given.clone();
@@ -351,18 +364,34 @@ fn a_device_takes_no_list_that_is_not_right() {
 
     // A list that goes on is taken.
     let known = opens(&shorter, SAM).unwrap().roster;
-    let opened = given.open(id(SAM), keys_of(SAM), &anchor(), Some(&known));
+    let opened = given.open(id(SAM), keys_of(SAM), &anchor(), &founding(), Some(&known));
     assert_eq!(opened.unwrap().roster, HOME.roster);
+}
+
+#[test]
+fn a_new_device_is_not_shown_a_list_from_before_a_removal() {
+    let before = HOME.given_to(ALEX);
+    let mut home = HOME.clone();
+    home.does(ALEX, &remove(SAM));
+    // What the device that approves the new one knows, in the bundle.
+    let since = home.roster.place();
+    let open = |given: &Everything| {
+        let opened = given.open(id(ALEX), keys_of(ALEX), &anchor(), &since, None);
+        opened.map(|opened| opened.roster.number())
+    };
+
+    assert_eq!(open(&before), Err(NotOpened::OtherList));
+    assert_eq!(open(&home.given_to(ALEX)), Ok(since.number));
 }
 
 #[test]
 fn a_device_tells_its_member_what_became_of_them() {
     let given = HOME.given_to(SAM);
     for nobody in [KIM, NOBODY] {
-        let opened = given.open(id(nobody), keys_of(nobody), &anchor(), None);
+        let opened = given.open(id(nobody), keys_of(nobody), &anchor(), &founding(), None);
         assert_eq!(opened.unwrap_err(), NotOpened::NotAMember, "{nobody}");
     }
-    let opened = given.open(id(SAM), keys_of(ALEX), &anchor(), None);
+    let opened = given.open(id(SAM), keys_of(ALEX), &anchor(), &founding(), None);
     assert_eq!(opened.unwrap_err(), NotOpened::OtherKeys);
 
     let mut home = HOME.clone();
@@ -415,8 +444,7 @@ fn a_device_opens_with_the_newest_key_that_it_can_reach() {
     assert!(opened.lacks_present_key);
     assert!(!home.opens(SAM).lacks_present_key);
     assert_eq!(name_of(&opened, ALEX).as_deref(), Some("Alex"));
-    let ignored = [(slot_of(SAM), Unread::MissingKey)];
-    assert_eq!(opened.household.ignored, ignored);
+    assert_eq!(wrong(&opened), [(slot_of(SAM), Unread::MissingKey)]);
 
     // It is enough to remove Sam, and to go on from there.
     home.does(ALEX, &remove(SAM));

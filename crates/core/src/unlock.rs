@@ -8,6 +8,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use rand_core::CryptoRng;
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::Id;
@@ -29,8 +30,9 @@ const LEAST_PASSES: u32 = 3;
 const MOST_MEMORY_KIB: u32 = 4 * LEAST_MEMORY_KIB;
 const MOST_PASSES: u32 = 4 * LEAST_PASSES;
 
-/// The household, the member, the secret and the anchor, one after the other.
-pub(crate) const CONTENT: usize = 16 + 16 + 32 + 32;
+/// The household, the member, the secret, the anchor, and the number and the
+/// fingerprint of the place, one after the other.
+pub(crate) const CONTENT: usize = 16 + 16 + 32 + 32 + 4 + 32;
 
 /// The characters of a recovery code, 5 bits each: no I, L, O or U.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -46,6 +48,19 @@ const SYMBOLS: usize = DATA + 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Anchor(pub [u8; 32]);
 
+/// The last entry of the list of members that someone knew when they made something.
+/// The number alone would not tell one list from another: a dishonest server can keep
+/// two devices on two lists that are equally long.
+///
+/// The form is part of what is signed and sealed: never change it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub number: u32,
+    /// Of that entry. Each entry names the one before it, so this stands for all of
+    /// them up to there.
+    pub fingerprint: [u8; 32],
+}
+
 /// What a member needs on a new device, and what each means of unlocking locks.
 #[derive(Debug)]
 pub struct Bundle {
@@ -53,6 +68,11 @@ pub struct Bundle {
     pub member: Id,
     pub secret: MemberSecret,
     pub anchor: Anchor,
+    /// The last entry that was known when this was made. The new device takes no list
+    /// without it, such as one from before a removal. It is only as recent as that:
+    /// what a password, a passkey or a recovery code locks says nothing of what came
+    /// later, until it is locked again.
+    pub since: Place,
 }
 
 /// How hard a password is to try. It is kept with the lock and is not secret:
@@ -129,6 +149,8 @@ impl Bundle {
                 self.member.as_bytes(),
                 self.secret.to_bytes(),
                 &self.anchor.0,
+                &self.since.number.to_be_bytes(),
+                &self.since.fingerprint,
             ]
             .concat(),
         )
@@ -142,12 +164,18 @@ impl Bundle {
         }
         let (household, rest) = bytes.split_at(16);
         let (member, rest) = rest.split_at(16);
-        let (secret, anchor) = rest.split_at(32);
+        let (secret, rest) = rest.split_at(32);
+        let (anchor, rest) = rest.split_at(32);
+        let (number, fingerprint) = rest.split_at(4);
         Ok(Self {
             household: Id::from_bytes(household.try_into().map_err(|_| Unreadable)?),
             member: Id::from_bytes(member.try_into().map_err(|_| Unreadable)?),
             secret: MemberSecret::from_slice(secret)?,
             anchor: Anchor(anchor.try_into().map_err(|_| Unreadable)?),
+            since: Place {
+                number: u32::from_be_bytes(number.try_into().map_err(|_| Unreadable)?),
+                fingerprint: fingerprint.try_into().map_err(|_| Unreadable)?,
+            },
         })
     }
 }

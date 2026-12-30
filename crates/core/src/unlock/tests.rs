@@ -21,12 +21,18 @@ fn id(byte: u8) -> Id {
     Id::from_bytes([byte; 16])
 }
 
+const SINCE: Place = Place {
+    number: 7,
+    fingerprint: [8; 32],
+};
+
 fn bundle() -> Bundle {
     Bundle {
         household: id(HOUSEHOLD),
         member: id(SAM),
         secret: MemberSecret::from_slice(&[5; 32]).unwrap(),
         anchor: Anchor([6; 32]),
+        since: SINCE,
     }
 }
 
@@ -72,6 +78,7 @@ fn each_means_opens_the_same_bundle() {
         assert_eq!(opened.member, id(SAM));
         assert_eq!(opened.secret.to_bytes(), &[5; 32]);
         assert_eq!(opened.anchor, Anchor([6; 32]));
+        assert_eq!(opened.since, SINCE);
     }
 }
 
@@ -88,7 +95,15 @@ fn one_means_does_not_open_the_lock_of_another() {
 #[test]
 fn a_bundle_reads_back_from_exactly_its_bytes() {
     let bytes = bundle().to_bytes();
-    let parts = [&[HOUSEHOLD; 16][..], &[SAM; 16], &[5; 32], &[6; 32]].concat();
+    let parts = [
+        &[HOUSEHOLD; 16][..],
+        &[SAM; 16],
+        &[5; 32],
+        &[6; 32],
+        &[0, 0, 0, 7],
+        &[8; 32],
+    ]
+    .concat();
     let read = Bundle::from_slice(&bytes).unwrap();
 
     assert_eq!(*bytes, parts);
@@ -96,6 +111,7 @@ fn a_bundle_reads_back_from_exactly_its_bytes() {
     assert_eq!(read.member, id(SAM));
     assert_eq!(read.secret.to_bytes(), &[5; 32]);
     assert_eq!(read.anchor, Anchor([6; 32]));
+    assert_eq!(read.since, SINCE);
     // Neither bytes left over nor bytes missing.
     assert!(refused(Bundle::from_slice(&[&parts[..], &[0]].concat())));
     for length in 0..parts.len() {
@@ -130,12 +146,12 @@ fn a_bundle_that_names_another_household_or_member_is_refused() {
     };
     let opens = |locked: &[u8]| !refused(open_as_sam(Means::Passkey, &key, locked));
 
-    assert!(opens(&sealed(HOUSEHOLD, SAM, 96)));
-    assert!(!opens(&sealed(9, SAM, 96)));
-    assert!(!opens(&sealed(HOUSEHOLD, 9, 96)));
+    assert!(opens(&sealed(HOUSEHOLD, SAM, 132)));
+    assert!(!opens(&sealed(9, SAM, 132)));
+    assert!(!opens(&sealed(HOUSEHOLD, 9, 132)));
     // Neither bytes left over nor bytes missing.
-    assert!(!opens(&sealed(HOUSEHOLD, SAM, 97)));
-    assert!(!opens(&sealed(HOUSEHOLD, SAM, 95)));
+    assert!(!opens(&sealed(HOUSEHOLD, SAM, 133)));
+    assert!(!opens(&sealed(HOUSEHOLD, SAM, 131)));
 }
 
 #[test]
@@ -189,20 +205,23 @@ const STORED_BY_PASSWORD: &str = "\
     01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4dc156e5e7735f15\
      6e6d5686465eaad1084df9c7e9c7bac9df28a137f119bd4e15a4b29be7160bad\
      587e7cf52e78e4f011a25d9c47d6021d40e4e4e4715a9721cc400e88a3a57ba1\
-     b81f80419509fb53a9a1f373b235f82bc6e895d9ecbf7e5c0d9c2b4393c79135\
-     cd2ddce14e006d7df2";
+     b81f80419509fb53a9a1f373b235f82bc6e895d9ecbf7e5c0d57efd59a4866ce\
+     5dc00ed76d42dc0adb6b5c0e85b7075b7cf956c1072b0f8502c8e78c82588f98\
+     b06545cc659db379ce733cdb8a";
 const STORED_BY_PASSKEY: &str = "\
     01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4d4778f8e54d5879\
      fb7ac7e3e6c3bf6dfae227b7e1649d49230be08ff5d6bdafbfc95affc5b0308f\
      d54b4f1211155d07f4c8553e986c2a7e686bdc448159dd53422ec7fdba699e5a\
-     ee1c09225303877734251587000c3efcdeb1623ac262c0b2e2a9e8bd1a34cb5b\
-     aaf55bbfb250806b3c";
+     ee1c09225303877734251587000c3efcdeb1623ac262c0b2e2685e105c346079\
+     effd96f849b1954be9be11eff85d2285f1b031d1b32dc5ee7adcd5f41c5422ff\
+     148725a2689b8f32700c3ed977";
 const STORED_BY_RECOVERY: &str = "\
     01af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4d48d4b417c74635\
      71f97ee9245fc57221ea62b88d13945d92e28d39d2efef8f9dd7e5ed2f063e25\
      2d13656d076c70abdcc67f3d42b4be492158b227f742195ffe09aaa562146395\
-     31dec56275a061feece620725655d2a582cc4429c0547844a754eb713b8cb3df\
-     b747d822e3477f358b";
+     31dec56275a061feece620725655d2a582cc4429c0547844a7241d02f3df2b95\
+     c113ea08ee7a94d6bfc4a775aaa7610efc99d95fb56e1058158301b54a686a48\
+     54137cb8cdf69350d93e4e89ec";
 
 #[test]
 fn the_proof_does_not_unlock() {

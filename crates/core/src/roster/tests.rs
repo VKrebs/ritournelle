@@ -189,7 +189,7 @@ impl Home {
     }
 
     fn read_again(&self) -> Result<Roster, Refused> {
-        Roster::read(&self.entries, &self.roster.anchor())
+        read(&self.entries, &self.roster.anchor())
     }
 
     /// The identifiers of the open invitations.
@@ -234,7 +234,7 @@ static HISTORY: LazyLock<Home> = LazyLock::new(|| {
 fn before(number: u32) -> Home {
     let entries = &HISTORY.entries[..usize::try_from(number).unwrap() - 1];
     Home {
-        roster: Roster::read(entries, &HISTORY.roster.anchor()).unwrap(),
+        roster: read(entries, &HISTORY.roster.anchor()).unwrap(),
         entries: entries.to_vec(),
     }
 }
@@ -280,6 +280,15 @@ fn right_signers(roster: &Roster, entry: &Entry) -> (&'static Signing, Option<&'
 fn sign_rightly(roster: &Roster, entry: &Entry) -> SignedEntry {
     let (by, second) = right_signers(roster, entry);
     sign_bytes(entry.to_bytes(), by, second)
+}
+
+/// As a device that knows only the founding.
+fn read(entries: &[SignedEntry], anchor: &Anchor) -> Result<Roster, Refused> {
+    let founding = Place {
+        number: 1,
+        fingerprint: anchor.0,
+    };
+    Roster::read(entries, anchor, &founding)
 }
 
 /// The fingerprint that a list with this first entry would be known by.
@@ -570,7 +579,7 @@ fn a_change_signed_by_someone_else_is_refused() {
         let mut refuses = |false_one: &SignedEntry, what: &str| match &mut home {
             Some(home) => home.refuses(false_one, Refused::Broken, what),
             None => {
-                let read = Roster::read(std::slice::from_ref(false_one), &anchor_of(false_one));
+                let read = read(std::slice::from_ref(false_one), &anchor_of(false_one));
                 assert_eq!(read, Err(Refused::Broken), "{what}");
             }
         };
@@ -623,7 +632,7 @@ fn a_change_signed_by_someone_else_is_refused() {
 fn a_list_with_an_entry_changed_removed_or_swapped_is_refused() {
     let entries = &HISTORY.entries;
     let anchor = HISTORY.roster.anchor();
-    let read = |entries: &[SignedEntry]| Roster::read(entries, &anchor);
+    let read = |entries: &[SignedEntry]| read(entries, &anchor);
     assert!(read(entries).is_ok());
 
     for place in 0..entries.len() {
@@ -679,9 +688,9 @@ fn another_household_is_refused_by_the_anchor() {
     home.does(ALEX, invite(FIRST, None));
 
     // In itself the list is good.
-    let its_own = Roster::read(&entries, &roster.anchor()).unwrap();
+    let its_own = read(&entries, &roster.anchor()).unwrap();
     assert_eq!(its_own.invitations()[0].public, link(FIRST).public());
-    let read = Roster::read(&entries, &home.roster.anchor());
+    let read = read(&entries, &home.roster.anchor());
     assert_eq!(read, Err(Refused::Broken));
     // Nor does one go on where the other began.
     home.refuses(&entries[1], Refused::OutOfDate, "from the other household");
@@ -979,7 +988,7 @@ fn keys_that_cannot_be_used_are_refused() {
         let entries = announcing(public).into_iter();
         entries.map(|(mut home, signed)| match signed.read().unwrap().change {
             RosterChange::Found { .. } => {
-                Roster::read(std::slice::from_ref(&signed), &anchor_of(&signed)).map(|_| ())
+                read(std::slice::from_ref(&signed), &anchor_of(&signed)).map(|_| ())
             }
             _ => home.roster.accept(&signed),
         })
@@ -1090,6 +1099,41 @@ fn a_device_refuses_a_list_shorter_than_the_one_it_knows() {
     assert!(!other.roster.continues(whole));
     other.does(SAM, invite(24, None));
     assert!(!other.roster.continues(whole));
+}
+
+#[test]
+fn a_list_without_an_entry_that_is_known_is_refused() {
+    let entries = &HISTORY.entries;
+    let whole = &HISTORY.roster;
+    // Someone was removed with the last entry. The server shows a new device what
+    // was before, and nothing in it is false.
+    let shorter = &entries[..entries.len() - 1];
+    let read = |entries: &[SignedEntry], since| Roster::read(entries, &whole.anchor(), &since);
+    assert_eq!(read(shorter, whole.place()), Err(Refused::OtherList));
+    assert_eq!(read(entries, whole.place()).as_ref(), Ok(whole));
+
+    // Any earlier one will do, by its number and its fingerprint.
+    for number in 1..whole.number() {
+        let since = before(number + 1).roster.place();
+        assert_eq!(since.number, number);
+        assert!(read(entries, since).is_ok());
+        let other = Place {
+            number: number + 1,
+            ..since
+        };
+        assert_eq!(read(entries, other), Err(Refused::OtherList));
+    }
+    for number in [0, u32::MAX] {
+        let nowhere = Place {
+            number,
+            ..whole.place()
+        };
+        assert_eq!(read(entries, nowhere), Err(Refused::OtherList));
+    }
+    // As long, but another change came last.
+    let mut other = before(whole.number());
+    other.does(SAM, add(LEE));
+    assert_eq!(read(&other.entries, whole.place()), Err(Refused::OtherList));
 }
 
 #[test]
@@ -1320,7 +1364,7 @@ fn a_false_value_in_any_field_is_refused_though_signed_rightly() {
             if number == 1 {
                 let nobody = &HISTORY.roster;
                 let signed = sign_rightly(nobody, &other);
-                let read = Roster::read(std::slice::from_ref(&signed), &anchor_of(&signed));
+                let read = read(std::slice::from_ref(&signed), &anchor_of(&signed));
                 assert_eq!(read, Err(why), "{what}");
             } else {
                 let mut home = before(number);
@@ -1349,7 +1393,7 @@ fn the_server_reads_its_own_list_without_the_signatures() {
         .collect();
     let roster = Roster::from_checked(&unsigned).unwrap();
     assert_eq!(roster, HISTORY.roster);
-    assert!(Roster::read(&unsigned, &roster.anchor()).is_err());
+    assert!(read(&unsigned, &roster.anchor()).is_err());
 }
 
 #[test]
@@ -1397,7 +1441,7 @@ fn an_entry_has_one_form_only() {
             let other = sign_bytes(bytes, by, second);
             assert_eq!(other.read(), Err(why), "{what}, entry {number}");
             if number == 1 {
-                let read = Roster::read(std::slice::from_ref(&other), &anchor_of(&other));
+                let read = read(std::slice::from_ref(&other), &anchor_of(&other));
                 assert_eq!(read, Err(why), "{what}");
             } else {
                 home.refuses(&other, why, what);
@@ -1443,7 +1487,7 @@ fn an_entry_cut_anywhere_is_refused() {
             };
             let answer = match &mut roster {
                 Some(roster) => roster.accept(&cut),
-                None => Roster::read(std::slice::from_ref(&cut), &anchor_of(&cut)).map(|_| ()),
+                None => read(std::slice::from_ref(&cut), &anchor_of(&cut)).map(|_| ()),
             };
             assert_eq!(answer, Err(Refused::Broken), "{length} bytes of {number}");
         }
@@ -1478,7 +1522,7 @@ fn random_bytes_are_refused() {
             ..good.clone()
         };
         assert!(roster.accept(&signed).is_err());
-        assert!(Roster::read(std::slice::from_ref(&signed), &anchor_of(&signed)).is_err());
+        assert!(read(std::slice::from_ref(&signed), &anchor_of(&signed)).is_err());
     }
     assert_eq!(roster, home.roster);
 }
@@ -1512,7 +1556,7 @@ fn stored_forms_still_open() {
     let written: String = anchor.0.map(|byte| format!("{byte:02x}")).concat();
     assert_eq!(written, STORED_ANCHOR);
 
-    let roster = Roster::read(&entries, &anchor).unwrap();
+    let roster = read(&entries, &anchor).unwrap();
 
     assert_eq!(roster.people().len(), 2);
     let kinds = entries.iter().map(|signed| {
