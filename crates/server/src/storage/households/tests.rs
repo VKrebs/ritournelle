@@ -1,6 +1,5 @@
 //! The tests of `households`.
 
-use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
@@ -16,7 +15,8 @@ use tempfile::TempDir;
 use super::*;
 use crate::devices::{
     A, ADA, B, BO, Device, KIM, LINK, Look, NEW, OPEN, SAM, THEIRS, UNKNOWN, a_and_b, ada, alone,
-    forge, forge_renewal, id, link_of, new_keys_of, only_a, rng, sam,
+    files_with, forge, forge_renewal, id, link_of, mended, new_keys_of, only_a, rng, sam,
+    time_zone_of,
 };
 use crate::storage::now;
 
@@ -59,6 +59,10 @@ fn wrong_time(denied: &Denied) -> bool {
 
 fn not_found(denied: &Denied) -> bool {
     matches!(denied, Denied::NotFound)
+}
+
+fn not_signed_in(denied: &Denied) -> bool {
+    matches!(denied, Denied::NotSignedIn)
 }
 
 fn broken(denied: &Denied) -> bool {
@@ -116,7 +120,7 @@ fn a_device_gets_what_it_needs() {
     );
     let names = [ADA, SAM, KIM].map(|member| look.name_of(member));
     assert_eq!(names, [Some("Ada"), Some("Sam"), Some("Kim")]);
-    let zone = look.opened.household.time_zone.as_deref();
+    let zone = time_zone_of(&look.opened.household);
     assert_eq!(zone, Some("Europe/Paris"));
 }
 
@@ -125,35 +129,46 @@ fn someone_who_is_no_member_with_a_login_gets_nothing() {
     let (_folder, storage) = a_and_b();
     let honest = ada().looks(&storage);
     let (cancel, record) = (honest.cancel(OPEN), honest.away(KIM, true));
-    let mended = Mended {
-        older: vec![Older {
-            number: 1,
-            sealed_with: 2,
-            sealed: vec![0; 73],
-        }],
+    let mended = mended();
+    let kim = Device {
+        member: KIM,
+        ..ada()
     };
-    let before = all(&storage);
+    let asks = |caller: &Caller, expected: fn(&Denied) -> bool| {
+        let before = all(&storage);
+        let asked = [
+            storage.everything(caller).map(drop),
+            storage.change(caller, &cancel, now()),
+            storage.write_record(caller, &record),
+            // Even what is there already.
+            storage.write_record(caller, &honest.everything.records[0]),
+            storage.mend(caller, &mended),
+        ];
+        for answer in asked {
+            let refused = answer.unwrap_err();
+            assert!(expected(&refused), "{caller:?}: {refused:?}");
+        }
+        assert!(all(&storage) == before);
+    };
 
     // Kim has no login, Bo is of another household, and nobody has the last ones.
     for (household, member) in [(A, KIM), (A, BO), (A, UNKNOWN), (UNKNOWN, ADA), (0, 0)] {
         let caller = Caller {
             household: id(household),
             member: id(member),
+            ..ada().caller()
         };
-        let asked = [
-            storage.everything(&caller).map(drop),
-            storage.change(&caller, &cancel, now()),
-            storage.write_record(&caller, &record),
-            // Even what is there already.
-            storage.write_record(&caller, &honest.everything.records[0]),
-            storage.mend(&caller, &mended),
-        ];
-        for answer in asked {
-            let refused = answer.unwrap_err();
-            assert!(not_found(&refused), "{household:x} {member:x}: {refused:?}");
-        }
+        asks(&caller, not_signed_in);
     }
-    assert!(all(&storage) == before);
+    // Nor with a session, if only the tables say that Kim has a login.
+    {
+        let mut connection = storage.hold_database();
+        let transaction = connection.transaction().unwrap();
+        let account = devices::insert_login(&transaction, id(A), id(KIM), "kim", now());
+        give_account(&transaction, id(A), id(KIM), account, Role::Member).unwrap();
+        transaction.commit().unwrap();
+    }
+    asks(&kim.caller(), not_found);
     // It is fine from someone who is.
     storage.mend(&ada().caller(), &mended).unwrap();
 }
@@ -502,30 +517,6 @@ fn whoever_renews_their_keys_keeps_their_earlier_locks() {
     assert_eq!(sam.looks(&storage).name_of(ADA), Some("Ada"));
 }
 
-/// The files of the folder that hold one of these texts or bytes.
-///
-/// Windows refuses to read a file of which a part is locked, as in two files
-/// of a running server. Neither can hold any: the lock file is empty, and
-/// `-shm` is an index of page numbers.
-fn files_with(folder: &Path, wanted: &[&[u8]]) -> Vec<String> {
-    let index = format!("{}-shm", super::super::DATABASE);
-    let locked = [super::super::LOCK, &index];
-    fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap())
-        .filter(|entry| !(cfg!(windows) && locked.iter().any(|name| entry.file_name() == *name)))
-        .filter(|entry| {
-            let content = fs::read(entry.path()).unwrap();
-            wanted.iter().any(|wanted| {
-                // The database splits long content over its pages.
-                let piece = &wanted[..wanted.len().min(32)];
-                content.windows(piece.len()).any(|part| part == piece)
-            })
-        })
-        .map(|entry| entry.file_name().into_string().unwrap())
-        .collect()
-}
-
 const NAME: &str = "bertille-longname";
 
 /// Household A with one more member, whose user name is looked for.
@@ -541,8 +532,16 @@ fn a_removed_members_user_name_and_locks_are_in_no_file() {
     let locks = storage.test_locks(id(A)).into_iter();
     let mut lock = locks.filter(|(holder, ..)| *holder == id(NEW));
     let (_, _, lock) = lock.next_back().unwrap();
-    // The start of a lock is on the page of its row.
-    let wanted = [NAME.as_bytes(), &lock];
+    // All that let them in: the start of a lock is on the page of its row.
+    let proof = devices::proof_of(NAME);
+    let wanted = [
+        NAME.as_bytes(),
+        &lock,
+        &fingerprint("ritournelle/v1/password-check", proof.as_bytes()),
+        &devices::lock_of(NAME, "password"),
+        &devices::lock_of(NAME, "recovery"),
+        &devices::token_of(id(A), id(NEW)).fingerprint(),
+    ];
     for wanted in wanted {
         assert!(!files_with(folder.path(), &[wanted]).is_empty());
     }
@@ -772,9 +771,9 @@ fn only_one_is_stored(pair: usize, changes: AtOnce) {
     let (winner, stored) = match &results {
         [Ok(()), Err(Denied::OutOfDate)] => (ada, &adas),
         // Removed by the other in the meantime.
-        [Ok(()), Err(Denied::NotFound)] if !adas.older.is_empty() => (ada, &adas),
+        [Ok(()), Err(Denied::NotSignedIn)] if !adas.older.is_empty() => (ada, &adas),
         [Err(Denied::OutOfDate), Ok(())] => (sam, &sams),
-        [Err(Denied::NotFound), Ok(())] if !sams.older.is_empty() => (sam, &sams),
+        [Err(Denied::NotSignedIn), Ok(())] if !sams.older.is_empty() => (sam, &sams),
         _ => panic!("pair {pair}: {results:?}"),
     };
     let look = winner.looks(&storage);
@@ -866,6 +865,7 @@ fn nobody_renews_their_keys_without_end() {
     let start = now();
     date_all(&storage, start - 400 * DAY);
     let mut sam = sam();
+    let caller = sam.caller();
     let mut renews = |at: i64| {
         let new: &'static _ = Box::leak(Box::new(MemberSecret::random(&mut rng())));
         let renewal = sam.looks(&storage).renew(new);
@@ -881,11 +881,7 @@ fn nobody_renews_their_keys_without_end() {
     }
     let fifth = renews(start).unwrap();
     // Sent again, it is no other one.
-    let again = Caller {
-        household: id(A),
-        member: id(SAM),
-    };
-    storage.change(&again, &fifth, start).unwrap();
+    storage.change(&caller, &fifth, start).unwrap();
     assert!(too_many(&renews(start + DAY - 1).unwrap_err()));
     renews(start + DAY).unwrap();
     // It is for each member: Ada still can.
@@ -1279,7 +1275,7 @@ fn a_repeated_change_is_accepted_once() {
     signed_again.entry.signature = other.entry.signature.clone();
     refuses(&storage, &ada, &signed_again, out_of_date);
     refuses(&storage, &ada, &other, out_of_date);
-    refuses(&storage, &sam, &removal, not_found);
+    refuses(&storage, &sam, &removal, not_signed_in);
 
     // Later than others too.
     ada.does(&storage, |look| look.add(NEW, "Lee"));
@@ -1566,7 +1562,7 @@ fn each_member_sends_an_older_key_once() {
     let answer = storage.mend(&ada, &with(2));
     assert!(out_of_date(&answer.unwrap_err()));
     assert!(older_keys_by(&storage).starts_with(&both));
-    assert!(not_found(&storage.mend(&sam, &with(1)).unwrap_err()));
+    assert!(not_signed_in(&storage.mend(&sam, &with(1)).unwrap_err()));
 }
 
 #[test]

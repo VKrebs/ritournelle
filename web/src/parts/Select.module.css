@@ -5,11 +5,26 @@
   gap: var(--space-1);
 }
 
+/* Under a field there is room for a sentence. Under a list among fields there is the same. */
+.among {
+  composes: select;
+  padding-block-end: calc(var(--space-1) + var(--line-room));
+}
+
 /* As wide as a list needs, and never wider than what holds it. */
 .box {
   position: relative;
   width: 100%;
   max-width: var(--field);
+}
+
+.wide {
+  position: relative;
+  width: 100%;
+}
+
+.strong {
+  font-weight: var(--weight-strong);
 }
 
 /* Little room at the sides, so that a long choice is read whole on the narrowest phone. */
@@ -23,6 +38,14 @@
   background: var(--board);
   font-size: var(--size-3);
   cursor: pointer;
+}
+
+/* Without a box around it. */
+.quiet {
+  composes: field;
+  padding-inline-end: calc(var(--arrow) + var(--space-3));
+  border-color: transparent;
+  color: var(--ink-soft);
 }
 
 .arrow {

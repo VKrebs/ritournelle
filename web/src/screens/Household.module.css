@@ -1,5 +1,4 @@
-.pages {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: var(--space-5);
+/* The household, and the way out: narrow, so that a button is near its sentence. */
+.narrow {
+  max-width: var(--form);
 }

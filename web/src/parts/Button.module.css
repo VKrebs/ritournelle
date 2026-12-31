@@ -10,11 +10,19 @@
   border-radius: var(--radius);
   background: none;
   cursor: pointer;
+
+  &[aria-disabled="true"] {
+    color: var(--ink-soft);
+    cursor: default;
+  }
 }
 
-/* Words alone. */
+/* Words alone, underlined as a link is. */
 .plain {
   composes: button;
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: var(--space-1);
 }
 
 .outline {
@@ -26,5 +34,28 @@
 
 .icon {
   composes: button;
+  flex: none;
   border: var(--stroke) solid var(--edge);
+
+  &[aria-pressed="true"] {
+    border-color: var(--ink);
+    background: var(--tint);
+  }
+}
+
+/* The one that a screen is there for. It is filled, and an outline while it cannot be used. */
+.main {
+  composes: button;
+  width: 100%;
+  padding-inline: var(--space-4);
+  border: var(--stroke) solid var(--ink);
+  background: var(--ink);
+  color: var(--board);
+  font-size: var(--size-3);
+  font-weight: var(--weight-strong);
+
+  &[aria-disabled="true"] {
+    border-color: var(--edge);
+    background: none;
+  }
 }

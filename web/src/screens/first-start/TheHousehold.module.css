@@ -1,0 +1,6 @@
+/* What came from the device, apart from what is typed. */
+.days {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

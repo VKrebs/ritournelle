@@ -8,7 +8,8 @@ const settled = 500;
 // Later than this, a reload would surprise someone who is reading.
 const soon = 10_000;
 
-export function startOffline(): void {
+/** `loaded` settles once this page has all of its files, or could not get them. */
+export function startOffline(loaded: Promise<void>): void {
   // The development server has no worker, and without HTTPS the browser offers none.
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) {
     return;
@@ -20,10 +21,10 @@ export function startOffline(): void {
     window.addEventListener(type, () => (used = true), { capture: true, once: true });
   }
   // The app works without it, so a browser that refuses is not an error to show.
-  register(() => used).catch(() => {});
+  register(() => used, loaded).catch(() => {});
 }
 
-async function register(used: () => boolean): Promise<void> {
+async function register(used: () => boolean, loaded: Promise<void>): Promise<void> {
   const { waiting } = await navigator.serviceWorker.register("/service-worker.js");
   // Waiting is a complete build that arrived while an earlier one showed this page. On a first
   // visit there is no earlier one, and nothing to reload.
@@ -43,5 +44,7 @@ async function register(used: () => boolean): Promise<void> {
   if (document.readyState !== "complete") {
     await new Promise((resolve) => window.addEventListener("load", resolve, { once: true }));
   }
+  // The files of this build are gone once the next one has taken over.
+  await loaded.catch(() => {});
   window.setTimeout(() => waiting.postMessage("take over"), settled);
 }

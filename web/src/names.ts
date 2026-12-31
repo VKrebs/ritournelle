@@ -14,6 +14,9 @@ export function capitalised<Name extends string>(name: Name, language: string): 
   return (first.toLocaleUpperCase(language) + rest.join("")) as Name;
 }
 
+/** A time zone as people read it, such as "America/New York". Every language writes them so. */
+export const zoneName = (zone: string) => zone.replaceAll("_", " ") as Text;
+
 /** These countries, named and sorted as the language does. */
 export function countriesByName(
   regions: readonly string[],

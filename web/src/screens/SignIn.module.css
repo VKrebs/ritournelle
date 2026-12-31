@@ -1,0 +1,11 @@
+/* A line to tap, as high as a control, with the browser's own mark. */
+.forgot {
+  width: fit-content;
+  min-height: var(--touch);
+  padding-block: calc((var(--touch) - var(--line-room)) / 2);
+  cursor: pointer;
+}
+
+.invitation {
+  color: var(--ink-soft);
+}

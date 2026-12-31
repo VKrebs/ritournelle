@@ -1,13 +1,23 @@
 // Installing, opening without waiting for the network, and moving to a newer build.
-import { test as base, chromium, expect, type Page } from "@playwright/test";
+import { chromium, expect, type Page } from "@playwright/test";
 import { screenList } from "../src/screen-list.ts";
 import { serveCopy, textOfBuild } from "./builds.ts";
+import { signedInAt } from "./households.ts";
+import { test as base } from "./signed-in.ts";
 
 const test = base.extend<{ build: Awaited<ReturnType<typeof serveCopy>> }>({
-  build: async ({ browserName: _ }, use) => {
-    const build = await serveCopy();
+  build: async ({ shared }, use) => {
+    const build = await serveCopy(shared);
     await use(build);
     await build.remove();
+  },
+  // On both servers. They have one cookie, as a browser tells no ports apart.
+  storageState: ({ shared, build, signedIn }, use) => {
+    if (!signedIn) {
+      return use(undefined);
+    }
+    const [there, here] = [signedInAt(shared), signedInAt(build.url)];
+    return use({ ...there, origins: [...there.origins, ...here.origins] });
   },
 });
 
@@ -169,19 +179,21 @@ test("the app opens when the server cannot be reached", async ({ page, build }) 
   await visit(page, build.url);
   await build.stop();
   const failed: string[] = [];
-  // The worker's own tries to reach the server are expected to fail, and About asks it for the
-  // address of the source.
+  // The worker's own tries to reach the server are expected to fail, and so are the questions to
+  // the server itself: for the household, and for the address of the source.
   page.on("requestfailed", (request) => {
     // The next page gives up what the one before was still loading.
     const givenUp = request.failure()?.errorText === "net::ERR_ABORTED";
-    if (!givenUp && request.serviceWorker() === null && !request.url().endsWith("/api/about")) {
+    if (!givenUp && request.serviceWorker() === null && !request.url().includes("/api/")) {
       failed.push(request.url());
     }
   });
   for (const { path } of [...screenList, { path: "/?x=1" }, { path: "/nowhere" }]) {
     await page.goto(build.url + path);
     await expect(heading(page)).toBeVisible();
+    await expect(page.getByRole("navigation")).toBeVisible();
   }
+  await expect(page.getByText("Your household could not be opened.")).toBeVisible();
   await page.goto(`${build.url}/about`);
   await expect(page.getByTestId("core-version")).toHaveText(/^Version \d/);
   await page.evaluate(() => document.fonts.ready);
@@ -189,6 +201,27 @@ test("the app opens when the server cannot be reached", async ({ page, build }) 
   // A file of the app is itself, also when opened in a tab.
   const image = await page.goto(`${build.url}/icons/icon-192.png`);
   expect(image?.headers()["content-type"]).toBe("image/png");
+});
+
+test.describe("signed out", () => {
+  test.use({ signedIn: false });
+
+  test("the app opens when the server cannot be reached, and says so", async ({ page, build }) => {
+    await visit(page, build.url);
+    await expect(heading(page)).toHaveText("Welcome back");
+    await build.stop();
+    for (const { path } of screenList) {
+      await page.goto(build.url + path);
+      const titles: Record<string, string> = {
+        "/about": "About",
+        "/server-knows": "What this server knows",
+      };
+      await expect(heading(page)).toHaveText(titles[path] ?? "The app cannot open yet");
+    }
+    await page.goto(build.url);
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(page.locator("form")).toHaveCount(0);
+  });
 });
 
 test.describe("in French", () => {
@@ -280,10 +313,45 @@ test("the new build is asked to take over only once the page has loaded", async 
   expect(sinceLoad).toBeGreaterThanOrEqual(500);
 });
 
+test("the new build is asked to take over only once this page has all of its files", async ({
+  page,
+  build,
+}) => {
+  await visitTwice(page, build.url);
+  build.upgrade();
+  await page.reload();
+  await newBuildWaits(page);
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("asked") !== null) {
+      return;
+    }
+    // A keeper that takes longer to load than the rest of the page.
+    window.Worker = class extends EventTarget {
+      onmessage: ((event: { data: unknown }) => void) | null = null;
+      constructor() {
+        super();
+        setTimeout(() => this.onmessage?.({ data: { kind: "loaded" } }), 1500);
+      }
+      postMessage() {}
+      terminate() {}
+    } as unknown as typeof Worker;
+    const post = ServiceWorker.prototype.postMessage;
+    ServiceWorker.prototype.postMessage = function (...message) {
+      sessionStorage.setItem("asked", String(performance.now()));
+      (post as (...args: unknown[]) => void).apply(this, message);
+    };
+  });
+  await page.reload();
+  await expect(page.getByText(nextText)).toBeVisible({ timeout: 40_000 });
+  const asked = Number(await page.evaluate(() => sessionStorage.getItem("asked")));
+  expect(asked).toBeGreaterThanOrEqual(2000);
+});
+
 test("another open tab keeps working on the earlier build", async ({ page, context, build }) => {
   await visitTwice(page, build.url);
   const other = await context.newPage();
   const loads = await countLoads(other);
+  await reachWorker(other);
   await other.goto(build.url);
   await expect(other.getByText(nowText)).toBeVisible();
   build.upgrade();
@@ -299,8 +367,42 @@ test("another open tab keeps working on the earlier build", async ({ page, conte
   await other.getByRole("navigation").getByRole("link", { name: "Household" }).click();
   await other.getByRole("main").getByRole("link", { name: "About" }).click();
   await expect(other.getByTestId("core-version")).toHaveText(/^Version \d/);
+  // Signing in too: only the shared rules know that this can be no user name.
+  expect(await signInTo(other, "l éa")).toBe("bad_user_name");
   expect(await loads()).toBe(1);
+  const files = other.workers().map((worker) => new URL(worker.url()).pathname);
+  expect(files).toEqual([expect.stringMatching(/^\/assets\/worker-(?!build2)/)]);
 });
+
+/** Lets a test talk to the worker of the keeper, as no screen does yet. */
+function reachWorker(page: Page) {
+  return page.addInitScript(() => {
+    const { Worker } = window;
+    window.Worker = class extends Worker {
+      constructor(...input: ConstructorParameters<typeof Worker>) {
+        super(...input);
+        Object.assign(window, { keeperWorker: this });
+      }
+    };
+  });
+}
+
+/** Asks the keeper to sign someone in, and gives the reason why it does not. */
+function signInTo(page: Page, userName: string): Promise<string> {
+  return page.evaluate(
+    (userName) =>
+      new Promise((resolve) => {
+        const { keeperWorker } = window as unknown as { keeperWorker: Worker };
+        keeperWorker.addEventListener("message", ({ data }) => {
+          if (data.id === -1) {
+            resolve(data.failure);
+          }
+        });
+        keeperWorker.postMessage({ id: -1, step: "signIn", input: { userName, password: "" } });
+      }),
+    userName,
+  );
+}
 
 for (const [when, use] of [
   ["a key was pressed", (page: Page) => page.keyboard.press("Tab")],
@@ -404,7 +506,9 @@ test("an address of a proxy reaches the server", async ({ page, context, build }
   await page.goto(`${build.url}/cdn-cgi/access/authorized?code=1`);
   await expect(heading(page)).toHaveText("Calendar");
   expect(page.url()).toBe(`${build.url}/calendar`);
-  expect(await context.cookies()).toMatchObject([{ name: "session", value: "new" }]);
+  expect(await context.cookies()).toContainEqual(
+    expect.objectContaining({ name: "session", value: "new" }),
+  );
 });
 
 /** The addresses of the files that are kept on the device. */

@@ -1,7 +1,6 @@
 // "Dates and numbers", a section of Household: the country whose habits the app follows, what a
 // person changed of them, and what that gives.
 import { useState } from "react";
-import { useDay } from "../day";
 import {
   type Formats as CountryFormats,
   type Formatted,
@@ -14,6 +13,7 @@ import { type TextName, useFormats, useText } from "../language";
 import { capitalised, countriesByName } from "../names";
 import { Select } from "../parts/Select";
 import { usePersonal, useRegion } from "../region";
+import { useToday } from "../session";
 import styles from "./Formats.module.css";
 
 /** A day of the week, from 1 for Monday: 1 January 2024 was one. */
@@ -94,7 +94,7 @@ export function Formats() {
   const text = useText();
   const { language, firstDay } = useFormats();
   const [region, setRegion] = useRegion();
-  const today = useDay();
+  const today = useToday();
   return (
     <section className={styles.formats}>
       <h2>{text("formats.title")}</h2>

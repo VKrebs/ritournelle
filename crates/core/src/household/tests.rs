@@ -1,15 +1,13 @@
 //! The tests of `household`.
 
 use super::*;
-use crate::record::tests::{ALEX, Home, KIM, NOBODY, SAM, id, keys_of, name, person, slot_of};
+use crate::record::tests::{
+    ALEX, Home, KIM, NOBODY, SAM, id, keys_of, name, person, slot_of, time_zone, zone_of,
+};
 use crate::roster::RosterChange;
 
 fn away(of: u8, away: bool) -> Change {
     Change::Away { of: id(of), away }
-}
-
-fn time_zone(name: &str) -> Change {
-    Change::TimeZone(name.to_owned())
 }
 
 fn rejected(home: &Home, by: u8, change: Change, why: Rejected) {
@@ -144,7 +142,7 @@ fn a_removed_member_whose_record_is_gone_leaves_no_name() {
 }
 
 #[test]
-fn only_a_manager_changes_the_time_zone() {
+fn only_a_manager_changes_the_settings() {
     let mut home = Home::with_names();
 
     refused(
@@ -158,8 +156,13 @@ fn only_a_manager_changes_the_time_zone() {
     refused(&home, SAM, name(KIM, ""), Refusal::NotAManager);
 
     let mut expected = home.shown();
-    home.makes(ALEX, time_zone("America/Montreal"));
-    expected.time_zone = Some("America/Montreal".to_owned());
+    let new = Settings {
+        name: "The Attic".to_owned(),
+        time_zone: "America/Montreal".to_owned(),
+        first_day: 7,
+    };
+    home.makes(ALEX, Change::Settings(new.clone()));
+    expected.settings = Some(new);
     assert_eq!(home.shown(), expected);
 }
 
@@ -189,7 +192,42 @@ fn a_time_zone_that_cannot_be_one_is_refused() {
     ];
     for name in names {
         home.makes(ALEX, time_zone(name));
-        assert_eq!(home.shown().time_zone.as_deref(), Some(name));
+        assert_eq!(zone_of(&home.shown()), Some(name));
+    }
+}
+
+fn settings(name: &str, first_day: u8) -> Change {
+    Change::Settings(Settings {
+        name: name.to_owned(),
+        time_zone: "Europe/Paris".to_owned(),
+        first_day,
+    })
+}
+
+#[test]
+fn a_household_is_called_what_a_member_could_be() {
+    let mut home = Home::of_three();
+    let (longest, too_long) = ("é".repeat(50), "é".repeat(51));
+
+    for bad in ["", " ", "Home ", "Ho\nme", "Ho\u{202e}me", &too_long] {
+        rejected(&home, ALEX, settings(bad, 1), Rejected::BadName);
+    }
+    for good in ["Rue des Lilas", "すみれ荘", &longest] {
+        home.makes(ALEX, settings(good, 1));
+        assert_eq!(home.shown().settings.unwrap().name, good);
+    }
+}
+
+#[test]
+fn a_week_begins_on_one_of_its_seven_days() {
+    let mut home = Home::of_three();
+
+    for bad in [0, 8, 255] {
+        rejected(&home, ALEX, settings("Home", bad), Rejected::BadFirstDay);
+    }
+    for good in 1..=7 {
+        home.makes(ALEX, settings("Home", good));
+        assert_eq!(home.shown().settings.unwrap().first_day, good);
     }
 }
 

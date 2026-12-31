@@ -21,8 +21,8 @@ const types: Record<string, string> = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
 };
 
-/** What Today says in the copy after so many upgrades. */
-export const textOfBuild = (build: number) => (build === 1 ? "No chores yet." : `Build ${build}.`);
+/** What the navigation calls History in the copy after so many upgrades. */
+export const textOfBuild = (build: number) => (build === 1 ? "History" : `Build ${build}.`);
 
 /** What the build puts into the worker, as `vite.config.ts` writes it. */
 const workerData = (folder: string) =>
@@ -46,24 +46,29 @@ function upgrade(folder: string, build: number): void {
     return name;
   };
   const script = find(/^index-.*\.js$/);
+  const keeper = find(/^worker-.*\.js$/);
   const rules = find(/\.wasm$/);
   const nextScript = `index-build${build}.js`;
+  const nextKeeper = `worker-build${build}.js`;
   const nextRules = `rules-build${build}.wasm`;
   const earlierList = workerData(folder);
   let code = read(`assets/${script}`);
   code = change(code, textOfBuild(build - 1), textOfBuild(build));
-  code = change(code, rules, nextRules);
+  code = change(code, keeper, nextKeeper);
   writeFileSync(join(assets, nextRules), readFileSync(join(assets, rules)));
+  writeFileSync(join(assets, nextKeeper), change(read(`assets/${keeper}`), rules, nextRules));
   writeFileSync(join(assets, nextScript), code);
   writeFileSync(join(folder, "index.html"), change(read("index.html"), script, nextScript));
   rmSync(join(assets, script));
+  rmSync(join(assets, keeper));
   rmSync(join(assets, rules));
   // The worker of the next build keeps the files of the next build.
   const worker = change(read("service-worker.js"), earlierList, workerData(folder));
   writeFileSync(join(folder, "service-worker.js"), worker);
 }
 
-export async function serveCopy() {
+/** `household` is the address of a real server, which answers what is asked about the household. */
+export async function serveCopy(household: string) {
   const folder = mkdtempSync(join(tmpdir(), "ritournelle-build-"));
   cpSync(dist, folder, { recursive: true });
   /** Every request that reached the server, with what it was answered. */
@@ -90,6 +95,12 @@ export async function serveCopy() {
     }
     if (path === "/api/about") {
       return answer(200, "application/json", '{"source":"https://code.example.org/build"}');
+    }
+    if (path.startsWith("/api/")) {
+      const { cookie = "" } = request.headers;
+      const real = await fetch(household + path, { method: request.method, headers: { cookie } });
+      const type = real.headers.get("content-type") ?? "";
+      return answer(real.status, type, Buffer.from(await real.arrayBuffer()));
     }
     const login = logins.get(path);
     if (login !== undefined) {
@@ -130,7 +141,7 @@ export async function serveCopy() {
     });
 
   return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    url: `http://localhost:${(server.address() as AddressInfo).port}`,
     requests,
     upgrade: () => upgrade(folder, ++builds),
     /** From now on, this file is answered with an error, as not there, or with other content. */

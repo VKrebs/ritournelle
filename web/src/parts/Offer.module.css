@@ -1,0 +1,12 @@
+.offer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+/* The button goes under the sentence once that would get narrow. */
+.sentence {
+  flex: 1 1 var(--sentence);
+}

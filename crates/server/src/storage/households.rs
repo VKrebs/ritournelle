@@ -1,12 +1,11 @@
 //! Households: their signed lists of members, the sealed records, the locked keys,
-//! and the accounts and invitations beside them.
+//! and the invitations beside them. `accounts` has what lets a member in.
 //!
 //! The signed list alone says who is a member and who may do what. The tables
 //! `member` and `invitation` follow it, to tie accounts and times to it, and
 //! never decide a right.
 
 use std::fmt;
-use std::time::Duration;
 
 use ritournelle_core::crypto::Signature;
 use ritournelle_core::keys::Older;
@@ -17,18 +16,32 @@ use ritournelle_core::{Id, Refusal, Role};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use tracing::warn;
 
-use super::{BUSY_TIMEOUT, Storage};
+use super::accounts::{AccountId, account_of, delete_unused_sessions};
+use super::{Storage, without_waiting};
+#[cfg(test)]
+use crate::devices;
 
-/// Who asks, as their session says.
+/// Who asks, as their session says. That it is still there is asked again wherever
+/// something is read or changed for them.
 #[derive(Clone, Copy, Debug)]
 pub struct Caller {
     pub household: Id,
     pub member: Id,
+    /// The fingerprint of its token.
+    pub session: [u8; 32],
+    /// Whether this is noted as its first use of the day.
+    pub first_use_today: bool,
 }
 
 /// Why nothing was read or changed.
 #[derive(Debug)]
 pub enum Denied {
+    /// Nobody is signed in with this session, or not any more.
+    NotSignedIn,
+    /// Nobody has this user name, or the password is another. Which one is not told.
+    WrongNameOrPassword,
+    /// The first account of this server is there already.
+    AlreadySetUp,
     Refused(Refusal),
     NotFound,
     /// Something else came first: the device has to look again.
@@ -198,6 +211,13 @@ impl Storage {
                  and the server tries again every hour. Check the free disk space."
             );
         }
+        if let Err(failure) = delete_unused_sessions(&connection, now) {
+            let kind = failure.sqlite_error_code();
+            warn!(
+                "Could not delete the sessions that ended ({kind:?}). Nobody can use them, and \
+                 the server tries again every hour. Check the free disk space."
+            );
+        }
         empty_wal(&connection);
     }
 }
@@ -205,11 +225,13 @@ impl Storage {
 /// The list of members of the caller's household. Its signatures were checked
 /// when each entry came.
 ///
-/// Whoever is not in it, or has no login there, learns nothing more.
+/// Whoever is not in it, or has no login there, learns nothing more. Nor does anyone
+/// whose session ended, also while their request was on its way.
 fn list_for(
     transaction: &Transaction<'_>,
     caller: &Caller,
 ) -> Result<(Vec<SignedEntry>, Roster), Denied> {
+    account_of(transaction, caller)?;
     let entries = entries(transaction, caller.household)?;
     if entries.is_empty() {
         return Err(Denied::NotFound);
@@ -313,7 +335,63 @@ fn store(
     Ok(deleted)
 }
 
-fn entries(transaction: &Transaction<'_>, household: Id) -> Result<Vec<SignedEntry>, Denied> {
+/// Stores the founding of a household, which was checked, with its first records.
+/// `roster` is the list with it, and `account` that of the founder.
+pub(super) fn found(
+    transaction: &Transaction<'_>,
+    roster: &Roster,
+    founding: &Submitted,
+    records: [&SealedRecord; 2],
+    account: AccountId,
+    now: i64,
+) -> Result<(), Denied> {
+    let household = roster.household();
+    let entry = founding.entry.read()?;
+    insert_household(transaction, household, now)?;
+    // Before the list is followed, as a manager has an account.
+    give_account(transaction, household, entry.by, account, Role::Manager)?;
+    store(transaction, roster, founding, &entry, now)?;
+    for record in records {
+        put_record(transaction, household, record)?;
+    }
+    Ok(())
+}
+
+fn insert_household(
+    transaction: &Transaction<'_>,
+    household: Id,
+    now: i64,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "INSERT INTO household (id, created_at) VALUES (?1, ?2)",
+        (household.as_bytes(), now),
+    )
+}
+
+/// Ties an account to a member, who may be there without one.
+fn give_account(
+    transaction: &Transaction<'_>,
+    household: Id,
+    member: Id,
+    account: AccountId,
+    role: Role,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "INSERT INTO member (household_id, id, account_id, manager) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT DO UPDATE SET account_id = excluded.account_id",
+        (
+            household.as_bytes(),
+            member.as_bytes(),
+            account,
+            role == Role::Manager,
+        ),
+    )
+}
+
+pub(super) fn entries(
+    transaction: &Transaction<'_>,
+    household: Id,
+) -> Result<Vec<SignedEntry>, Denied> {
     let rows = transaction
         .prepare(
             "SELECT content, signature, second FROM roster_entry
@@ -477,9 +555,9 @@ fn insert_entry(
 }
 
 /// Makes `member` and `invitation` say what the list says, after any change of
-/// it. The locks of whoever goes, and their account, go with them. Of the open
-/// invitations in the list, only those that have not expired at `now` are there.
-/// Tells whether anything was deleted.
+/// it. The locks of whoever goes, and their account with all that lets them in, go
+/// with them. Of the open invitations in the list, only those that have not expired at
+/// `now` are there. Tells whether anything was deleted.
 fn follow(transaction: &Transaction<'_>, roster: &Roster, now: i64) -> rusqlite::Result<bool> {
     let household = roster.household();
     let mut open = roster.invitations();
@@ -634,16 +712,15 @@ fn delete_record(
 
 /// Moves what is in `-wal` into the database and empties it, so that what was
 /// deleted is in neither.
-fn empty_wal(connection: &Connection) {
+pub(super) fn empty_wal(connection: &Connection) {
     // Without waiting: a backup that is reading would hold up every request.
     // What was deleted stays deleted, and this is done again every hour.
-    let emptied = connection.busy_timeout(Duration::ZERO).and_then(|()| {
+    let emptied = without_waiting(connection, |connection| {
         connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
             Ok(row.get::<_, i64>(0)? == 0)
         })
     });
-    let restored = connection.busy_timeout(BUSY_TIMEOUT);
-    if !matches!((emptied, restored), (Ok(true), Ok(()))) {
+    if !matches!(emptied, Ok(true)) {
         warn!(
             "Deleted data may still be in the data folder: it could not be cleared now, as while \
              a backup is being made. The server tries again every hour."
@@ -663,7 +740,8 @@ impl Storage {
 
     /// Takes the founding of a household, or the change with which someone comes in:
     /// `roster` is the list with it. It is checked and stored as any other change,
-    /// with an account beside it, until these two have addresses.
+    /// with an account beside it. No address takes the second yet, and the first only on
+    /// a new server.
     pub fn add_test_login(
         &self,
         roster: &Roster,
@@ -673,32 +751,18 @@ impl Storage {
     ) -> Result<(), Denied> {
         submitted.check(roster, now)?;
         let entry = submitted.entry.read().unwrap();
-        let member = entry.by;
         let household = roster.household();
-        let home = household.as_bytes();
         let mut connection = self.hold_database();
         let transaction = connection.transaction().unwrap();
-        transaction
-            .execute(
-                "INSERT INTO household VALUES (?1, unixepoch()) ON CONFLICT DO NOTHING",
-                [home],
-            )
-            .unwrap();
-        let account: [u8; 16] = transaction
-            .query_row(
-                "INSERT INTO account VALUES (randomblob(16), ?1, unixepoch()) RETURNING id",
-                [user_name],
-                |row| row.get(0),
-            )
-            .unwrap();
         // The founder manages the household, and nobody else who comes in does.
-        transaction
-            .execute(
-                "INSERT INTO member VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT DO UPDATE SET account_id = excluded.account_id",
-                (home, member.as_bytes(), account, roster.number() == 1),
-            )
-            .unwrap();
+        let role = if roster.number() == 1 {
+            insert_household(&transaction, household, now).unwrap();
+            Role::Manager
+        } else {
+            Role::Member
+        };
+        let account = devices::insert_login(&transaction, household, entry.by, user_name, now);
+        give_account(&transaction, household, entry.by, account, role).unwrap();
         store(&transaction, roster, submitted, &entry, now).unwrap();
         transaction.commit().unwrap();
         Ok(())
@@ -753,7 +817,10 @@ impl Storage {
             let of = match table.as_str() {
                 "server" => continue,
                 "household" => "id",
-                "account" => "(SELECT household_id FROM member WHERE account_id = account.id)",
+                "account" => "(SELECT household_id FROM member WHERE account_id = one.id)",
+                "password" | "recovery" | "session" => {
+                    "(SELECT household_id FROM member WHERE member.account_id = one.account_id)"
+                }
                 // Fails for a new table that does not name the household.
                 _ => "household_id",
             };
@@ -764,7 +831,7 @@ impl Storage {
                 .collect();
             let row = row.join(", ");
             found.extend(texts(&format!(
-                "SELECT concat_ws(' ', '{table}', {row}) FROM {table} WHERE {only} ORDER BY 1"
+                "SELECT concat_ws(' ', '{table}', {row}) FROM {table} AS one WHERE {only} ORDER BY 1"
             )));
         }
         found

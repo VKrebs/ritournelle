@@ -1,0 +1,67 @@
+/* At least as high as the screen, so that the ribbon is at its bottom. */
+.entrance {
+  display: flex;
+  flex-direction: column;
+  min-height: var(--screen);
+}
+
+/* The name, and at the other end the language and the display: under it, where text is large. */
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  width: 100%;
+  max-width: var(--width);
+  margin-inline: auto;
+  padding-block-start: var(--top-room);
+  padding-inline: var(--gutter);
+}
+
+.product {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--touch);
+  min-height: var(--touch);
+  font-family: var(--font-hand);
+  font-size: var(--size-2);
+  font-weight: var(--weight-hand);
+  line-height: var(--leading-hand);
+  text-decoration: none;
+}
+
+.choices {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* These three are in line with the content of a screen. */
+.back,
+.asking,
+.pages {
+  width: 100%;
+  max-width: var(--width);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.back {
+  padding-block-start: var(--space-4);
+}
+
+.asking {
+  padding-block: var(--space-6);
+}
+
+.pages {
+  padding-block-end: var(--space-5);
+}
+
+/* On paper, the name and what the screen itself says. */
+@media print {
+  .choices,
+  .pages {
+    display: none;
+  }
+}

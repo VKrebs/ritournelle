@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { cutChoices } from "./lists.ts";
+import { test } from "./signed-in.ts";
+import { choicesKept } from "./storage.ts";
 
 const regions: Record<string, { languages: string[]; firstDay: number; writesLike?: string }> =
   JSON.parse(readFileSync(join(import.meta.dirname, "..", "src", "regions.json"), "utf8"));
@@ -42,7 +44,9 @@ test("the browser can format every locale of the table of countries", async ({ p
   expect(unknown).toEqual([]);
 });
 
-const example = (page: Page) => page.getByRole("main").getByRole("status");
+/** "Dates and numbers", the section around the list of countries. */
+const section = (page: Page) => page.locator("section", { has: country(page) });
+const example = (page: Page) => section(page).getByRole("status");
 const country = (page: Page) => page.getByRole("combobox", { name: /^(Country|Pays)$/ });
 const part = (page: Page) => page.locator("details");
 const summary = (page: Page) => page.locator("summary");
@@ -51,7 +55,6 @@ const choices = (page: Page, name: string) => list(page, name).locator("option")
 const lists = ["First day of the week", "Short dates", "Time", "Numbers"];
 const choose = (page: Page, name: string, label: string) =>
   list(page, name).selectOption({ label });
-const storage = (page: Page) => page.evaluate(() => ({ ...localStorage }));
 
 /**
  * Opens Household on a Wednesday in March: the line under the country follows the day, and the
@@ -118,7 +121,7 @@ test("a personal choice stays with another country, until it is given back", asy
 
   await choose(page, "First day of the week", "Sunday (same as country)");
   await expect(example(page)).toContainText("Weeks start on Sunday.");
-  expect(await storage(page)).toEqual({ "ritournelle.region": "US" });
+  expect(await choicesKept(page)).toEqual({ "ritournelle.region": "US" });
 });
 
 test("the example comes before the part, which says how much is changed", async ({ page }) => {
@@ -194,7 +197,7 @@ test("personal choices last and reach another tab", async ({ page, context }) =>
   await choose(page, "Short dates", "2026-12-28");
   await choose(page, "Time", "2:30 PM");
   await choose(page, "Numbers", "1.000,5");
-  expect(await storage(page)).toEqual({
+  expect(await choicesKept(page)).toEqual({
     "ritournelle.region": "ES",
     "ritournelle.first-day": "6",
     "ritournelle.dates": "ymd",

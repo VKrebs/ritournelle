@@ -5,10 +5,13 @@
 compile_error!("The feature `server` is not for browsers.");
 
 pub mod approval;
+pub mod code;
 pub mod crypto;
+pub mod device;
 mod form;
 mod household;
 mod id;
+pub mod keeper;
 pub mod keys;
 mod making;
 mod names;
@@ -26,7 +29,7 @@ pub use household::{Change, Household, Member, Present, Rejected};
 pub use id::{Id, NotAnId};
 pub use making::{NotMade, Wanted};
 pub use permission::{Action, Person, Refusal, Role, may};
-pub use record::Profile;
+pub use record::{Profile, Settings};
 
 /// The version of these rules, so that a program can tell which ones it runs.
 pub fn version() -> &'static str {

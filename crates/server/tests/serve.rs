@@ -1,15 +1,21 @@
 mod common;
 
 use std::fs;
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::Stdio;
 use std::thread;
 use std::time::Duration;
 #[cfg(unix)]
 use std::time::Instant;
 
-use common::{Server, program, send, wait};
+use common::{Server, code_in, cookie_in, program, send, wait};
+use getrandom::SysRng;
+use getrandom::rand_core::UnwrapErr;
+use ritournelle_core::device::{DeviceName, set_up};
+use ritournelle_core::unlock::{Means, UserName, Work, from_password, unlock};
+use ritournelle_core::wire::{AskWork, Message, SignIn, SignedIn};
+use ritournelle_core::{Profile, Settings};
 
 #[test]
 fn starts_answers_and_stops_cleanly() {
@@ -146,7 +152,8 @@ fn the_log_holds_nothing_from_a_request() {
         ("", ask(format!("GET /{MARKER}?{MARKER}"))),
         // Refused.
         ("404", ask(format!("GET /api/{MARKER}"))),
-        ("405", ask(format!("POST /api/health?{MARKER}"))),
+        // Not from the page of the app.
+        ("403", ask(format!("POST /api/health?{MARKER}"))),
         ("405", ask(format!("{MARKER} /{MARKER}"))),
         // A host that is not this server's.
         (
@@ -198,7 +205,7 @@ fn the_log_holds_nothing_from_a_request() {
         "GET /api/health 200 ",
         "GET (page) ",
         "GET (unknown) 404 ",
-        "POST /api/health 405 ",
+        "POST /api/health 403 ",
         "(other) (page) 405 ",
     ] {
         assert!(log.contains(line), "{line}: {log}");
@@ -288,4 +295,146 @@ fn a_source_that_is_not_a_web_address_stops_the_start() {
         // Refused before anything is done with the data.
         assert!(!data.exists(), "{value}");
     }
+}
+
+#[test]
+fn a_household_is_set_up_and_still_there_after_a_restart() {
+    const PASSWORD: &str = "four unrelated words here";
+    let state = |server: &Server, cookie: &str| {
+        let (status, _, body) = server.ask("GET", "/api/session", &[("Cookie", cookie)], b"");
+        assert_eq!(status, 200);
+        String::from_utf8(body).unwrap()
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let server = Server::start(folder.path());
+    let code = server.setup_code();
+    assert_eq!(state(&server, "none=1"), r#"{"state":"new"}"#);
+
+    let settings = Settings {
+        name: "Rue des Lilas".into(),
+        time_zone: "Europe/Paris".into(),
+        first_day: 1,
+    };
+    let profile = Profile { name: "Ada".into() };
+    let user_name = UserName::parse("ada").unwrap();
+    let device = DeviceName::parse("Firefox, Linux").unwrap();
+    let mut rng = UnwrapErr(SysRng);
+    let made = set_up(settings, profile, user_name.clone(), PASSWORD, &mut rng);
+    let message = made.unwrap().0.message(&code.to_lowercase(), &device);
+    let (status, headers, _) = server.ask("POST", "/api/setup", &[], &message.to_bytes());
+    assert_eq!(status, 204);
+    let cookie = cookie_in(&headers).to_owned();
+    assert_eq!(state(&server, &cookie), r#"{"state":"signed_in"}"#);
+
+    let backup = program()
+        .args(["backup", "-", "--data"])
+        .arg(folder.path())
+        .output()
+        .unwrap();
+    assert!(backup.status.success(), "{backup:?}");
+    // The code is said once, and is nowhere else.
+    let has = |content: &[u8]| {
+        content
+            .windows(code.len())
+            .any(|part| part == code.as_bytes())
+    };
+    assert!(!has(&backup.stdout));
+    let (_, log) = server.stop();
+    assert_eq!(log.matches(&code).count(), 1, "{log}");
+    for entry in fs::read_dir(folder.path()).unwrap() {
+        assert!(!has(&fs::read(entry.unwrap().path()).unwrap()));
+    }
+
+    let server = Server::start(folder.path());
+
+    assert_eq!(state(&server, &cookie), r#"{"state":"signed_in"}"#);
+    let ask = AskWork {
+        user_name: user_name.clone(),
+    };
+    let (_, _, work) = server.ask("POST", "/api/session/work", &[], &ask.to_bytes());
+    let work = Work::from_bytes(&work).unwrap();
+    let (proof, key) = from_password(&user_name, PASSWORD, &work).unwrap();
+    let sign_in = SignIn {
+        user_name,
+        proof,
+        device,
+    };
+    let (status, headers, given) = server.ask("POST", "/api/session", &[], &sign_in.to_bytes());
+    assert_eq!(status, 200);
+    assert_eq!(
+        state(&server, cookie_in(&headers)),
+        r#"{"state":"signed_in"}"#
+    );
+    let given = SignedIn::from_bytes(&given).unwrap();
+    let (household, member) = (given.household, given.member);
+    unlock(household, member, Means::Password, &key, &given.lock).unwrap();
+    // It is not new any more, so it says nothing.
+    let (_, log) = server.stop();
+    assert!(!log.contains("code"), "{log}");
+    assert!(!log.lines().any(|line| code_in(line).is_some()), "{log}");
+}
+
+#[test]
+fn the_code_is_said_even_when_the_log_is_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let said = || {
+        let mut server = program()
+            .args(["serve", "--listen", "127.0.0.1:0", "--data"])
+            .arg(folder.path())
+            .env("RITOURNELLE_LOG", "off")
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let lines = BufReader::new(server.stderr.take().unwrap()).lines();
+        let lines: Vec<_> = lines.take(3).map(Result::unwrap).collect();
+        server.kill().unwrap();
+        server.wait().unwrap();
+        lines
+    };
+
+    let (first, second) = (said(), said());
+
+    assert!(first[0].contains("enter this code"), "{first:?}");
+    let codes = [&first[1], &second[1]].map(|line| code_in(line).unwrap().to_owned());
+    // Each start makes another one.
+    assert_ne!(codes[0], codes[1]);
+}
+
+/// As when the program that started it reads nothing of it.
+#[test]
+fn a_server_runs_on_when_nobody_reads_what_it_says() {
+    // How the server ended by itself, or `None` once it answers and still runs.
+    let end = || {
+        let folder = tempfile::tempdir().unwrap();
+        // Free a moment ago: with nothing to read, the server cannot say which it takes.
+        let free = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = free.local_addr().unwrap();
+        drop(free);
+        let mut server = program()
+            .args(["serve", "--listen", &address.to_string(), "--data"])
+            .arg(folder.path())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(server.stderr.take());
+
+        let outcome = (0..100).find_map(|_| {
+            thread::sleep(Duration::from_millis(50));
+            let asked = ["health", "--listen", &address.to_string()];
+            let healthy = program().args(asked).output().unwrap().status.success();
+            // Asked last: what answers may be another server that took the port.
+            let ended = server.try_wait().unwrap();
+            (healthy || ended.is_some()).then_some(ended)
+        });
+
+        let _ = server.kill();
+        let _ = server.wait();
+        outcome.expect("the server runs, but does not answer")
+    };
+
+    // Another test may have taken the port since, and then the server rightly ends. One
+    // that ends each time has another reason.
+    let ends: Vec<_> = (0..3).map_while(|_| end()).collect();
+
+    assert!(ends.len() < 3, "the server ended each time: {ends:?}");
 }

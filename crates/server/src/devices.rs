@@ -3,18 +3,24 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::path::Path;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use getrandom::SysRng;
 use getrandom::rand_core::UnwrapErr;
-use ritournelle_core::keys::{HouseholdKey, KeyRing, LinkSecret, MemberSecret};
+use ritournelle_core::crypto::fingerprint;
+use ritournelle_core::device::{DeviceName, Seen, SetUpDraft, set_up};
+use ritournelle_core::keys::{HouseholdKey, KeyRing, LinkSecret, MemberSecret, Older};
 use ritournelle_core::record::{SealedRecord, Slot};
 use ritournelle_core::roster::{Entry, Roster, SignedEntry};
-use ritournelle_core::unlock::{Anchor, Place};
-use ritournelle_core::wire::{Everything, NotOpened, Opened, Submitted};
-use ritournelle_core::{Change, Household, Id, Present, Profile, Role, Wanted};
+use ritournelle_core::unlock::{Anchor, Place, Proof, UserName, Work};
+use ritournelle_core::wire::{Everything, Mended, NotOpened, Opened, SignIn, Submitted};
+use ritournelle_core::{Change, Household, Id, Present, Profile, Role, Settings, Wanted};
+use rusqlite::Transaction;
 use tempfile::TempDir;
 
+use crate::sessions::Token;
+use crate::storage::accounts::{self, AccountId};
 use crate::storage::households::{Caller, Denied};
 use crate::storage::{Storage, database_path, now};
 
@@ -81,6 +87,75 @@ pub fn link_of(household: u8, invitation: u8) -> &'static LinkSecret {
     LINKS.get((household, invitation), LinkSecret::random)
 }
 
+/// The session that each member of these tests has from the start.
+pub fn token_of(household: Id, member: Id) -> Token {
+    let names = [&household.as_bytes()[..], member.as_bytes()].concat();
+    Token::of_a_test(fingerprint("test/session", &names))
+}
+
+/// What a browser sends for a session.
+pub fn cookie_of(token: &Token) -> String {
+    let cookie = token.cookie();
+    let (sent, _attributes) = cookie.to_str().unwrap().split_once(';').unwrap();
+    sent.to_owned()
+}
+
+/// What the device of someone sends for their password. Working it out from one would
+/// take each test a while.
+pub fn proof_of(user_name: &str) -> Proof {
+    postcard::from_bytes(&fingerprint("test/proof", user_name.as_bytes())).unwrap()
+}
+
+/// What stands for the keys of someone, locked by a `means`. It looks like a lock, and
+/// nothing opens it.
+pub fn lock_of(user_name: &str, means: &str) -> Vec<u8> {
+    let bytes = fingerprint(means, user_name.as_bytes());
+    let rest = bytes.into_iter().cycle().take(172);
+    std::iter::once(1).chain(rest).collect()
+}
+
+/// The name of the device on which someone is signed in from the start.
+pub fn device_of(user_name: &str) -> DeviceName {
+    DeviceName::parse(&format!("Phone of {user_name}")).unwrap()
+}
+
+/// The work for everyone's password, but for the salt.
+pub const WORK: Work = Work {
+    memory_kib: 65536,
+    passes: 3,
+    salt: [5; 16],
+};
+
+/// What someone sends who knows the password of `knows`.
+pub fn sign_in_as(user_name: &str, knows: &str) -> SignIn {
+    SignIn {
+        user_name: UserName::parse(user_name).unwrap(),
+        proof: proof_of(knows),
+        device: DeviceName::parse("Firefox, Linux").unwrap(),
+    }
+}
+
+/// An account with a password and a session.
+pub fn insert_login(
+    transaction: &Transaction<'_>,
+    household: Id,
+    member: Id,
+    user_name: &str,
+    now: i64,
+) -> AccountId {
+    let login = accounts::Login {
+        user_name: &UserName::parse(user_name).unwrap(),
+        work: &WORK,
+        proof: &proof_of(user_name),
+        password_lock: &lock_of(user_name, "password"),
+        recovery_lock: &lock_of(user_name, "recovery"),
+    };
+    let account = accounts::insert_account(transaction, &login, now).unwrap();
+    let (token, device) = (token_of(household, member), device_of(user_name));
+    accounts::insert_session(transaction, account, &token, &device, now).unwrap();
+    account
+}
+
 /// The device of a member, with what it keeps for itself.
 #[derive(Clone, Copy)]
 pub struct Device {
@@ -106,7 +181,7 @@ impl Device {
     pub fn founds(storage: &Storage, household: u8, member: u8, user_name: &str) -> Self {
         let secret = keys_of(household, member);
         let founded = Submitted::found(id(household), id(member), secret, &mut rng());
-        let (roster, founding) = founded.unwrap();
+        let (roster, _, founding) = founded.unwrap();
         let stored = storage.add_test_login(&roster, &founding, user_name, now());
         stored.unwrap();
         Self {
@@ -122,7 +197,13 @@ impl Device {
         Caller {
             household: id(self.household),
             member: id(self.member),
+            session: self.token().fingerprint(),
+            first_use_today: false,
         }
+    }
+
+    pub fn token(&self) -> Token {
+        token_of(id(self.household), id(self.member))
     }
 
     pub fn open(&self, everything: &Everything) -> Result<Opened, NotOpened> {
@@ -297,7 +378,7 @@ impl Look {
     }
 
     pub fn time_zone(&self, name: &str) -> SealedRecord {
-        self.record(Change::TimeZone(name.to_owned()))
+        self.record(change_time_zone(name))
     }
 
     pub fn record(&self, change: Change) -> SealedRecord {
@@ -307,7 +388,7 @@ impl Look {
     /// The record as someone would write it for whom this list is right.
     pub fn record_in(&self, roster: &Roster, change: Change) -> SealedRecord {
         let slot = match &change {
-            Change::TimeZone(_) => Slot::Household,
+            Change::Settings(_) => Slot::Household,
             Change::Away { of, .. } | Change::Profile { of, .. } => Slot::Member(*of),
         };
         let records = &self.everything.records;
@@ -316,7 +397,18 @@ impl Look {
         let Device { member, secret, .. } = self.device;
         let keys = &self.opened.keys;
         let mut rng = rng();
-        Household::write(roster, keys, present, id(member), secret, change, &mut rng).unwrap()
+        let seen = Seen::default();
+        Household::write(
+            roster,
+            keys,
+            present,
+            id(member),
+            secret,
+            &seen,
+            change,
+            &mut rng,
+        )
+        .unwrap()
     }
 
     pub fn name_of(&self, member: u8) -> Option<&str> {
@@ -328,6 +420,20 @@ impl Look {
         let mut members = self.opened.household.members.iter();
         members.find(|one| one.id == id(member)).unwrap()
     }
+}
+
+/// The settings of a household in this time zone. Only that differs in the tests.
+pub fn change_time_zone(name: &str) -> Change {
+    Change::Settings(Settings {
+        name: "Rue des Lilas".to_owned(),
+        time_zone: name.to_owned(),
+        first_day: 1,
+    })
+}
+
+pub fn time_zone_of(household: &Household) -> Option<&str> {
+    let settings = household.settings.as_ref()?;
+    Some(&settings.time_zone)
 }
 
 pub fn change_name(of: u8, name: &str) -> Change {
@@ -410,6 +516,31 @@ fn copied(database: &[u8]) -> (TempDir, Storage) {
     (folder, storage)
 }
 
+pub const PASSWORD: &str = "four unrelated words here";
+pub const SETUP_CODE: &str = "ABCD-EFGH-JKMN-PQRS";
+
+/// A household that a device made for a new server, with the real work of its password,
+/// which takes a moment. Its manager is called `ada` there.
+pub static DRAFT: LazyLock<SetUpDraft> = LazyLock::new(|| draft("ada"));
+
+/// The same for another manager, made anew each time.
+pub fn draft(user_name: &str) -> SetUpDraft {
+    let Change::Settings(settings) = change_time_zone("Europe/Paris") else {
+        unreachable!()
+    };
+    let profile = Profile { name: "Ada".into() };
+    let user_name = UserName::parse(user_name).unwrap();
+    let made = set_up(settings, profile, user_name, PASSWORD, &mut rng());
+    made.unwrap().0
+}
+
+/// A server that nobody has set up.
+pub fn empty() -> (TempDir, Storage) {
+    let folder = tempfile::tempdir().unwrap();
+    let storage = Storage::open(folder.path()).unwrap();
+    (folder, storage)
+}
+
 /// A server with household A alone, and one with B beside it.
 pub fn only_a() -> (TempDir, Storage) {
     copied(&ONLY_A.database)
@@ -425,4 +556,42 @@ pub fn ada() -> Device {
 
 pub fn sam() -> Device {
     ONLY_A.sam
+}
+
+/// An older key as Ada could send it to household A. It names nobody.
+pub fn mended() -> Mended {
+    Mended {
+        older: vec![Older {
+            number: 1,
+            sealed_with: 2,
+            sealed: vec![0; 73],
+        }],
+    }
+}
+
+/// The files of the folder that hold one of these texts or bytes.
+///
+/// Windows refuses to read a file of which a part is locked, as in two files
+/// of a running server. Neither can hold any: the lock file is empty, and
+/// `-shm` is an index of page numbers.
+pub fn files_with(folder: &Path, wanted: &[&[u8]]) -> Vec<String> {
+    let locked = |name: &str| cfg!(windows) && (name.ends_with(".lock") || name.ends_with("-shm"));
+    fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| !locked(entry.file_name().to_str().unwrap()))
+        .filter(|entry| {
+            let content = fs::read(entry.path()).unwrap();
+            wanted.iter().any(|wanted| {
+                // The database splits long content over its pages.
+                has(&content, &wanted[..wanted.len().min(32)])
+            })
+        })
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .collect()
+}
+
+/// Whether the content has these bytes somewhere.
+pub fn has(content: &[u8], wanted: &[u8]) -> bool {
+    content.windows(wanted.len()).any(|part| part == wanted)
 }

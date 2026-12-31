@@ -8,6 +8,7 @@ use super::*;
 use crate::Role;
 use crate::crypto::test_random::NotRandom;
 use crate::crypto::{Unreadable, sealed_length};
+use crate::device::Seen;
 use crate::household::{Change, Household, Member, Present};
 use crate::keys::{KeyNotice, LinkSecret, Older};
 use crate::roster::RosterChange;
@@ -85,8 +86,22 @@ fn away(of: u8, away: bool) -> Change {
     Change::Away { of: id(of), away }
 }
 
-fn time_zone(name: &str) -> Change {
-    Change::TimeZone(name.to_owned())
+/// The settings of a household in this time zone, whose week begins on Monday.
+fn settings_in(time_zone: &str) -> Settings {
+    Settings {
+        name: "Rue des Lilas".to_owned(),
+        time_zone: time_zone.to_owned(),
+        first_day: 1,
+    }
+}
+
+pub(crate) fn time_zone(name: &str) -> Change {
+    Change::Settings(settings_in(name))
+}
+
+pub(crate) fn zone_of(shown: &Household) -> Option<&str> {
+    let settings = shown.settings.as_ref()?;
+    Some(&settings.time_zone)
 }
 
 /// A present member with a login.
@@ -207,7 +222,17 @@ impl Home {
     ) -> Result<SealedRecord, Rejected> {
         let mut rng = NotRandom::default();
         let (roster, keys) = (&self.roster, ring(key));
-        Household::write(roster, keys, present, id(by), secret, change, &mut rng)
+        let seen = Seen::default();
+        Household::write(
+            roster,
+            keys,
+            present,
+            id(by),
+            secret,
+            &seen,
+            change,
+            &mut rng,
+        )
     }
 
     pub fn try_write(&self, by: u8, change: Change) -> Result<SealedRecord, Rejected> {
@@ -245,7 +270,12 @@ impl Home {
     }
 
     fn shown_as(&self, given: Given) -> Household {
-        Household::open(&self.roster, ring(self.key()), &self.records, given)
+        self.shown_after(&mut Seen::default(), given)
+    }
+
+    /// On a device that has seen this before.
+    fn shown_after(&self, seen: &mut Seen, given: Given) -> Household {
+        Household::open(&self.roster, ring(self.key()), &self.records, given, seen)
     }
 
     pub fn member(&self, n: u8) -> Member {
@@ -296,15 +326,13 @@ impl Home {
 /// The record that a change is written to.
 fn slot_for(change: &Change) -> Slot {
     match change {
-        Change::TimeZone(_) => Slot::Household,
+        Change::Settings(_) => Slot::Household,
         Change::Away { of, .. } | Change::Profile { of, .. } => Slot::Member(*of),
     }
 }
 
 fn settings(name: &str) -> Said {
-    Said::Settings(Settings {
-        time_zone: name.to_owned(),
-    })
+    Said::Settings(settings_in(name))
 }
 
 fn profile(name: &str) -> Said {
@@ -345,7 +373,7 @@ fn a_household_reads_back_as_written() {
     home.makes(SAM, away(SAM, true));
 
     let expected = Household {
-        time_zone: Some("Europe/Paris".to_owned()),
+        settings: Some(settings_in("Europe/Paris")),
         members: vec![
             person(ALEX, Some("Alex"), Role::Manager),
             Member {
@@ -374,7 +402,7 @@ fn a_member_without_a_record_has_no_name() {
 
     let shown = home.shown();
 
-    assert_eq!(shown.time_zone, None);
+    assert_eq!(shown.settings, None);
     assert!(shown.members.iter().all(|member| member.profile.is_none()));
     assert!(shown.members.iter().all(|member| !member.away));
     assert_eq!(shown.members.len(), 3);
@@ -391,7 +419,7 @@ fn settings_written_by_a_member_are_ignored() {
     fooled.stores(sealed(Slot::Household, 2, 2, &[part]));
 
     let shown = fooled.shown();
-    assert_eq!(shown.time_zone, None);
+    assert_eq!(shown.settings, None);
     assert_eq!(shown.ignored, [(Slot::Household, Unread::Broken)]);
     assert_eq!(shown.members, home.shown().members);
 }
@@ -652,7 +680,7 @@ fn a_part_is_judged_by_the_list_of_its_time() {
 
     // Sam was a manager then.
     let shown = home.shown();
-    assert_eq!(shown.time_zone.as_deref(), Some("America/Montreal"));
+    assert_eq!(zone_of(&shown), Some("America/Montreal"));
     assert!(home.member(KIM).away);
     assert_eq!(shown.ignored, []);
     // Entry 5 made Sam a manager, and entry 6 took it back. There is no 0 or 7.
@@ -685,7 +713,7 @@ fn what_a_removed_member_wrote_stays_and_they_write_nothing_more() {
     home.lists(ALEX, RosterChange::Remove { of: id(SAM) });
 
     let shown = home.shown();
-    assert_eq!(shown.time_zone.as_deref(), Some("America/Montreal"));
+    assert_eq!(zone_of(&shown), Some("America/Montreal"));
     assert_eq!(shown.ignored, []);
     // Even with the new key.
     let part = home.part(SAM, Slot::Household, 3, &settings("UTC"));
@@ -827,6 +855,14 @@ fn a_record_is_bound_to_its_key_number() {
     assert_eq!(record.open(id(HOUSEHOLD), ring(2)), Err(Unread::Broken));
 }
 
+fn longest_settings() -> Settings {
+    Settings {
+        name: "👩".repeat(50),
+        time_zone: "a".repeat(64),
+        first_day: 7,
+    }
+}
+
 #[test]
 fn records_of_the_same_step_have_the_same_size() {
     let mut home = Home::of_three();
@@ -840,6 +876,7 @@ fn records_of_the_same_step_have_the_same_size() {
         (ALEX, name(KIM, "Al")),
         (ALEX, time_zone("UTC")),
         (ALEX, time_zone(&"a".repeat(64))),
+        (ALEX, Change::Settings(longest_settings())),
     ];
 
     for (by, change) in changes {
@@ -934,7 +971,7 @@ fn one_bad_record_does_not_hide_the_others() {
         let mut expected = good.clone();
         expected.ignored = vec![(slot, Unread::Broken)];
         match slot {
-            Slot::Household => expected.time_zone = None,
+            Slot::Household => expected.settings = None,
             Slot::Member(id) => {
                 let mut members = expected.members.iter_mut();
                 members.find(|member| member.id == id).unwrap().profile = None;
@@ -978,7 +1015,7 @@ fn a_record_that_nobody_answers_for_is_listed() {
     // What was signed is still told, with the fault beside it.
     let mut fooled = home.clone();
     fooled.stores(resealed(&old));
-    assert_eq!(fooled.shown().time_zone.as_deref(), Some("Europe/Paris"));
+    assert_eq!(zone_of(&fooled.shown()), Some("Europe/Paris"));
 
     // A part for version 9 must be allowed to count for that.
     let by_sam = home.part(SAM, Slot::Household, 9, &settings("UTC"));
@@ -1099,12 +1136,20 @@ fn a_record_under_a_missing_key_is_not_written_over_without_a_word() {
             present,
             by,
             secret,
+            &Seen::default(),
             away(SAM, true),
             &mut rng,
         )
     };
 
-    let shown = Household::open(&home.roster, &gap, &home.records, Given::Together);
+    let mut seen = Seen::default();
+    let shown = Household::open(
+        &home.roster,
+        &gap,
+        &home.records,
+        Given::Together,
+        &mut seen,
+    );
     assert_eq!(shown.ignored.len(), 4);
     assert!(
         shown
@@ -1213,6 +1258,54 @@ fn a_part_of_an_unknown_kind_is_left_out_alone() {
     assert_eq!(home.name_of(SAM).as_deref(), Some("Sam"));
     assert!(home.member(SAM).away);
     assert_eq!(home.shown().ignored, []);
+}
+
+/// A kind that is not known here says nothing of who may write it. But whoever may write
+/// nothing at all in a record cannot answer for it either, or a server and one member
+/// could make every device refuse the honest record for good.
+#[test]
+fn an_unknown_part_counts_only_from_who_may_write_in_that_record() {
+    let present = Home::with_names();
+    let mut removed = present.clone();
+    removed.lists(ALEX, RosterChange::Remove { of: id(SAM) });
+    // As a changed app makes it, as of the list in which Sam was here.
+    let unknown = |by: u8, slot: Slot| {
+        let part = present.part(by, slot, u32::MAX, &Said::Away(true));
+        let part = signed_again(&part, slot, keys_of(by), |part| part.kind = 77);
+        sealed(slot, u32::MAX, 2, &[part])
+    };
+    let mut later = present.clone();
+    later.lists(ALEX, RosterChange::Add { member: id(NOBODY) });
+    later.makes(ALEX, name(NOBODY, "Lou"));
+
+    let cases = [
+        ("a plain member", &present, SAM, Slot::Household, &present),
+        ("a plain member", &present, SAM, slot_of(KIM), &present),
+        ("a removed one", &removed, SAM, Slot::Household, &removed),
+        ("a removed one", &removed, SAM, slot_of(KIM), &removed),
+        ("an unknown slot", &present, ALEX, slot_of(NOBODY), &later),
+    ];
+    for (what, home, by, slot, honest) in cases {
+        let mut seen = Seen::default();
+        let mut fooled = home.clone();
+        fooled.stores(unknown(by, slot));
+        let shown = fooled.shown_after(&mut seen, Given::Together);
+        let told = (slot, Unread::Broken);
+        assert!(shown.ignored.contains(&told), "{what}: {:?}", shown.ignored);
+
+        // The honest record opens afterwards.
+        let shown = honest.shown_after(&mut seen, Given::Together);
+        assert_eq!(shown, honest.shown(), "{what}, {slot:?}");
+    }
+
+    // From someone who may write there, a newer version may have made it.
+    for (by, slot) in [
+        (ALEX, Slot::Household),
+        (ALEX, slot_of(KIM)),
+        (SAM, slot_of(SAM)),
+    ] {
+        assert_eq!(present.fault_of(&unknown(by, slot)), Some(Unread::TooNew));
+    }
 }
 
 #[test]
@@ -1463,7 +1556,7 @@ fn stored_forms_still_open() {
 
     let shown = home.shown();
 
-    assert_eq!(shown.time_zone.as_deref(), Some("Europe/Paris"));
+    assert_eq!(shown.settings, Some(settings_in("Europe/Paris")));
     assert_eq!(home.name_of(SAM).as_deref(), Some("Sam"));
     assert!(home.member(SAM).away);
     assert_eq!(home.wrong(), []);

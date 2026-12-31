@@ -24,11 +24,12 @@ use ml_dsa::MlDsa65;
 use rand_core::CryptoRng;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 /// The number that every stored form begins with. It is also part of what is
 /// sealed and signed.
-const FORMAT: u8 = 1;
+pub(crate) const FORMAT: u8 = 1;
 
 /// The bytes of the random number that XChaCha20-Poly1305 uses once.
 const NONCE: usize = 24;
@@ -436,6 +437,12 @@ fn signed(public: &SigningPublic, purpose: &str, content: &[u8]) -> Zeroizing<Ve
 /// A SHA-256 digest that names this content for this purpose.
 pub fn fingerprint(purpose: &str, content: &[u8]) -> [u8; 32] {
     Sha256::digest(bound(purpose, content).as_slice()).into()
+}
+
+/// Whether two fingerprints are the same. It takes as long wherever they differ, so
+/// that nobody finds a right one piece by piece.
+pub fn is_same(one: &[u8; 32], other: &[u8; 32]) -> bool {
+    one.ct_eq(other).into()
 }
 
 /// What is sealed or signed besides the content itself: the format, the purpose

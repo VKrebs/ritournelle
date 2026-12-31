@@ -5,6 +5,8 @@
 //! A value has one form only. Two forms of one entry would have two fingerprints, and
 //! what is hidden behind a value would be signed without anybody seeing it.
 
+use std::cmp::Ordering;
+
 use serde::{Deserialize, Serialize};
 
 /// Why bytes are not read.
@@ -24,19 +26,23 @@ pub(crate) fn read<'a, T>(format: u8, bytes: &'a [u8]) -> Result<T, NotRead>
 where
     T: Serialize + Deserialize<'a>,
 {
-    let (number, rest) = bytes.split_first().ok_or(NotRead::Broken)?;
-    if *number > format {
-        return Err(NotRead::TooNew);
-    }
-    if *number < format {
-        return Err(NotRead::Broken);
-    }
+    let rest = without_number(format, bytes)?;
     let value = postcard::from_bytes(rest).map_err(|_| NotRead::Broken)?;
     // Refuses bytes left over, and a number written longer than needed.
     if write(format, &value) != bytes {
         return Err(NotRead::Broken);
     }
     Ok(value)
+}
+
+/// What follows the format number, if it is this one.
+pub(crate) fn without_number(format: u8, bytes: &[u8]) -> Result<&[u8], NotRead> {
+    let (number, rest) = bytes.split_first().ok_or(NotRead::Broken)?;
+    match (*number).cmp(&format) {
+        Ordering::Greater => Err(NotRead::TooNew),
+        Ordering::Less => Err(NotRead::Broken),
+        Ordering::Equal => Ok(rest),
+    }
 }
 
 #[cfg(test)]

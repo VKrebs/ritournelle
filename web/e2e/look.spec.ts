@@ -1,7 +1,8 @@
 // The look of every screen, on both displays, in both languages, on a phone and a computer.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { screenList } from "../src/screen-list.ts";
+import { test } from "./signed-in.ts";
 
 const hand = "Caveat Variable";
 const plain = "Inter Variable";
@@ -86,10 +87,6 @@ async function open(page: Page, path: string) {
   await page.clock.setFixedTime(new Date("2026-09-30T12:00:00"));
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  if (path === "/about") {
-    // The version arrives after the rest of the screen.
-    await expect(page.getByTestId("core-version")).toHaveText(/\d/);
-  }
   // A typeface is asked for when a text is first laid out, so lay out before waiting for it.
   await page.evaluate(() => {
     document.body.getBoundingClientRect();
@@ -97,17 +94,24 @@ async function open(page: Page, path: string) {
   });
 }
 
+/** What someone sees who is not signed in: the sign-in screen, and one of the open pages. */
+const signedOut = ["/", "/about"].map((path) => ({ path, signedIn: false }));
+
 // Every screen, and what an address without one shows. Each is opened once in a language; the display
 // and the width change in place, which is much faster.
-for (const path of [...screenList.map((screen) => screen.path), "/nowhere"]) {
+for (const { path, signedIn } of [
+  ...[...screenList.map(({ path }) => path), "/nowhere"].map((path) => ({ path, signedIn: true })),
+  ...signedOut,
+]) {
+  const who = signedIn ? "" : ", signed out";
   for (const [locale, language] of [
     ["en-US", "en"],
     ["fr-FR", "fr"],
   ] as const) {
     test.describe(`in ${locale}`, () => {
-      test.use({ locale });
+      test.use({ locale, signedIn });
 
-      test(`the look of ${path}, ${language}`, async ({ page, baseURL }) => {
+      test(`the look of ${path}${who}, ${language}`, async ({ page, baseURL }) => {
         const fontHosts: string[] = [];
         page.on("request", (request) => {
           if (request.resourceType() === "font") {
@@ -115,6 +119,9 @@ for (const path of [...screenList.map((screen) => screen.path), "/nowhere"]) {
           }
         });
         await open(page, path);
+        if (path === "/household") {
+          await expect(page.locator("[data-member]")).toHaveText(["Léa"]);
+        }
         for (const width of [360, 1280]) {
           await page.setViewportSize({ width, height: 800 });
           for (const display of displays) {
@@ -173,6 +180,9 @@ for (const path of [...screenList.map((screen) => screen.path), "/nowhere"]) {
             // The slowest check. French has the same elements and colours, so once is enough there.
             if (language === "en" || (width === 360 && display === "light")) {
               await check(`the screen has no accessibility fault, ${place}`, async (name) => {
+                // At the end of the page nothing is under the navigation of a phone, which stays: the
+                // distance between the two would be that of a place, not of the look.
+                await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
                 const { violations } = await new AxeBuilder({ page })
                   .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
                   .analyze();

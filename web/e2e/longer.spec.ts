@@ -1,10 +1,12 @@
 // Every screen in a language whose texts are longer than the English ones, on a narrow phone:
 // nothing is cut off, and every text that people see or hear came from a language file.
-import { chromium, expect, type Page, test } from "@playwright/test";
+import { chromium, expect, type Page } from "@playwright/test";
 import english from "../src/languages/en.json" with { type: "json" };
 import { screenList } from "../src/screen-list.ts";
+import { answerInstead } from "./fake-keeper.ts";
 import { coveredAreas, cutChoices } from "./lists.ts";
 import { longer } from "./longer.ts";
+import { test } from "./signed-in.ts";
 
 const phone = { width: 360, height: 800 };
 const locale = "fr-FR";
@@ -28,10 +30,6 @@ async function open(page: Page, path: string) {
   await page.clock.setFixedTime(new Date("2026-09-30T12:00:00"));
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^⟦.+⟧$/);
-  if (path === "/about") {
-    // The version arrives after the rest of the screen.
-    await expect(page.getByTestId("core-version")).toHaveText(/\d/);
-  }
   // A typeface is asked for when a text is first laid out, so lay out before waiting for it.
   await page.evaluate(() => {
     document.body.getBoundingClientRect();
@@ -56,8 +54,9 @@ function fromElsewhere(page: Page) {
       "placeholder",
       "label",
     ];
-    // No text to translate: the product's name, a date or a time, and a language's own name.
-    const excepted = "[data-product-name], time, [lang]:not(html)";
+    // No text to translate: the product's name, what people wrote, a code or a command, a date or a
+    // time, and a language's own name.
+    const excepted = "[data-product-name], [data-written], [translate=no], time, [lang]:not(html)";
     const found: string[] = [];
     let checked = 0;
     const check = (element: Element, text: string | null) => {
@@ -191,8 +190,99 @@ for (const path of paths.filter((path) => path !== "/household")) {
   });
 }
 
+test("longer texts have room where the household does not open", async ({ page }) => {
+  await answerInstead(page, { state: "signedIn", open: { failure: "out_of_step" } });
+  await open(page, "/");
+  await expect(page.getByRole("region")).toBeVisible();
+  await expectRoom(page);
+});
+
+test.describe("signed out", () => {
+  test.use({ signedIn: false });
+
+  for (const path of ["/", ...screenList.filter((it) => "open" in it).map(({ path }) => path)]) {
+    test(`longer texts have room on ${path}`, async ({ page }) => {
+      await open(page, path);
+      await expectRoom(page);
+    });
+  }
+
+  for (const failure of ["wrong", "wait", "out_of_step", "not_loaded"] as const) {
+    test(`longer texts have room beside a failure to sign in: ${failure}`, async ({ page }) => {
+      await answerInstead(page, {
+        state: "signedOut",
+        signIn: {
+          failure,
+          seconds: 30,
+          question:
+            failure === "out_of_step" ? { missing: 1000, accept: new Uint8Array() } : undefined,
+        },
+      });
+      await open(page, "/");
+      await page.locator("summary").click();
+      await page.locator("input").first().fill("léa");
+      await page.locator("input").nth(1).fill(" x");
+      await page.locator("form [type=submit]").click();
+      // It says what came of it, under the field or under the button.
+      const said = page.locator("form :is([aria-invalid] + *, p, [role=status])");
+      await expect(said.filter({ hasText: /⟦/ }).first()).toBeVisible();
+      await expect(page.locator("input").first()).toHaveJSProperty(
+        "readOnly",
+        failure === "out_of_step",
+      );
+      await expectRoom(page);
+    });
+  }
+
+  test("longer texts have room where nobody knows who is here", async ({ page }) => {
+    await answerInstead(page, { state: { failure: "unreachable" } });
+    await open(page, "/");
+    await expectRoom(page);
+  });
+
+  test("longer texts have room where the keys are left", async ({ page }) => {
+    await answerInstead(page, { state: "signedIn", open: { failure: "not_deleted" } });
+    await open(page, "/");
+    await expect(page.locator("nav")).toHaveCount(0);
+    await expectRoom(page);
+  });
+
+  test("longer texts have room in the steps of the first start", async ({ page }) => {
+    test.setTimeout(60_000);
+    const recoveryCode = "WWWW-MMMM-WWWW-MMMM-WWWW-MMMM-WWWW";
+    await answerInstead(page, { state: "new", checkCode: null, prepare: { recoveryCode } });
+    await open(page, "/");
+    const field = (at: number) => page.locator("form input").nth(at);
+    const send = () => page.locator("form [type=submit]").click();
+    /** The step as it is, and then with something wrong. */
+    const check = async () => {
+      await expectRoom(page);
+      await send();
+      await expect(page.locator("[aria-invalid]")).toHaveCount(1);
+      await expectRoom(page);
+    };
+    await check();
+    await field(0).fill("0000-0000-0000-0000");
+    await send();
+    await expect(field(1)).toBeVisible();
+    await check();
+    await field(0).fill("Rue des Lilas");
+    await field(1).fill("Léa");
+    await send();
+    await expect(page.locator("[autocomplete=new-password]").first()).toBeVisible();
+    await check();
+    await field(0).fill("léa");
+    await field(1).fill("a good password for Léa");
+    await field(2).fill("a good password for Léa");
+    await send();
+    await expect(page.locator("[data-recovery-code]")).toBeVisible();
+    await check();
+  });
+});
+
 test("longer texts have room on /household with every part open", async ({ page }) => {
   await open(page, "/household");
+  await expect(page.locator("[data-member]")).toHaveText(["Léa"]);
   await page.locator("summary").click();
   // Something personal, so that the line that opens the part says how much is changed.
   // The country, one with a long short date, then its four parts in the order of the screen.
@@ -219,8 +309,11 @@ test("longer texts have room around the warning about HTTPS", async ({ baseURL }
       serviceWorkers: "block",
       viewport: phone,
     });
-    await open(page, "/");
+    await open(page, "/about");
     await expect(page.getByRole("region")).toBeVisible();
+    await expectRoom(page);
+    await page.goto("/");
+    await expect(page.locator("form")).toHaveCount(0);
     await expectRoom(page);
   } finally {
     await browser.close();

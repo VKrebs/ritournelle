@@ -11,7 +11,6 @@ const SMALL: Work = Work {
     salt: [7; 16],
 };
 
-const USER: &str = "sam";
 const PASSWORD: &str = "correct horse battery staple";
 const MEANS: [Means; 3] = [Means::Password, Means::Passkey, Means::Recovery];
 const HOUSEHOLD: u8 = 1;
@@ -36,8 +35,16 @@ fn bundle() -> Bundle {
     }
 }
 
+fn user(name: &str) -> UserName {
+    UserName::parse(name).unwrap()
+}
+
+fn sam() -> UserName {
+    user("sam")
+}
+
 fn password(text: &str) -> (Proof, UnlockKey) {
-    from_password_for_tests(USER, text, &SMALL).unwrap()
+    from_password_for_tests(&sam(), text, &SMALL).unwrap()
 }
 
 fn code() -> RecoveryCode {
@@ -253,7 +260,7 @@ fn a_wrong_password_does_not_unlock() {
 #[test]
 fn the_salt_and_the_work_change_what_a_password_gives() {
     let proof = |work| {
-        let (proof, _) = from_password_for_tests(USER, PASSWORD, &work).unwrap();
+        let (proof, _) = from_password_for_tests(&sam(), PASSWORD, &work).unwrap();
         *proof.as_bytes()
     };
     let first = proof(SMALL);
@@ -280,7 +287,7 @@ fn the_salt_and_the_work_change_what_a_password_gives() {
 #[test]
 fn the_user_name_changes_what_a_password_gives() {
     let values = |user_name| {
-        let (proof, key) = from_password_for_tests(user_name, PASSWORD, &SMALL).unwrap();
+        let (proof, key) = from_password_for_tests(&user(user_name), PASSWORD, &SMALL).unwrap();
         (*proof.as_bytes(), *key.0.expose())
     };
     let (sam, alex) = (values("sam"), values("alex"));
@@ -288,6 +295,78 @@ fn the_user_name_changes_what_a_password_gives() {
     assert_eq!(values("sam"), sam);
     assert_ne!(alex.0, sam.0);
     assert_ne!(alex.1, sam.1);
+}
+
+#[test]
+fn user_names_have_one_form() {
+    let (longest, too_long) = ("é".repeat(64), "é".repeat(65));
+    let taken = [
+        "léa",
+        "日本",
+        "a.b-c_d",
+        "7",
+        "_sam_",
+        "ольга",
+        "علیرضا",
+        // Another letter may carry the dot, as in no language that people know, and
+        // so may an i with a mark below.
+        "q\u{307}",
+        "ị\u{307}lker",
+        "नेहा",
+        // Its own small letter, at the end of a word too.
+        "οδυσσεύς",
+        &longest,
+    ];
+    for name in taken {
+        assert_eq!(user(name).as_str(), name);
+    }
+
+    let refused = [
+        "",
+        &too_long,
+        // White space.
+        "sam lee",
+        " sam",
+        "sam ",
+        "sam\u{a0}lee",
+        "sam\n",
+        // Capitals: the caller settles the name first.
+        "Léa",
+        "samUEL",
+        "Ольга",
+        "ǆǅ",
+        // Neither a letter nor a digit.
+        "...",
+        "_-_",
+        "★",
+        "\u{301}",
+        // What the settled form has no more: the i without a dot or with a second one,
+        // and what nobody sees.
+        "ılker",
+        "i\u{307}lker",
+        "علی\u{200c}رضا",
+        "sa\u{200d}m",
+        "sam\u{fe0f}",
+        "葛\u{e0100}城",
+        "ᠠᠨ\u{180b}ᠠ",
+        // What misleads.
+        "sa\u{202e}m",
+        "sa\u{200b}m",
+        "sam\u{ad}",
+        "sam\0",
+    ];
+    for name in refused {
+        assert_eq!(UserName::parse(name), Err(NotAUserName), "{name:?}");
+    }
+    // Every sign of ASCII.
+    for sign in (0x21..=0x7e).map(char::from) {
+        let taken = sign.is_ascii_lowercase() || sign.is_ascii_digit() || "._-".contains(sign);
+        assert_eq!(
+            UserName::parse(&format!("sam{sign}")).is_ok(),
+            taken,
+            "{sign}"
+        );
+    }
 }
 
 #[test]
@@ -300,6 +379,33 @@ fn new_work_asks_for_the_least_and_a_new_salt() {
     assert_ne!(first.salt, [0; 16]);
 }
 
+#[test]
+fn work_for_nobody_is_like_new_work_and_stays_the_same() {
+    let work =
+        |name: &str, secret: u8| Work::for_nobody(&user(name), &Secret::from_bytes([secret; 32]));
+    let first = work("sam", 1);
+    let new = Work::new(&mut NotRandom::default());
+
+    assert_eq!(
+        (first.memory_kib, first.passes),
+        (new.memory_kib, new.passes)
+    );
+    assert_eq!(work("sam", 1), first);
+    // Kept: with another salt, a new version of the server would show which names
+    // nobody has.
+    assert_eq!(first.salt, STORED_SALT_FOR_NOBODY);
+    // Of the name, and of a secret that nobody else has.
+    assert_ne!(work("samu", 1).salt, first.salt);
+    assert_ne!(work("sam", 2).salt, first.salt);
+    // What the secret gives for another use is not in it.
+    let other = Secret::from_bytes([1; 32]).derive("sam");
+    assert_ne!(first.salt, other.expose()[..16]);
+}
+
+const STORED_SALT_FOR_NOBODY: [u8; 16] = [
+    84, 137, 91, 38, 240, 28, 211, 158, 153, 119, 105, 154, 218, 9, 18, 55,
+];
+
 fn with(memory_kib: u32, passes: u32) -> Work {
     Work {
         memory_kib,
@@ -309,7 +415,7 @@ fn with(memory_kib: u32, passes: u32) -> Work {
 }
 
 fn refusal(work: Work) -> Option<WeakWork> {
-    from_password(USER, PASSWORD, &work).err()
+    from_password(&sam(), PASSWORD, &work).err()
 }
 
 #[test]
@@ -536,7 +642,7 @@ fn the_real_work_gives_the_expected_values() {
         passes: 3,
         salt: [7; 16],
     };
-    let (proof, key) = from_password(USER, PASSWORD, &work).unwrap();
+    let (proof, key) = from_password(&sam(), PASSWORD, &work).unwrap();
 
     assert_eq!(
         hex(proof.as_bytes()),

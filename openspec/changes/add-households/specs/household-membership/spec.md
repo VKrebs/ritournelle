@@ -63,6 +63,13 @@ A manager SHALL be able to remove a member. What they did SHALL remain, under th
 - **WHEN** another manager removes them
 - **THEN** the link no longer works
 
+### Requirement: Household name
+A household SHALL have a name, which its first manager chooses and a manager can change. The server SHALL NOT be able to read it.
+
+#### Scenario: Invited to a household
+- **WHEN** a person opens an invitation
+- **THEN** they see the name of the household that they are about to join
+
 ### Requirement: Household time zone
 A household SHALL have one time zone, which decides when a day starts for the whole household. A manager SHALL be able to change it.
 

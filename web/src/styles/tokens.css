@@ -69,6 +69,12 @@
   --sentence: 16rem;
   /* The widest a list to choose from gets. */
   --field: 20rem;
+  /* The widest a form gets, with the sentences around it. */
+  --form: 460px;
+  /* Kept free for one line under a field, and for the longest usual message under a button, so that
+     nothing moves when they are said. */
+  --line-room: calc(var(--size-4) * var(--leading-text));
+  --message-room: calc(var(--line-room) * 3 + var(--space-2) + var(--space-1));
   /* The least a control measures, in both directions. */
   --touch: 44px;
   /* The drawing on the switch of the display, and the circle of a radio button. */
@@ -76,6 +82,10 @@
   --radio: 18px;
   /* The width of the arrow of a list. */
   --arrow: 8px;
+  /* The least that four characters of a recovery code need. */
+  --group: 4rem;
+  /* The height of the ribbon at the end of the screens before someone signs in. */
+  --ribbon: 130px;
   /* The widest a screen's content gets, and the room at its sides. */
   --width: 1240px;
   /* With the room that a phone on its side keeps for itself, at both sides for any direction. */
@@ -97,6 +107,14 @@
 
 :root[data-display="dark"] {
   color-scheme: dark;
+}
+
+/* Paper is white, whatever the screen shows. */
+@media print {
+  :root,
+  :root[data-display="dark"] {
+    color-scheme: light;
+  }
 }
 
 /* Phones. */

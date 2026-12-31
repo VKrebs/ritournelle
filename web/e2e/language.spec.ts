@@ -1,18 +1,17 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./signed-in.ts";
 
-/** Opens the page where it has a word to show: without the shared rules, it says so. */
+/** Opens a page that says something in words. */
 async function open(page: Page): Promise<string[]> {
   const files: string[] = [];
   page.on("request", (request) => files.push(new URL(request.url()).pathname));
-  await page.route("**/*.wasm", (route) => route.abort());
   await page.goto("/about");
   return files;
 }
 
 async function expectLanguage(page: Page, language: "en" | "fr") {
-  const word =
-    language === "fr" ? "La version n’est pas disponible." : "The version is not available.";
-  await expect(page.getByTestId("core-version")).toHaveText(word);
+  const word = language === "fr" ? "À propos" : "About";
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(word);
   await expect(page.locator("html")).toHaveAttribute("lang", language);
 }
 

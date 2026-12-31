@@ -25,8 +25,10 @@ use tokio::runtime::Builder;
 use tracing::{info, warn};
 
 use crate::api::{self, Identify};
+use crate::first_start::{self, FirstStart};
 use crate::storage::{Clock, Storage, now};
-use crate::{log, protection};
+use crate::unread::Impatient;
+use crate::{log, protection, sessions};
 
 /// How long requests in progress may take once the server was asked to stop.
 const LAST_REQUESTS: Duration = Duration::from_secs(5);
@@ -105,9 +107,9 @@ struct App {
     about: Arc<str>,
 }
 
-/// The router of the program, which accepts no caller yet.
-pub fn router(storage: Arc<Storage>, page: Page, source: &str) -> Router {
-    router_with(storage, page, source, api::nobody, now)
+/// The router of the program.
+pub fn router(storage: Arc<Storage>, page: Page, source: &str, first_start: FirstStart) -> Router {
+    router_with(storage, page, source, sessions::identify, now, first_start)
 }
 
 /// The same, with a way to say who asks, and a clock.
@@ -117,12 +119,13 @@ pub fn router_with(
     source: &str,
     identify: Identify,
     clock: Clock,
+    first_start: FirstStart,
 ) -> Router {
     let about = about_answer(source).into();
     let routes = Router::new()
         .route("/api/health", get(health))
         .route("/api/about", get(about_this_server))
-        .merge(api::routes(storage.clone(), identify, clock))
+        .merge(api::routes(storage.clone(), identify, clock, first_start))
         .fallback(other)
         .with_state(App {
             storage,
@@ -130,12 +133,18 @@ pub fn router_with(
             about,
         });
     // The headers last, so that every answer has them.
-    protection::headers(log::requests(routes))
+    protection::headers(log::requests(protection::only_from_our_page(routes)))
 }
 
 /// How long a client may take to send the headers of a request, and how long a
 /// connection may stay idle between two.
 const HEADER_TIME: Duration = Duration::from_secs(10);
+
+/// How long a client may leave no room for more of its answer. The system tells of room
+/// only once a good part of what it holds for the client has arrived: 1.4 MB each time,
+/// in a trial on Linux. Until then, a slow client looks as if it took nothing. This is
+/// enough for one that takes about 12 kB in a second.
+const PATIENCE: Duration = Duration::from_secs(120);
 
 /// How long to wait before accepting again after a failure.
 const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
@@ -173,11 +182,16 @@ async fn run(listen: SocketAddr, storage: Storage, source: &str) -> Result<()> {
         .await
         .with_context(cannot_listen)?;
     let address = listener.local_addr().with_context(cannot_listen)?;
+    let (first_start, code) = FirstStart::begin(&storage)?;
     announce(embedded, address);
+    if let Some(code) = &code {
+        first_start::say(code);
+    }
+    drop(code);
     let storage = Arc::new(storage);
-    let app = router(storage.clone(), embedded, source);
+    let app = router(storage.clone(), embedded, source, first_start);
     tokio::select! {
-        () = answer(listener, app, stop, HEADER_TIME) => {}
+        () = answer(listener, app, stop, HEADER_TIME, PATIENCE) => {}
         () = clear_the_past_regularly(storage) => {}
     }
     Ok(())
@@ -215,6 +229,7 @@ async fn answer(
     router: Router,
     stop: impl Future<Output = ()>,
     header_time: Duration,
+    patience: Duration,
 ) {
     let mut http = http1::Builder::new();
     // Without a timer, hyper ignores the limit. It runs while hyper waits for a
@@ -228,6 +243,7 @@ async fn answer(
             connection = next_connection(|| listener.accept()) => connection,
             () = &mut stop => break,
         };
+        let stream = Impatient::new(stream, patience);
         let service = TowerToHyperService::new(router.clone());
         let connection = connections.watch(http.serve_connection(TokioIo::new(stream), service));
         // An error here is the client's: it left, or it was too slow.
@@ -424,7 +440,12 @@ mod tests {
     fn app(page: Page) -> (Router, Arc<Storage>, TempDir) {
         let folder = tempfile::tempdir().unwrap();
         let storage = Arc::new(Storage::open(folder.path()).unwrap());
-        let router = router(storage.clone(), page, "https://example.org/source");
+        let router = router(
+            storage.clone(),
+            page,
+            "https://example.org/source",
+            FirstStart::default(),
+        );
         (router, storage, folder)
     }
 
@@ -432,6 +453,7 @@ mod tests {
         let request = Request::builder()
             .method(method)
             .uri(path)
+            .header("sec-fetch-site", "same-origin")
             .body(Body::empty())
             .unwrap();
         let response = router.clone().oneshot(request).await.unwrap();
@@ -642,7 +664,7 @@ mod tests {
         let storage = Arc::new(Storage::open(folder.path()).unwrap());
         // Characters that would end or change a JSON text if written as they are.
         let named = source(Some(r#"https://example.org/a"b?c=\d"#.into())).unwrap();
-        let router = router(storage, fake_page, &named);
+        let router = router(storage, fake_page, &named, FirstStart::default());
 
         let (status, headers, body) = get(&router, "/api/about").await;
 
@@ -783,12 +805,14 @@ mod tests {
             tokio::time::sleep(HEADER_TIME * 3).await;
             "done"
         });
-        let router = Router::new().route("/slow", slow);
+        let long = get_route(|| async { vec![7; LONG_ANSWER] });
+        let router = Router::new().route("/slow", slow).route("/long", long);
         tokio::spawn(answer(
             listener,
             router,
             std::future::pending(),
             HEADER_TIME,
+            SHORT_PATIENCE,
         ));
         address
     }
@@ -805,6 +829,32 @@ mod tests {
             .read_to_string(&mut received)
             .expect("the server did not close the connection");
         received
+    }
+
+    /// Longer than a busy machine may keep a client that does read from doing so.
+    const SHORT_PATIENCE: Duration = Duration::from_secs(1);
+
+    /// More than the system keeps on both sides for whoever does not read yet.
+    const LONG_ANSWER: usize = 50_000_000;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_that_reads_nothing_is_disconnected() {
+        let address = listening().await;
+        let read_after = |pause: Duration| {
+            let mut stream = TcpStream::connect(address).unwrap();
+            let limit = Some(Duration::from_secs(5));
+            stream.set_read_timeout(limit).unwrap();
+            let asked = b"GET /long HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+            stream.write_all(asked).unwrap();
+            thread::sleep(pause);
+            let mut received = Vec::new();
+            // Either end is fine: the connection may be reset.
+            let _ = stream.read_to_end(&mut received);
+            received.len()
+        };
+
+        assert!(read_after(Duration::ZERO) > LONG_ANSWER);
+        assert!(read_after(SHORT_PATIENCE * 5 / 2) < LONG_ANSWER);
     }
 
     #[tokio::test(flavor = "multi_thread")]

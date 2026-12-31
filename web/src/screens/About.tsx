@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { loadCore } from "../core";
 import { keep, kept } from "../device";
 import { useText } from "../language";
 import { Page } from "../parts/Page";
 import { StandaloneLink } from "../parts/StandaloneLink";
 import { productName, projectAddress } from "../product";
+
+/** The version of this build. `vite.config.ts` puts it here, from `Cargo.toml`. */
+declare const VERSION: string;
 
 /** The name under which the address of the source is kept. */
 const keptSource = "source";
@@ -40,25 +42,9 @@ function useSource(): string {
 export function About() {
   const text = useText();
   const source = useSource();
-  // Not there while loading, and `null` if it cannot be had. The words are chosen when drawing.
-  const [version, setVersion] = useState<string | null>();
-
-  useEffect(() => {
-    loadCore()
-      .then((core) => setVersion(core.version()))
-      .catch((error: unknown) => {
-        console.error(error);
-        setVersion(null);
-      });
-  }, []);
-
   return (
     <Page title="about.title">
-      <p role="status" data-testid="core-version">
-        {version === undefined && text("version.loading")}
-        {version === null && text("version.unavailable")}
-        {version && text("version.number", { version })}
-      </p>
+      <p data-testid="core-version">{text("version.number", { version: VERSION })}</p>
       <p>{text("about.licence", { name: productName })}</p>
       <p>
         <StandaloneLink href={source}>{text("about.source")}</StandaloneLink>

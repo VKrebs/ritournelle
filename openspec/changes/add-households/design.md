@@ -21,11 +21,13 @@ The server is often reachable from the internet, run by one person, and has no e
 A member has a name, a share and a history. An account can be linked to a member. This allows adding someone before they have joined, and keeps history when an account is deleted.
 
 ### Sessions in secure cookies
-Server-side sessions can be ended immediately, which signed tokens cannot. Changing requests also verify their origin.
+Server-side sessions can be ended immediately, which signed tokens cannot. Changing requests also verify their origin. A session ends after 90 days without use, of which only the day is kept, and restoring a backup ends all of them. Signing in needs HTTPS, or the machine itself.
+
+The member's keys are kept on the device as they are, in the browser's storage, since they will be needed without a connection. Whoever uses an unlocked device can read the household.
 - *Alternative:* long-lived signed tokens. Rejected because they cannot be revoked reliably.
 
 ### Passwords
-The device derives values with Argon2id and the server hashes what it receives again (see End-to-end encryption). Require at least 16 characters, refuse common passwords, and slow down repeated failures per account and per address.
+The device derives values with Argon2id and the server hashes what it receives again (see End-to-end encryption). Require at least 16 characters, refuse common passwords, and slow down repeated failures for each user name, whether it exists or not. Network addresses do not count: behind a proxy all visitors share one, or have one that a header claims.
 
 ### End-to-end encryption
 The server stores household content it cannot read. This has to come before the first household data exists: adding it later would mean re-encrypting everything and changing every sign-in method.

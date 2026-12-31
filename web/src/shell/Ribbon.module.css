@@ -1,0 +1,32 @@
+/* As wide as the screen, at its bottom. */
+.ribbon {
+  display: block;
+  flex: none;
+  width: 100%;
+  height: var(--ribbon);
+  margin-block-start: auto;
+}
+
+.first {
+  fill: var(--chalk-1);
+}
+
+.second {
+  fill: var(--chalk-2);
+}
+
+.third {
+  fill: var(--chalk-3);
+}
+
+.line {
+  stroke: var(--ink);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+@media print {
+  .ribbon {
+    display: none;
+  }
+}

@@ -8,12 +8,14 @@ use std::fmt;
 use std::str::FromStr;
 
 use rand_core::CryptoRng;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use zeroize::Zeroizing;
 
 use crate::Id;
+use crate::code;
 use crate::crypto::{self, Secret, Unreadable};
 use crate::keys::MemberSecret;
+use crate::names::{joins_or_shapes, misleads};
 
 const SALT_PURPOSE: &str = "ritournelle/v1/password-salt";
 // Two purposes for one password, so that neither value leads to the other.
@@ -21,6 +23,8 @@ const PROOF_PURPOSE: &str = "ritournelle/v1/password-proof";
 const PASSWORD_PURPOSE: &str = "ritournelle/v1/password-unlock";
 const PASSKEY_PURPOSE: &str = "ritournelle/v1/passkey-unlock";
 const RECOVERY_PURPOSE: &str = "ritournelle/v1/recovery-unlock";
+#[cfg(any(test, feature = "server"))]
+const NOBODY_PURPOSE: &str = "ritournelle/v1/work-for-nobody";
 const LOCK_PURPOSE: &str = "ritournelle/v1/bundle-lock";
 
 // The least work that a password may take, which new locks ask for, and the
@@ -34,8 +38,8 @@ const MOST_PASSES: u32 = 4 * LEAST_PASSES;
 /// fingerprint of the place, one after the other.
 pub(crate) const CONTENT: usize = 16 + 16 + 32 + 32 + 4 + 32;
 
-/// The characters of a recovery code, 5 bits each: no I, L, O or U.
-const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// The length of what `lock` gives.
+pub const LOCK: usize = crypto::sealed_length(CONTENT);
 
 /// The characters that hold the 128 random bits, and 2 bits that are zero.
 const DATA: usize = 26;
@@ -75,9 +79,38 @@ pub struct Bundle {
     pub since: Place,
 }
 
+/// What someone types to say who they are, in the one form that it has: it goes into
+/// the salt of their password, so another spelling would not open.
+///
+/// This is how what someone typed is brought to that form, on every side:
+///
+/// 1. NFKC.
+/// 2. Small letters.
+/// 3. `ı` becomes `i`, U+0307 (a dot above) right after an `i` goes, and both joiners
+///    (U+200C and U+200D) and every character that picks a shape go
+///    (`joins_or_shapes`).
+/// 4. NFKC again.
+///
+/// A Turkish keyboard or phone writes `I` and `i` in ways that would otherwise be
+/// other names, and nobody sees the joiners.
+///
+/// The page does all of it. `parse` refuses what steps 2 and 3 leave nowhere. NFKC
+/// takes tables that a browser has already, and that would make its program larger: so
+/// only the server checks that too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UserName(String);
+
+/// A text that cannot be a user name, or is not in its settled form.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotAUserName;
+
+/// The most characters of a user name.
+const LONGEST_USER_NAME: usize = 64;
+
 /// How hard a password is to try. It is kept with the lock and is not secret:
-/// its three fields are sent as they are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// its three fields are sent as they are. Their order and types are part of the
+/// messages in `wire`: never change them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Work {
     pub memory_kib: u32,
     pub passes: u32,
@@ -116,16 +149,77 @@ pub enum Means {
     Recovery = 3,
 }
 
+impl UserName {
+    /// Any alphabet, without white space and without what misleads. Of the signs of
+    /// ASCII only `.`, `_` and `-`, and at least one letter or digit.
+    pub fn parse(text: &str) -> Result<Self, NotAUserName> {
+        let unfit = |character: char| {
+            character == 'ı'
+                || character.is_whitespace()
+                || joins_or_shapes(character)
+                || misleads(character)
+                || character.is_ascii_punctuation() && !"._-".contains(character)
+        };
+        let sound = text.chars().count() <= LONGEST_USER_NAME
+            && text.contains(char::is_alphanumeric)
+            && !text.contains(unfit)
+            && !text.contains("i\u{307}")
+            // One by one, as `str::to_lowercase` would add 3 kB to the browser's program.
+            && text.chars().all(|c| c.to_lowercase().eq([c]));
+        sound.then(|| Self(text.to_owned())).ok_or(NotAUserName)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for UserName {
+    /// Only what `parse` takes, so that a message with another is not read.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = <&str>::deserialize(deserializer)?;
+        Self::parse(text).map_err(|_| de::Error::custom("not a user name"))
+    }
+}
+
 impl Work {
     /// The work for a new lock, with a salt of its own.
     pub fn new(rng: &mut impl CryptoRng) -> Self {
         let mut salt = [0; 16];
         rng.fill_bytes(&mut salt);
+        Self::with_salt(salt)
+    }
+
+    /// What the server tells of a user name that nobody has, so that it looks like one
+    /// that someone has: as much work as `new` asks for, and a salt that is the same
+    /// each time. Only who knows the `secret` of the server can tell it from a random
+    /// one. The secret first gives a key for this use alone, and that one the salt, so
+    /// that neither leads back to it.
+    ///
+    /// This holds as long as every account has the work of `new`. If that ever changes,
+    /// the work of an older account shows that someone has its name, until its password
+    /// is set again.
+    #[cfg(any(test, feature = "server"))]
+    pub fn for_nobody(user_name: &UserName, secret: &Secret) -> Self {
+        let named = secret.derive(NOBODY_PURPOSE).derive(user_name.as_str());
+        let mut salt = [0; 16];
+        salt.copy_from_slice(&named.expose()[..16]);
+        Self::with_salt(salt)
+    }
+
+    /// The work that is asked for today.
+    fn with_salt(salt: [u8; 16]) -> Self {
         Self {
             memory_kib: LEAST_MEMORY_KIB,
             passes: LEAST_PASSES,
             salt,
         }
+    }
+
+    /// Whether it is as much as `new` asks for today. With another, the server would take
+    /// a password from an app that was changed, or is older or newer than itself.
+    pub(crate) fn is_for_a_new_lock(&self) -> bool {
+        (self.memory_kib, self.passes) == (LEAST_MEMORY_KIB, LEAST_PASSES)
     }
 
     fn check(&self) -> Result<(), WeakWork> {
@@ -185,6 +279,24 @@ impl Proof {
     pub fn as_bytes(&self) -> &[u8; 32] {
         self.0.expose()
     }
+
+    /// Another one, for a message that is made again.
+    pub(crate) fn copy(&self) -> Self {
+        Self(Secret::from_bytes(*self.0.expose()))
+    }
+}
+
+/// In a message, its 32 bytes as they are.
+impl Serialize for Proof {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_bytes().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Proof {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <[u8; 32]>::deserialize(deserializer).map(|bytes| Self(Secret::from_bytes(bytes)))
+    }
 }
 
 /// What a password gives: the proof for the server, and the key that stays.
@@ -195,11 +307,10 @@ impl Proof {
 ///
 /// The user name goes into the salt, so that a server which gives everyone the
 /// same salt cannot see who has the same password, nor make one table for all
-/// of them. It must be what the person typed, brought to one form on the
-/// device, the one that sign-in settles, and never a spelling that the server
-/// gives back: a server could otherwise give two members one name. It is taken
-/// here as the caller writes it. A new user name therefore needs the password
-/// again, and a new lock.
+/// of them. It must be what the person typed, brought to its form on the device,
+/// and never a spelling that the server gives back: a server could otherwise give
+/// two members one name. A new user name therefore needs the password again, and a
+/// new lock.
 ///
 /// The server's address is left out, as a household may reach its server at
 /// two. So a dishonest server that asks with the salt of another can pass the
@@ -209,7 +320,7 @@ impl Proof {
 /// `work` may come from the server, so it is checked first. Its lower limit is
 /// all that is promised against guessing, as a server can always ask for that.
 pub fn from_password(
-    user_name: &str,
+    user_name: &UserName,
     password: &str,
     work: &Work,
 ) -> Result<(Proof, UnlockKey), WeakWork> {
@@ -220,14 +331,18 @@ pub fn from_password(
 /// `from_password` with any work, so that tests are fast.
 #[cfg(test)]
 pub(crate) fn from_password_for_tests(
-    user_name: &str,
+    user_name: &UserName,
     password: &str,
     work: &Work,
 ) -> Result<(Proof, UnlockKey), WeakWork> {
     stretched(user_name, password, work)
 }
 
-fn stretched(user_name: &str, password: &str, work: &Work) -> Result<(Proof, UnlockKey), WeakWork> {
+fn stretched(
+    user_name: &UserName,
+    password: &str,
+    work: &Work,
+) -> Result<(Proof, UnlockKey), WeakWork> {
     // Within the limits, only a lack of memory is left to refuse.
     let secret = crypto::stretch(
         password.as_bytes(),
@@ -244,8 +359,8 @@ fn stretched(user_name: &str, password: &str, work: &Work) -> Result<(Proof, Unl
 
 /// The salt for one user. The given salt has one length and comes first, so
 /// that it cannot run into the name.
-fn salt_of(user_name: &str, given: &[u8; 16]) -> [u8; 16] {
-    let named = [&given[..], user_name.as_bytes()].concat();
+fn salt_of(user_name: &UserName, given: &[u8; 16]) -> [u8; 16] {
+    let named = [&given[..], user_name.0.as_bytes()].concat();
     let mut salt = [0; 16];
     salt.copy_from_slice(&crypto::fingerprint(SALT_PURPOSE, &named)[..16]);
     salt
@@ -271,59 +386,17 @@ impl RecoveryCode {
 /// 28 characters in 7 groups of 4. Wiping the text is up to the caller.
 impl fmt::Display for RecoveryCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (place, symbol) in symbols(&self.0).iter().enumerate() {
-            if place > 0 && place.is_multiple_of(4) {
-                f.write_str("-")?;
-            }
-            write!(f, "{}", char::from(ALPHABET[usize::from(*symbol)]))?;
-        }
-        Ok(())
+        code::write(symbols(&self.0).as_slice(), f)
     }
 }
 
 impl FromStr for RecoveryCode {
     type Err = NotARecoveryCode;
 
-    /// Letters of either case, with any spaces, line ends and dashes anywhere, as
-    /// pasted or changed by a keyboard. The letters
-    /// that a code never holds are read as the digits they look like: O as 0,
-    /// I and L as 1.
+    /// As `code::read` takes it, if the check fits. Wiping the text is up to the caller.
     fn from_str(text: &str) -> Result<Self, NotARecoveryCode> {
-        let mut typed = Zeroizing::new([0; SYMBOLS]);
-        let mut count = 0;
-        for character in text.chars().filter(|c| !separates(*c)) {
-            let place = typed.get_mut(count).ok_or(NotARecoveryCode)?;
-            *place = value(character)?;
-            count += 1;
-        }
-        if count != SYMBOLS {
-            return Err(NotARecoveryCode);
-        }
-        from_symbols(&typed)
+        from_symbols(&*code::read(text).ok_or(NotARecoveryCode)?)
     }
-}
-
-/// What may stand between the characters of a code: whitespace, a hyphen, one
-/// that does not break, an en or em dash, or a minus.
-fn separates(character: char) -> bool {
-    character.is_whitespace()
-        || matches!(
-            character,
-            '-' | '\u{2010}' | '\u{2011}' | '\u{2013}' | '\u{2014}' | '\u{2212}'
-        )
-}
-
-fn value(character: char) -> Result<u8, NotARecoveryCode> {
-    let character = match character.to_ascii_uppercase() {
-        'O' => '0',
-        'I' | 'L' => '1',
-        other => other,
-    };
-    (0..32)
-        .zip(ALPHABET)
-        .find(|(_, letter)| char::from(**letter) == character)
-        .map(|(value, _)| value)
-        .ok_or(NotARecoveryCode)
 }
 
 /// The value of each character of a code: the bits from the highest on, 5 at a
@@ -388,6 +461,12 @@ pub fn lock(bundle: &Bundle, means: Means, key: &UnlockKey, rng: &mut impl Crypt
     let content = bundle.to_bytes();
     let about = about(bundle.household, bundle.member, means);
     crypto::seal(&key.0, LOCK_PURPOSE, &about, &content, rng)
+}
+
+/// Whether this has the format and the length of what `lock` gives. More the server
+/// cannot see.
+pub fn looks_like_a_lock(locked: &[u8]) -> bool {
+    locked.len() == LOCK && locked.first() == Some(&crypto::FORMAT)
 }
 
 /// Opens what `lock` made. `household` and `member` are what the server says

@@ -16,7 +16,9 @@
 //!
 //! What this cannot prevent: a signature shows who wrote a part, but not when.
 //!
-//! - The server can give back an older record.
+//! - The server can give back an older record, or another one of the same version. A
+//!   device that saw the right one leaves it out (`Unread::Older`, `Unread::Swapped`),
+//!   but a new device cannot know.
 //! - Whoever may write a record can drop a part that someone else wrote, or put
 //!   back an older one. With the server's help, so can anyone who has the household
 //!   key, as long as the newest part stays.
@@ -36,7 +38,7 @@ use crate::crypto::{self, Signature};
 use crate::form::{self, NotRead};
 use crate::household::Rejected;
 use crate::keys::{HouseholdKey, KeyRing, MemberSecret};
-use crate::names::can_name_a_member;
+use crate::names::can_be_a_name;
 use crate::roster::{Refused, Roster};
 use crate::unlock::Place;
 use crate::{Action, Id, may};
@@ -48,7 +50,7 @@ const SIGN_PURPOSE: &str = "ritournelle/v1/record-part";
 /// What grows takes the next one, so that an older device knows that it is too
 /// old, and does not write over it without a word.
 ///
-/// The rules for names and time zones are part of it: see `names`.
+/// The rules for names, time zones and days are part of it: see `names`.
 const FORMAT: u8 = 1;
 
 /// The length of the sealed bytes is a multiple of this. A signed part takes
@@ -58,9 +60,9 @@ pub const STEP: usize = 8 * 1024;
 /// The most sealed bytes that a record has.
 pub const LARGEST: usize = 4 * STEP;
 
-/// Whose record it is. The order is part of the messages in `wire`: never change
-/// it, nor that of the fields of a `SealedRecord`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Whose record it is. The order is part of the messages in `wire` and of what a device
+/// keeps: never change it, nor that of the fields of a `SealedRecord`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Slot {
     Household,
     Member(Id),
@@ -83,9 +85,16 @@ pub struct Profile {
     pub name: String,
 }
 
+/// What holds for the whole household. Its form is part of format 1, as that of
+/// `Profile`: never change the order or the types of the fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Settings {
+pub struct Settings {
+    /// What the members call their household.
+    pub name: String,
+    /// Decides when a day starts for everyone, such as `Europe/Paris`.
     pub time_zone: String,
+    /// The day that weeks start on, from 1 for Monday to 7 for Sunday.
+    pub first_day: u8,
 }
 
 /// The numbers are stored and signed: never change them. A new kind takes the
@@ -138,6 +147,19 @@ pub(crate) struct Reading {
 /// right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unread {
+    /// This device has seen a later version of it, or one under a later household key.
+    /// The server gives back an older record, or a backup was restored: the two look the
+    /// same. No member can cause it alone, as an honest server takes only the next
+    /// version, under the present key. So it comes before `OtherList`, which one can.
+    ///
+    /// It ends once the server gives a record that is no older, or when someone signs in
+    /// again on this device, which then has seen nothing. So a page never tells people to
+    /// do that before they know what it hides.
+    Older,
+    /// This device has seen another record with this version, and an honest server takes
+    /// only one for each. It also happens after a backup was restored, once someone has
+    /// written the version again, or if the record is damaged on the server.
+    Swapped,
     /// The member named here signed a part of it as of another list of members than the
     /// one here. Either a dishonest server shows people different lists, or that
     /// member's app says something false: a member can cause this alone. So a page
@@ -159,9 +181,9 @@ pub enum Unread {
     /// There is none, though the list says that there should be: of a present member,
     /// or of the household. It was never written, or the server holds it back.
     ///
-    /// Which of the two cannot be told here. A device has to remember the records that
-    /// it saw, by their versions. If it knew this one, writing a first one again would
-    /// lose what others wrote: it asks the person before, as for `Present::Replace`.
+    /// Which of the two is not told here. But a device remembers the records that it saw
+    /// (`device::Seen`), and `Household::write` begins none again that it knew: see
+    /// `Present::None`.
     Missing,
 }
 
@@ -215,12 +237,7 @@ impl SealedRecord {
     /// far as the server can tell. It does not see what is inside: a manager may only
     /// write whether someone else with a login is away, and the devices check that.
     pub fn check(&self, by: Id, present: Option<u32>, roster: &Roster) -> Result<(), Refused> {
-        let action = match self.slot {
-            Slot::Household => Action::ChangeTimeZone,
-            // The most that anyone but the member may change there.
-            Slot::Member(of) => Action::SetAway { of },
-        };
-        may(by, &action, &roster.people()).map_err(Refused::NotAllowed)?;
+        may(by, &least_action(self.slot), &roster.people()).map_err(Refused::NotAllowed)?;
         self.check_follows(present, roster)
     }
 
@@ -310,15 +327,16 @@ impl SealedRecord {
             return Err(Unread::Broken);
         }
         let kind = Kind::of(part.kind);
-        if let Some(kind) = kind {
-            let action = action(self.slot, kind).ok_or(Unread::Broken)?;
-            may(part.by, &action, &then.people()).map_err(|_| Unread::Broken)?;
-        }
+        let action = match kind {
+            Some(kind) => action(self.slot, kind).ok_or(Unread::Broken)?,
+            // Who may write it is not known here, but it is nobody who may write nothing.
+            None => least_action(self.slot),
+        };
+        may(part.by, &action, &then.people()).map_err(|_| Unread::Broken)?;
         let author = then.public_of(part.by).ok_or(Unread::Broken)?;
         let message = part.message(roster.household(), self.slot);
         crypto::verify(&author.sign, SIGN_PURPOSE, &message, &part.signature)
             .map_err(|_| Unread::Broken)?;
-        // Who may write an unknown kind is not known here either.
         Said::from_bytes(kind.ok_or(Unread::TooNew)?, &part.content)
     }
 
@@ -361,6 +379,12 @@ impl Reading {
         let replaced = (Some(kind as u8), Unread::Broken);
         let lost = self.faults.iter().filter(|fault| **fault != replaced);
         lost.map(|(_, why)| *why).min()
+    }
+
+    /// Whether someone who was allowed to signed something for just this version of the
+    /// record. If not, anyone could have made up its number.
+    pub(crate) fn is_answered_for(&self) -> bool {
+        !self.faults.iter().any(|(kind, _)| kind.is_none())
     }
 
     fn has(&self, kind: u8) -> bool {
@@ -411,6 +435,21 @@ impl Part {
     }
 }
 
+impl Settings {
+    fn check(&self) -> Result<(), Rejected> {
+        if !can_be_a_name(&self.name) {
+            return Err(Rejected::BadName);
+        }
+        if !can_name_a_time_zone(&self.time_zone) {
+            return Err(Rejected::BadTimeZone);
+        }
+        if !(1..=7).contains(&self.first_day) {
+            return Err(Rejected::BadFirstDay);
+        }
+        Ok(())
+    }
+}
+
 impl Kind {
     fn of(number: u8) -> Option<Self> {
         let known = [Self::Settings, Self::Profile, Self::Away];
@@ -430,11 +469,9 @@ impl Said {
     /// Whether it has the form that screens and other devices rely on.
     pub(crate) fn check(&self) -> Result<(), Rejected> {
         match self {
-            Self::Settings(settings) if !can_name_a_time_zone(&settings.time_zone) => {
-                Err(Rejected::BadTimeZone)
-            }
-            Self::Profile(profile) if !can_name_a_member(&profile.name) => Err(Rejected::BadName),
-            _ => Ok(()),
+            Self::Settings(settings) => settings.check(),
+            Self::Profile(profile) if !can_be_a_name(&profile.name) => Err(Rejected::BadName),
+            Self::Profile(_) | Self::Away(_) => Ok(()),
         }
     }
 
@@ -461,10 +498,20 @@ impl Said {
 /// never may.
 fn action(slot: Slot, kind: Kind) -> Option<Action> {
     match (slot, kind) {
-        (Slot::Household, Kind::Settings) => Some(Action::ChangeTimeZone),
+        (Slot::Household, Kind::Settings) => Some(Action::ChangeSettings),
         (Slot::Member(of), Kind::Profile) => Some(Action::ChangeProfile { of }),
         (Slot::Member(of), Kind::Away) => Some(Action::SetAway { of }),
         _ => None,
+    }
+}
+
+/// What everyone may do who may write anything at all in this record: the server lets
+/// nobody else replace it. In that of a member, it is the most that anyone but the
+/// member may change.
+fn least_action(slot: Slot) -> Action {
+    match slot {
+        Slot::Household => Action::ChangeSettings,
+        Slot::Member(of) => Action::SetAway { of },
     }
 }
 

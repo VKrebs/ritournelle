@@ -4,10 +4,15 @@ mod backup;
 mod copies;
 #[cfg(test)]
 mod devices;
+mod first_start;
 mod health;
 mod log;
 mod protection;
+mod random;
+mod sessions;
+mod sign_in;
 mod storage;
+mod unread;
 mod web;
 
 use std::env;
@@ -191,7 +196,8 @@ fn restore(folder: &Path, file: &Path, replace: bool) -> Result<()> {
         backup::restore(folder, &mut input, passphrase, replace)?;
     }
     eprintln!(
-        "The data is restored. Start the server with `{}`.",
+        "The data is restored. Whoever was signed in has to sign in again. Start the server with \
+         `{}`.",
         advice::start(advice::installation())
     );
     Ok(())

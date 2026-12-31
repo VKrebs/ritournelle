@@ -134,6 +134,17 @@ function wallClock(moment: Date | number): number {
   );
 }
 
+/** The time zone of this device, as the shared rules take it. */
+export function deviceTimeZone(): string {
+  return new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+/** The time zones to choose from. A browser may call its own by an older name, or list none. */
+export function timeZones(): string[] {
+  const known = Intl.supportedValuesOf?.("timeZone") ?? [];
+  return [...new Set([...known, deviceTimeZone(), "UTC"])].sort();
+}
+
 /** What finds the date in a time zone, or `null` for a zone that the device does not know. */
 function zoneFormat(zone: string): Intl.DateTimeFormat | null {
   return kept(["zone", zone], () => {

@@ -5,6 +5,10 @@ import styles from "./Select.module.css";
 
 type Props<Value extends string> = {
   label: Text;
+  /** For a list that its place and its choices explain: small, and only heard with its label. */
+  quiet?: boolean;
+  /** For a list among the fields of a form: as wide as they are, and with a label like theirs. */
+  inForm?: boolean;
   /** A label that is no text is what formats write, such as a date: the same in every language. */
   options: readonly { value: Value; label: Text | Formatted; lang?: string }[];
   value: Value;
@@ -12,15 +16,21 @@ type Props<Value extends string> = {
 };
 
 /** A list to choose one from, with its label above it: for many choices. */
-export function Select<Value extends string>({ label, options, value, onChange }: Props<Value>) {
+export function Select<Value extends string>(props: Props<Value>) {
+  const { label, quiet = false, inForm = false, options, value, onChange } = props;
   const id = useId();
   return (
-    <div className={styles.select}>
-      <label htmlFor={id}>{label}</label>
-      <div className={styles.box}>
+    <div className={inForm ? styles.among : styles.select}>
+      {!quiet && (
+        <label htmlFor={id} className={inForm ? styles.strong : undefined}>
+          {label}
+        </label>
+      )}
+      <div className={inForm ? styles.wide : styles.box}>
         <select
           id={id}
-          className={styles.field}
+          aria-label={quiet ? label : undefined}
+          className={quiet ? styles.quiet : styles.field}
           value={value}
           // The list has these options only.
           onChange={(event) => onChange(event.target.value as Value)}

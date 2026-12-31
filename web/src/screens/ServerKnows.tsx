@@ -4,13 +4,28 @@ import { type TextName, useText } from "../language";
 import { Page } from "../parts/Page";
 import styles from "./ServerKnows.module.css";
 
-// One name for each sentence, so that a change can add or remove one.
+// One name for each sentence, so that a change can add or remove one. `e2e/server-knows.spec.ts`
+// says what backs each, and compares it with the data, the log and the requests of a real server.
 const sections: readonly { title: TextName; sentences: readonly TextName[] }[] = [
-  { title: "serverKnows.can", sentences: ["serverKnows.canDevices", "serverKnows.canSetup"] },
+  {
+    title: "serverKnows.can",
+    sentences: [
+      "serverKnows.canMembers",
+      "serverKnows.canTimes",
+      "serverKnows.canSessions",
+      "serverKnows.canChanges",
+      "serverKnows.canDevices",
+    ],
+  },
   {
     title: "serverKnows.cannot",
-    sentences: ["serverKnows.cannotHousehold", "serverKnows.cannotChoices"],
+    sentences: [
+      "serverKnows.cannotNames",
+      "serverKnows.cannotPassword",
+      "serverKnows.cannotChoices",
+    ],
   },
+  { title: "serverKnows.trust", sentences: ["serverKnows.trustApp", "serverKnows.trustProxy"] },
   { title: "serverKnows.optional", sentences: ["serverKnows.optionalNone"] },
 ];
 
@@ -28,7 +43,6 @@ export function ServerKnows() {
           </ul>
         </section>
       ))}
-      <p>{text("serverKnows.proxy")}</p>
     </Page>
   );
 }

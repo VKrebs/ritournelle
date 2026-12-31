@@ -12,10 +12,11 @@ use axum::body::{Body, HttpBody, to_bytes};
 use axum::http::{Method, Request, header};
 use axum::routing::get;
 use http_body::Frame;
-use ritournelle_core::keys::{self, HouseholdKey, Older};
+use ritournelle_core::device::Seen;
+use ritournelle_core::keys::{self, HouseholdKey};
 use ritournelle_core::record::{Given, Unread};
 use ritournelle_core::roster::{Entry, Refused as ListRefused, RosterChange, SignedEntry};
-use ritournelle_core::wire::{Everything, NotOpened};
+use ritournelle_core::wire::{AskWork, Everything, NotOpened, PasswordLock, SignIn};
 use ritournelle_core::{Change, Household, Role};
 use tempfile::TempDir;
 use tokio::runtime::Builder;
@@ -25,52 +26,64 @@ use tracing::dispatcher;
 use super::*;
 use crate::devices::{
     self, A, ADA, B, BO, CLEO, DEE, Device, KIM, LINK, Look, NEW, OPEN, SAM, THEIRS, UNKNOWN, ada,
-    alone, forge, id, keys_of, link_of, new_keys_of, sam,
+    alone, change_time_zone, cookie_of, forge, id, keys_of, link_of, mended, new_keys_of, sam,
+    time_zone_of,
 };
 use crate::storage::now;
-use crate::{log, web};
+use crate::{log, sessions, web};
 
-/// Where the tests say who asks, as `household:member`.
-const WHO: &str = "x-test-caller";
+/// With what a browser says where a request comes from.
+const SITE: &str = "sec-fetch-site";
 
 const HOUSEHOLD: &str = "/api/household";
 const CHANGES: &str = "/api/household/changes";
 const RECORD: &str = "/api/household/record";
 const OLDER_KEYS: &str = "/api/household/older-keys";
-
-fn by_header(_: &Storage, headers: &HeaderMap) -> Option<Caller> {
-    let (household, member) = headers.get(WHO)?.to_str().ok()?.split_once(':')?;
-    Some(Caller {
-        household: household.parse().ok()?,
-        member: member.parse().ok()?,
-    })
-}
+pub const SESSION: &str = "/api/session";
+pub const WORK: &str = "/api/session/work";
+pub const SETUP_CODE_CHECK: &str = "/api/setup/code";
+pub const SET_UP: &str = "/api/setup";
+pub const PASSWORD_LOCK: &str = "/api/account/password-lock";
 
 /// One time for all servers of these tests: it stays the moment at which it was first
 /// asked for. Two servers are compared by all that they store.
-fn stopped() -> i64 {
+pub fn stopped() -> i64 {
     static STOPPED: LazyLock<i64> = LazyLock::new(now);
     *STOPPED
 }
 
-struct Server {
-    router: Router,
-    storage: Arc<Storage>,
-    folder: TempDir,
+pub struct Server {
+    pub router: Router,
+    pub storage: Arc<Storage>,
+    pub folder: TempDir,
 }
 
-fn serve(data: (TempDir, Storage)) -> Server {
+pub fn serve(data: (TempDir, Storage)) -> Server {
     serve_at(data, stopped)
 }
 
-fn serve_at((folder, storage): (TempDir, Storage), clock: Clock) -> Server {
+pub fn serve_at(data: (TempDir, Storage), clock: Clock) -> Server {
+    serve_with(data, clock, FirstStart::default())
+}
+
+/// A server that nobody has set up, which said `devices::SETUP_CODE`.
+pub fn serve_new(data: (TempDir, Storage)) -> Server {
+    serve_with(data, stopped, FirstStart::with(devices::SETUP_CODE))
+}
+
+fn serve_with(
+    (folder, storage): (TempDir, Storage),
+    clock: Clock,
+    first_start: FirstStart,
+) -> Server {
     let storage = Arc::new(storage);
     let router = web::router_with(
         storage.clone(),
         |_| None,
         "https://example.org/",
-        by_header,
+        sessions::identify,
         clock,
+        first_start,
     );
     Server {
         router,
@@ -79,38 +92,38 @@ fn serve_at((folder, storage): (TempDir, Storage), clock: Clock) -> Server {
     }
 }
 
-fn only_a() -> Server {
+pub fn only_a() -> Server {
     serve(devices::only_a())
 }
 
 /// With household B beside A.
-fn server() -> Server {
+pub fn server() -> Server {
     serve(devices::a_and_b())
 }
 
-type Answer = (StatusCode, HeaderMap, Vec<u8>);
+pub type Answer = (StatusCode, HeaderMap, Vec<u8>);
 
 /// A request by a member, or by nobody, with the bytes of a message.
-fn request(who: Option<&Device>, method: Method, path: &str, body: &[u8]) -> Request<Body> {
+pub fn request(who: Option<&Device>, method: Method, path: &str, body: &[u8]) -> Request<Body> {
     let mut request = Request::builder()
         .method(method)
         .uri(path)
+        .header(SITE, "same-origin")
         .header(header::CONTENT_TYPE, BYTES);
     if let Some(device) = who {
-        let who = format!("{}:{}", id(device.household), id(device.member));
-        request = request.header(WHO, who);
+        request = request.header(header::COOKIE, cookie_of(&device.token()));
     }
     request.body(Body::from(body.to_owned())).unwrap()
 }
 
-async fn send(router: &Router, request: Request<Body>) -> Answer {
+pub async fn send(router: &Router, request: Request<Body>) -> Answer {
     let response = router.clone().oneshot(request).await.unwrap();
     let (parts, body) = response.into_parts();
     let body = to_bytes(body, usize::MAX).await.unwrap();
     (parts.status, parts.headers, body.to_vec())
 }
 
-async fn ask(server: &Server, who: &Device, method: Method, path: &str, body: &[u8]) -> Answer {
+pub async fn ask(server: &Server, who: &Device, method: Method, path: &str, body: &[u8]) -> Answer {
     send(&server.router, request(Some(who), method, path, body)).await
 }
 
@@ -123,7 +136,7 @@ async fn put(server: &Server, who: &Device, path: &str, record: &SealedRecord) -
 }
 
 /// What the device of a member shows, from what this server gives it.
-async fn look(server: &Server, who: &Device) -> Look {
+pub async fn look(server: &Server, who: &Device) -> Look {
     let (status, headers, body) = ask(server, who, Method::GET, HOUSEHOLD, b"").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], BYTES);
@@ -135,13 +148,13 @@ fn record_of(member: u8) -> String {
     format!("/api/members/{}/record", id(member))
 }
 
-fn assert_done(answer: &Answer) {
+pub fn assert_done(answer: &Answer) {
     let error = String::from_utf8_lossy(&answer.2);
     assert_eq!(answer.0, StatusCode::NO_CONTENT, "{error}");
     assert_eq!(answer.1[header::CACHE_CONTROL], "no-store");
 }
 
-fn assert_refused(answer: &Answer, status: StatusCode, error: &str, asked: &str) {
+pub fn assert_refused(answer: &Answer, status: StatusCode, error: &str, asked: &str) {
     let body = String::from_utf8_lossy(&answer.2);
     assert_eq!(body, format!(r#"{{"error":"{error}"}}"#), "{asked}");
     assert_eq!(answer.0, status, "{asked}");
@@ -150,7 +163,7 @@ fn assert_refused(answer: &Answer, status: StatusCode, error: &str, asked: &str)
     assert_eq!(kind, "application/json", "{asked}");
 }
 
-fn method_of(address: &Address) -> Method {
+pub fn method_of<H>(address: &Address<H>) -> Method {
     [Method::GET, Method::PUT, Method::DELETE, Method::POST]
         .into_iter()
         .find(|method| MethodFilter::try_from(method.clone()).unwrap() == address.method)
@@ -165,7 +178,7 @@ fn placeholders(path: &str) -> Vec<&str> {
         .collect()
 }
 
-fn filled(path: &str, with: &str) -> String {
+pub fn filled(path: &str, with: &str) -> String {
     placeholders(path)
         .iter()
         .fold(path.to_owned(), |path, name| {
@@ -205,7 +218,7 @@ impl Honest {
 /// path, and the body with `X` there, by a member of A who may be a changed app.
 /// A new address needs its lines here.
 fn places(
-    address: &Address,
+    address: &Address<Handler>,
     honest: &Honest,
     by: &Device,
     x: Id,
@@ -219,6 +232,8 @@ fn places(
     match path {
         HOUSEHOLD => vec![("nothing", path.into(), vec![])],
         OLDER_KEYS => vec![("nothing", path.into(), mended().to_bytes())],
+        SESSION => vec![("nothing", path.into(), vec![])],
+        PASSWORD_LOCK => vec![("nothing", path.into(), new_lock().to_bytes())],
         RECORD => vec![("the body", path.into(), of(x).to_bytes())],
         "/api/members/{member}/record" => vec![
             ("path and body", named(x), of(x).to_bytes()),
@@ -233,15 +248,10 @@ fn places(
     }
 }
 
-/// An older key as Ada could send it to household A. It names nobody.
-fn mended() -> Mended {
-    Mended {
-        older: vec![Older {
-            number: 1,
-            sealed_with: 2,
-            sealed: vec![0; 73],
-        }],
-    }
+/// The keys of whoever sends it, locked again.
+pub fn new_lock() -> PasswordLock {
+    let lock = devices::lock_of("new", "password");
+    PasswordLock { lock }
 }
 
 /// A change with `x` in each place of each kind, everything else being right.
@@ -407,6 +417,8 @@ async fn what_is_done_in_one_household_stays_there() {
         (Method::POST, CHANGES.into(), adas.forget(KIM).to_bytes()),
         (Method::POST, CHANGES.into(), adas.renew(new).to_bytes()),
         (Method::POST, OLDER_KEYS.into(), mended().to_bytes()),
+        (Method::PUT, PASSWORD_LOCK.into(), new_lock().to_bytes()),
+        (Method::DELETE, SESSION.into(), vec![]),
     ];
     for address in ADDRESSES {
         let (path, method) = (
@@ -468,26 +480,70 @@ async fn a_badly_written_identifier_is_like_an_unknown_one() {
     assert!(server.storage.everything_stored(None) == before);
 }
 
-/// A route beside `ADDRESSES` could answer for a member, and the isolation
-/// test would not ask it anything.
+/// Someone who adds an address has to say here that the whole internet may use it, or
+/// ask for a member.
 #[test]
-fn web_adds_no_address_beside_health_and_about() {
+fn every_address_is_for_members_or_open_on_purpose() {
+    let open = OPEN_ADDRESSES.iter();
+    let open: Vec<_> = open.map(|one| (method_of(one), one.path)).collect();
+    let on_purpose = [
+        (Method::GET, SESSION),
+        (Method::POST, SESSION),
+        (Method::POST, WORK),
+        (Method::POST, SETUP_CODE_CHECK),
+        (Method::POST, SET_UP),
+    ];
+    assert_eq!(open, on_purpose);
+
     // Without spaces, so that the layout does not matter.
-    let source: String = include_str!("../web.rs").split_whitespace().collect();
-    let (program, _tests) = source.split_once("#[cfg(test)]modtests{").unwrap();
-    let mut rest = program.to_owned();
-    for named in [
-        r#".route("/api/health",get(health))"#,
-        r#".route("/api/about",get(about_this_server))"#,
-        ".merge(api::routes(storage.clone(),identify,clock))",
-        ".fallback(other)",
-    ] {
-        assert!(rest.contains(named), "{named}");
-        rest = rest.replacen(named, "", 1);
+    let without_spaces = |source: &str| -> String { source.split_whitespace().collect() };
+    let web = without_spaces(include_str!("../web.rs"));
+    let (web, _tests) = web.split_once("#[cfg(test)]modtests{").unwrap();
+    let api = without_spaces(include_str!("../api.rs"));
+    // All that adds an address, and what these two do beside that.
+    let allowed = [
+        (
+            web,
+            &[
+                r#".route("/api/health",get(health))"#,
+                r#".route("/api/about",get(about_this_server))"#,
+                ".merge(api::routes(storage.clone(),identify,clock,first_start))",
+                ".fallback(other)",
+            ][..],
+        ),
+        (
+            &api,
+            &[
+                "foraddressinADDRESSES{",
+                "foraddressinOPEN_ADDRESSES{",
+                "router.route(address.path,on(address.method,route).route_layer(limit))",
+                "router.route(address.path,on(address.method,route).route_layer(limit))",
+            ],
+        ),
+    ];
+    for (source, allowed) in allowed {
+        let mut rest = source.to_owned();
+        for named in allowed {
+            assert!(rest.contains(named), "{named}");
+            rest = rest.replacen(named, "", 1);
+        }
+        assert_adds_nothing(&rest);
     }
+    for source in [
+        include_str!("../first_start.rs"),
+        include_str!("../sessions.rs"),
+        include_str!("../sign_in.rs"),
+        include_str!("../protection.rs"),
+    ] {
+        let source = without_spaces(source);
+        assert_adds_nothing(source.split("#[cfg(test)]modtests").next().unwrap());
+    }
+}
+
+fn assert_adds_nothing(source: &str) {
     for adds in ["route", "nest", "merge", "fallback"] {
         for call in [format!(".{adds}"), format!("::{adds}")] {
-            assert!(!rest.contains(&call), "web.rs adds an address with {call}");
+            assert!(!source.contains(&call), "an address is added with {call}");
         }
     }
 }
@@ -520,17 +576,30 @@ async fn no_address_answers_without_a_caller() {
 }
 
 #[tokio::test]
-async fn the_running_program_accepts_no_caller() {
+async fn the_running_program_takes_only_the_cookie_of_a_session() {
     let server = server();
-    let router = web::router(server.storage.clone(), |_| None, "https://example.org/");
+    let router = web::router(
+        server.storage.clone(),
+        |_| None,
+        "https://example.org/",
+        FirstStart::default(),
+    );
+    let stranger = Device {
+        member: UNKNOWN,
+        ..ada()
+    };
     for address in ADDRESSES {
         let path = filled(address.path, &id(SAM).to_string());
+        for who in [None, Some(&stranger)] {
+            let asked = request(who, method_of(address), &path, b"");
 
-        let asked = request(Some(&ada()), method_of(address), &path, b"");
-        let answer = send(&router, asked).await;
+            let answer = send(&router, asked).await;
 
-        assert_refused(&answer, StatusCode::UNAUTHORIZED, "not_signed_in", &path);
+            assert_refused(&answer, StatusCode::UNAUTHORIZED, "not_signed_in", &path);
+        }
     }
+    let asked = request(Some(&ada()), Method::GET, HOUSEHOLD, b"");
+    assert_eq!(send(&router, asked).await.0, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -560,14 +629,19 @@ async fn a_household_lives_through_the_addresses() {
     assert_eq!(sams.name_of(KIM), Some("Kimmy"));
     assert_eq!(sams.name_of(SAM), Some("Sam"));
     assert!(sams.member(SAM).away);
-    let zone = sams.opened.household.time_zone.as_deref();
+    let zone = time_zone_of(&sams.opened.household);
     assert_eq!(zone, Some("Europe/Paris"));
 
     // Sam is removed. His name stays, and what comes next is sealed anew.
     let adas = look(&server, &ada).await;
     assert_done(&change(&server, &ada, &adas.remove(SAM)).await);
     let refused = ask(&server, &sam, Method::GET, HOUSEHOLD, b"").await;
-    assert_refused(&refused, StatusCode::NOT_FOUND, "not_found", "removed");
+    assert_refused(
+        &refused,
+        StatusCode::UNAUTHORIZED,
+        "not_signed_in",
+        "removed",
+    );
     let adas = look(&server, &ada).await;
     assert_eq!(adas.name_of(SAM), Some("Sam"));
     assert!(!adas.member(SAM).present);
@@ -575,7 +649,7 @@ async fn a_household_lives_through_the_addresses() {
 
     let adas = look(&server, &ada).await;
     let household = &adas.opened.household;
-    assert_eq!(household.time_zone.as_deref(), Some("Asia/Tokyo"));
+    assert_eq!(time_zone_of(household), Some("Asia/Tokyo"));
     // Ada never wrote a name.
     let missing = (Slot::Member(id(ADA)), Unread::Missing);
     assert_eq!(household.ignored, [missing]);
@@ -600,7 +674,7 @@ fn as_a_manager(look: &Look, adas: &Look, change: Change) -> SealedRecord {
 async fn a_member_cannot_replace_the_households_settings() {
     let server = only_a();
     let (adas, sams) = (look(&server, &ada()).await, look(&server, &sam()).await);
-    let zone = Change::TimeZone("Asia/Tokyo".into());
+    let zone = change_time_zone("Asia/Tokyo");
     let before = server.storage.everything_stored(None);
 
     let answer = put(&server, &sam(), RECORD, &as_a_manager(&sams, &adas, zone)).await;
@@ -637,7 +711,7 @@ async fn a_member_cannot_replace_another_members_record() {
 async fn devices_ignore_what_a_tampered_server_accepted() {
     let server = only_a();
     let (adas, sams) = (look(&server, &ada()).await, look(&server, &sam()).await);
-    let zone = Change::TimeZone("Asia/Tokyo".into());
+    let zone = change_time_zone("Asia/Tokyo");
     let away = Change::Away {
         of: id(ADA),
         away: true,
@@ -653,7 +727,7 @@ async fn devices_ignore_what_a_tampered_server_accepted() {
         let look = look(&server, &device).await;
 
         let household = &look.opened.household;
-        assert_ne!(household.time_zone.as_deref(), Some("Asia/Tokyo"));
+        assert_ne!(time_zone_of(household), Some("Asia/Tokyo"));
         assert!(!look.member(ADA).away);
         // Sam's app wrote them as of a list in which he is a manager.
         let ignored = [
@@ -714,12 +788,12 @@ async fn a_member_invented_by_the_server_is_not_accepted() {
     let mut given = adas.everything;
     given.locks = vec![(1, vec![1; keys::LOCK])];
     let own = Submitted::found(id(A), id(ADA), ada().secret, &mut devices::rng());
-    given.locks.push((1, own.unwrap().1.locks[0].1.clone()));
+    given.locks.push((1, own.unwrap().2.locks[0].1.clone()));
     assert_eq!(ada().open(&given).unwrap_err(), NotOpened::NoKey);
 }
 
 /// Every text in a household that only its members may read.
-const SECRETS: [&str; 9] = [
+const SECRETS: [&str; 10] = [
     "Adelheid",
     "Samson",
     "Kimberley",
@@ -729,22 +803,89 @@ const SECRETS: [&str; 9] = [
     "Europe/Paris",
     "Asia/Tokyo",
     "America/Lima",
+    // The household itself, in all of its settings.
+    "Rue des Lilas",
 ];
 
+/// What signing in takes, as it is sent and as text.
+fn secrets_of(sign_in: &SignIn, answer: &Answer) -> Vec<Vec<u8>> {
+    assert_eq!(answer.0, StatusCode::OK);
+    let cookie = answer.1[header::SET_COOKIE].to_str().unwrap();
+    let (_name, token) = cookie.split_once(';').unwrap().0.split_once('=').unwrap();
+    let digits = token.as_bytes().chunks(2);
+    let digits = digits.map(|two| std::str::from_utf8(two).unwrap());
+    let bytes: Vec<_> = digits
+        .map(|two| u8::from_str_radix(two, 16).unwrap())
+        .collect();
+    assert_eq!(bytes.len(), 32);
+    let proof = sign_in.proof.as_bytes();
+    let hex: String = proof.iter().map(|byte| format!("{byte:02x}")).collect();
+    vec![token.into(), bytes, proof.to_vec(), hex.into()]
+}
+
+/// Someone who types their password in the place of the name, or has no account.
+const NO_ACCOUNT: &str = "correct-horse-battery-staple";
+
+/// Signs in, after a failure, and gives what must be in no file and no log.
+async fn signs_in(server: &Server, sent: &SignIn) -> Vec<Vec<u8>> {
+    let sends = async |sent: &SignIn| {
+        let asked = request(None, Method::POST, SESSION, &sent.to_bytes());
+        send(&server.router, asked).await
+    };
+    for wrong in [
+        devices::sign_in_as(NO_ACCOUNT, "nobody"),
+        devices::sign_in_as("ada", "nobody"),
+    ] {
+        assert_eq!(sends(&wrong).await.0, StatusCode::UNAUTHORIZED);
+        let user_name = wrong.user_name;
+        let asked = AskWork { user_name }.to_bytes();
+        let asked = request(None, Method::POST, WORK, &asked);
+        assert_eq!(send(&server.router, asked).await.0, StatusCode::OK);
+    }
+    let answer = sends(sent).await;
+    let mut secrets = secrets_of(sent, &answer);
+    secrets.push(devices::proof_of("nobody").as_bytes().to_vec());
+    secrets.push(NO_ACCOUNT.into());
+    // The cookie is sent with each request.
+    let mut asked = request(None, Method::GET, HOUSEHOLD, b"");
+    let cookie = answer.1[header::SET_COOKIE].clone();
+    asked.headers_mut().insert(header::COOKIE, cookie);
+    assert_eq!(send(&server.router, asked).await.0, StatusCode::OK);
+    secrets
+}
+
 #[test]
-fn no_name_is_ever_in_the_data_folder_or_the_log() {
+fn no_secret_is_in_the_data_folder_or_the_log() {
     let (log, _guard) = log::captured::start("trace,tower=trace,axum=trace,hyper=trace");
     // The threads that wait for the database log to the same place.
     let log_of_the_test = dispatcher::get_default(Clone::clone);
     let runtime = Builder::new_current_thread()
+        .enable_time()
         .on_thread_start(move || {
             std::mem::forget(dispatcher::set_default(&log_of_the_test));
         })
         .build()
         .unwrap();
 
-    runtime.block_on(async {
+    let secrets = runtime.block_on(async {
+        // Whoever signs in, with a real password on a new server too.
+        let new = serve_new(devices::empty());
+        let set_up = devices::DRAFT.message(devices::SETUP_CODE, &devices::device_of("ada"));
+        let asked = request(None, Method::POST, SET_UP, &set_up.to_bytes());
+        assert_eq!(send(&new.router, asked).await.0, StatusCode::NO_CONTENT);
+        let sent = SignIn {
+            proof: set_up.proof,
+            ..devices::sign_in_as("ada", "")
+        };
+        let mut secrets = signs_in(&new, &sent).await;
+        secrets.push(devices::PASSWORD.into());
+        secrets.push(devices::SETUP_CODE.into());
+        nothing_readable(&new, &secrets);
+
         let server = only_a();
+        secrets.extend(signs_in(&server, &devices::sign_in_as("ada", "ada")).await);
+        nothing_readable(&server, &secrets);
+
         let (ada, sam) = (ada(), sam());
         let writes = async |by: &Device, path: &str, make: &dyn Fn(&Look) -> SealedRecord| {
             let record = make(&look(&server, by).await);
@@ -757,7 +898,7 @@ fn no_name_is_ever_in_the_data_folder_or_the_log() {
                 };
                 assert_eq!(put(&server, by, path, &stale).await.0, StatusCode::CONFLICT);
             }
-            nothing_readable(&server);
+            nothing_readable(&server, &[]);
         };
         let [
             adelheid,
@@ -769,6 +910,7 @@ fn no_name_is_ever_in_the_data_folder_or_the_log() {
             paris,
             tokyo,
             lima,
+            home,
         ] = SECRETS;
         writes(&ada, RECORD, &|look| look.time_zone(paris)).await;
         writes(&ada, RECORD, &|look| look.time_zone(tokyo)).await;
@@ -781,51 +923,48 @@ fn no_name_is_ever_in_the_data_folder_or_the_log() {
         assert_done(&change(&server, &ada, &adas.add(NEW, leopoldine)).await);
         let adas = look(&server, &ada).await;
         assert_done(&change(&server, &ada, &adas.remove(NEW)).await);
-        nothing_readable(&server);
+        nothing_readable(&server, &[]);
         let adas = look(&server, &ada).await;
         assert_done(&change(&server, &ada, &adas.forget(SAM)).await);
-        nothing_readable(&server);
+        nothing_readable(&server, &[]);
         writes(&ada, RECORD, &|look| look.time_zone(lima)).await;
         // They are really there, for Ada.
         let adas = look(&server, &ada).await;
         assert_eq!(adas.name_of(KIM), Some(kunigunde));
         assert_eq!(adas.name_of(NEW), Some(leopoldine));
+        let settings = adas.opened.household.settings.unwrap();
+        assert_eq!((&*settings.name, &*settings.time_zone), (home, lima));
 
         // And a failure, which is logged.
         server.storage.break_households();
         let failed = ask(&server, &ada, Method::GET, HOUSEHOLD, b"").await;
         assert_eq!(failed.0, StatusCode::SERVICE_UNAVAILABLE);
+        secrets
     });
 
     let log = log.text();
     assert!(log.contains("/api/household/changes"), "{log}");
     assert!(log.contains("ERROR"), "{log}");
+    assert!(log.contains("POST /api/session 401"), "{log}");
     for secret in SECRETS {
         assert!(!log.contains(secret), "{secret}: {log}");
+    }
+    for (number, secret) in secrets.iter().enumerate() {
+        let there = devices::has(log.as_bytes(), secret);
+        assert!(!there, "the secret {number} is in the log");
     }
     for named in [A, ADA, SAM, KIM, NEW, OPEN] {
         assert!(!log.contains(&id(named).to_string()), "{named:x}: {log}");
     }
 }
 
-/// No file of the data folder has any of `SECRETS`.
-fn nothing_readable(server: &Server) {
-    for entry in std::fs::read_dir(server.folder.path()).unwrap() {
-        let entry = entry.unwrap();
-        // Windows refuses to read files of which a part is locked. These two hold
-        // nothing that was written.
-        let name = entry.file_name().into_string().unwrap();
-        if cfg!(windows) && (name.ends_with(".lock") || name.ends_with("-shm")) {
-            continue;
-        }
-        let content = std::fs::read(entry.path()).unwrap();
-        for secret in SECRETS {
-            let mut pieces = content.windows(secret.len());
-            assert!(
-                !pieces.any(|piece| piece == secret.as_bytes()),
-                "{secret} in {name}"
-            );
-        }
+/// No file of the data folder has any of `SECRETS`, or one of these.
+fn nothing_readable(server: &Server, more: &[Vec<u8>]) {
+    let named = SECRETS.iter().map(|secret| secret.as_bytes());
+    for secret in named.chain(more.iter().map(|secret| &secret[..])) {
+        let files = devices::files_with(server.folder.path(), &[secret]);
+        let shown = String::from_utf8_lossy(secret);
+        assert!(files.is_empty(), "{shown} in {files:?}");
     }
 }
 
@@ -860,14 +999,20 @@ async fn a_removed_member_opens_nothing_new() {
     // With the key that he had, he reads what he could before and nothing else.
     let keys = &known.opened.keys;
     let list = &adas.opened.roster;
-    let shown = Household::open(list, keys, &copy.records, Given::Together);
+    let shown = Household::open(
+        list,
+        keys,
+        &copy.records,
+        Given::Together,
+        &mut Seen::default(),
+    );
     let name = |of| {
         let mut members = shown.members.iter();
         let member = members.find(|one| one.id == id(of)).unwrap();
         member.profile.as_ref().map(|profile| profile.name.as_str())
     };
     assert_eq!((name(ADA), name(KIM)), (Some("Ada"), None));
-    assert_eq!(shown.time_zone, None);
+    assert_eq!(shown.settings, None);
     let missing = Unread::MissingKey;
     let ignored = [(Slot::Household, missing), (Slot::Member(id(KIM)), missing)];
     assert_eq!(shown.ignored, ignored);
@@ -1021,6 +1166,7 @@ async fn a_body_that_cannot_be_read_is_refused_alike() {
         ),
         (record_of(KIM), Method::PUT, adas.away(KIM, true).to_bytes()),
         (OLDER_KEYS.to_owned(), Method::POST, mended().to_bytes()),
+        (PASSWORD_LOCK.to_owned(), Method::PUT, new_lock().to_bytes()),
         (
             record_of(UNKNOWN),
             Method::PUT,
@@ -1042,13 +1188,197 @@ async fn a_body_that_cannot_be_read_is_refused_alike() {
             }
             let newer = bad(&[&[2], &body[1..]].concat()).await;
             assert_refused(&newer, StatusCode::CONFLICT, "too_new", path);
-            let most = bad(&vec![0; MOST_BODY]).await;
+            let small = path == PASSWORD_LOCK;
+            let limit = if small { SMALL_BODY } else { MOST_BODY };
+            let most = bad(&vec![0; limit]).await;
             assert_refused(&most, StatusCode::BAD_REQUEST, "bad_request", path);
-            let more = bad(&vec![0; MOST_BODY + 1]).await;
+            let more = bad(&vec![0; limit + 1]).await;
             assert_refused(&more, StatusCode::PAYLOAD_TOO_LARGE, "too_large", path);
         }
     }
     assert!(server.storage.everything_stored(None) == before);
+}
+
+/// What a request says of the page that it comes from, and whether that is ours.
+const PAGES: &[(&[(&str, &str)], bool)] = &[
+    (&[(SITE, "same-origin")], true),
+    (&[(SITE, "same-site")], false),
+    (&[(SITE, "cross-site")], false),
+    // An address that someone typed: never a change.
+    (&[(SITE, "none")], false),
+    (&[(SITE, "")], false),
+    (&[(SITE, "same-origin, cross-site")], false),
+    (&[(SITE, "same-origin"), (SITE, "cross-site")], false),
+    // Where it is given, it counts alone.
+    (
+        &[
+            (SITE, "cross-site"),
+            ("origin", "https://chores.example"),
+            ("host", "chores.example"),
+        ],
+        false,
+    ),
+    // A browser leaves it out over plain HTTP in a home network.
+    (
+        &[
+            ("origin", "http://192.168.1.10:8080"),
+            ("host", "192.168.1.10:8080"),
+        ],
+        true,
+    ),
+    (
+        &[
+            ("origin", "https://chores.example"),
+            ("host", "Chores.Example"),
+        ],
+        true,
+    ),
+    (
+        &[("origin", "http://[::1]:8080"), ("host", "[::1]:8080")],
+        true,
+    ),
+    (
+        &[
+            ("origin", "http://192.168.1.10:8081"),
+            ("host", "192.168.1.10:8080"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "https://evil.example"),
+            ("host", "chores.example"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "https://chores.example.evil.example"),
+            ("host", "chores.example"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "https://chores.example"),
+            ("origin", "https://evil.example"),
+            ("host", "chores.example"),
+        ],
+        false,
+    ),
+    // Some proxies name the port that everybody leaves out.
+    (
+        &[
+            ("origin", "https://chores.example"),
+            ("host", "chores.example:443"),
+        ],
+        true,
+    ),
+    (
+        &[
+            ("origin", "http://192.168.1.10"),
+            ("host", "192.168.1.10:80"),
+        ],
+        true,
+    ),
+    (&[("origin", "http://[::1]"), ("host", "[::1]:80")], true),
+    (
+        &[
+            ("origin", "https://chores.example"),
+            ("host", "chores.example:80"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "http://chores.example"),
+            ("host", "chores.example:443"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "https://chores.example"),
+            ("host", "chores.example:4430"),
+        ],
+        false,
+    ),
+    (
+        &[
+            ("origin", "https://chores.example:8443"),
+            ("host", "chores.example:443"),
+        ],
+        false,
+    ),
+    (&[("origin", "null"), ("host", "null")], false),
+    (
+        &[("origin", "chores.example"), ("host", "chores.example")],
+        false,
+    ),
+    (&[("origin", "https://"), ("host", "")], false),
+    (&[("origin", "https://chores.example")], false),
+    (&[("host", "chores.example")], false),
+    // Programs.
+    (&[], false),
+];
+
+#[tokio::test]
+async fn a_request_from_another_site_is_refused() {
+    let methods = [
+        Method::POST,
+        Method::PUT,
+        Method::DELETE,
+        Method::PATCH,
+        Method::OPTIONS,
+    ];
+    let open = OPEN_ADDRESSES.iter().map(|address| address.path);
+    let known = ADDRESSES.iter().map(|address| address.path).chain(open);
+    let others = ["/api/health", "/api/about", "/api", "/api/nothing"];
+    let server = server();
+    for path in known.chain(others) {
+        let path = filled(path, &id(SAM).to_string());
+        for (headers, ours) in PAGES {
+            for method in &methods {
+                let noted = Arc::new(AtomicBool::new(false));
+                let mut asked = request(Some(&ada()), method.clone(), &path, b"");
+                *asked.body_mut() = Body::new(Watched(noted.clone()));
+                asked.headers_mut().remove(SITE);
+                for (name, value) in *headers {
+                    asked.headers_mut().append(*name, value.parse().unwrap());
+                }
+
+                let answer = send(&server.router, asked).await;
+
+                let asked = format!("{method} {path} {headers:?}");
+                if *ours {
+                    assert_ne!(answer.0, StatusCode::FORBIDDEN, "{asked}");
+                } else {
+                    assert_refused(&answer, StatusCode::FORBIDDEN, "wrong_origin", &asked);
+                    assert!(!noted.load(Ordering::Relaxed), "{asked}");
+                }
+            }
+        }
+    }
+}
+
+/// A link to the app, and programs that watch it, change nothing.
+#[tokio::test]
+async fn a_request_that_only_reads_may_come_from_anywhere() {
+    let server = server();
+    for path in ["/api/health", "/api/about", HOUSEHOLD] {
+        for method in [Method::GET, Method::HEAD] {
+            let mut asked = request(Some(&ada()), method, path, b"");
+            asked
+                .headers_mut()
+                .insert(SITE, "cross-site".parse().unwrap());
+
+            assert_eq!(
+                send(&server.router, asked).await.0,
+                StatusCode::OK,
+                "{path}"
+            );
+        }
+    }
 }
 
 /// Nobody must become impossible to remove because the household is large, or because
@@ -1098,8 +1428,9 @@ fn a_limit_has_an_answer_of_its_own() {
 
 #[tokio::test]
 async fn an_address_goes_by_the_clock_that_it_is_given() {
-    let years_ahead = || stopped() + 3 * 365 * 24 * 3600;
-    let server = serve_at(devices::only_a(), years_ahead);
+    // Not so long that nobody is signed in any more.
+    let a_month_ahead = || stopped() + 30 * 24 * 3600;
+    let server = serve_at(devices::only_a(), a_month_ahead);
     let adas = look(&server, &ada()).await;
 
     let answer = change(&server, &ada(), &adas.invite(LINK, None)).await;
@@ -1131,6 +1462,7 @@ async fn a_body_has_to_say_that_it_is_bytes() {
             ),
             (RECORD, Method::PUT, adas.time_zone("Asia/Tokyo").to_bytes()),
             (OLDER_KEYS, Method::POST, mended().to_bytes()),
+            (PASSWORD_LOCK, Method::PUT, new_lock().to_bytes()),
             (
                 &record_of(KIM),
                 Method::PUT,
@@ -1208,10 +1540,9 @@ async fn a_damaged_list_is_unavailable_and_said_once() {
     assert!(!log.contains(&id(A).to_string()), "{log}");
 }
 
-/// As `by_header`, but it asks the database first, as sessions will.
-fn by_header_after_the_database(storage: &Storage, headers: &HeaderMap) -> Option<Caller> {
-    storage.is_well();
-    by_header(storage, headers)
+/// Knows Ada without asking the database.
+fn always_ada(_: &Storage, _: &HeaderMap, _: i64) -> Result<Option<Caller>, Denied> {
+    Ok(Some(ada().caller()))
 }
 
 #[test]
@@ -1222,10 +1553,17 @@ fn a_database_that_makes_wait_does_not_hold_up_other_requests() {
         .build()
         .unwrap();
     // The first waits to learn who asks, the second for what is asked.
-    for identify in [by_header_after_the_database as Identify, by_header] {
+    for identify in [sessions::identify as Identify, always_ada] {
         let server = server();
         let storage = server.storage.clone();
-        let router = web::router_with(storage, |_| None, "https://example.org/", identify, stopped);
+        let router = web::router_with(
+            storage,
+            |_| None,
+            "https://example.org/",
+            identify,
+            stopped,
+            FirstStart::default(),
+        );
 
         let busy = server.storage.hold_database();
         let member = router.clone();
@@ -1290,10 +1628,15 @@ async fn a_handler_that_crashes_is_answered_as_elsewhere() {
         panic!("a crash for the test")
     }
     let server = server();
-    let storage = server.storage.clone();
-    let route = move |params: Result<RawPathParams, RawPathParamsRejection>,
-                      request: axum::extract::Request| {
-        answer(storage.clone(), by_header, stopped, crash, params, request)
+    let shared = Arc::new(super::Server {
+        storage: server.storage.clone(),
+        identify: sessions::identify,
+        clock: stopped,
+        attempts: Attempts::default(),
+        first_start: FirstStart::default(),
+    });
+    let route = move |params: Params, request: axum::extract::Request| {
+        answer(a_member_asks(shared.clone(), crash, params, request))
     };
     let router = log::requests(Router::new().route("/crash", get(route)));
 

@@ -6,6 +6,7 @@ import { followOtherTabs, keep, kept } from "./device";
 import { formatText } from "./format";
 import { deviceRegion, type Formats, formatsFor } from "./formats";
 import english from "./languages/en.json";
+import { languagesByName } from "./names";
 import { preferredLanguage } from "./preferred";
 import { chosenPersonal, chosenRegion } from "./region";
 
@@ -103,6 +104,16 @@ window.addEventListener("languagechange", () => void show(false));
 function choose(language: string | null): void {
   keep("language", language);
   void show(true);
+}
+
+/** The languages of the app, each by its own name, as a list offers them. */
+export function useLanguageNames(): { value: string; label: Text; lang: string }[] {
+  const { language } = useFormats();
+  return languagesByName(languages, language).map(({ code, name }) => ({
+    value: code,
+    label: name,
+    lang: code,
+  }));
 }
 
 /** The member's choice, where `null` is "Same as device", and how to change it. */

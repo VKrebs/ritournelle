@@ -10,3 +10,11 @@ export function refuseStorage(page: Page) {
     });
   });
 }
+
+/** What is kept in `localStorage`, without the mark that someone is signed in. */
+export function choicesKept(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(() => {
+    const { "ritournelle.signedIn": _, ...choices } = { ...localStorage };
+    return choices;
+  });
+}
