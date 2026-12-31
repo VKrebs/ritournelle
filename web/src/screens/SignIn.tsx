@@ -1,5 +1,6 @@
 // The way in for whoever has a user name and a password. There is no way to register: people come
 // into a household by its invitation.
+
 import { useEffect, useId, useRef, useState } from "react";
 import { useCountdown } from "../countdown";
 import { failureTexts, needsLoading } from "../failures";
@@ -7,6 +8,7 @@ import { Failed, type Failure, failureOf, type Question } from "../keeper";
 import { settledUserName } from "../keeper/form";
 import { type TextName, useText } from "../language";
 import { Button } from "../parts/Button";
+import { Buttons, Column } from "../parts/Column";
 import { Field } from "../parts/Field";
 import { Form } from "../parts/Form";
 import { focusHeading, Page } from "../parts/Page";
@@ -62,7 +64,9 @@ function Insecure() {
   const text = useText();
   return (
     <Page title="signIn.title">
-      <p className={styles.column}>{text("notice.insecure")}</p>
+      <Column>
+        <p>{text("notice.insecure")}</p>
+      </Column>
     </Page>
   );
 }
@@ -160,7 +164,7 @@ function SignInForm({ why, telling }: Props) {
 
   return (
     <Page title="signIn.title">
-      <div className={styles.column}>
+      <Column>
         <Form
           action={text("signIn.action")}
           onSubmit={() => send(null)}
@@ -170,7 +174,7 @@ function SignInForm({ why, telling }: Props) {
           pause={paused ? text("signIn.left", { seconds: left }) : null}
           help={
             question !== null ? (
-              <div className={styles.answers}>
+              <Buttons>
                 {/* The careful one first. */}
                 <Button variant="outline" busy={going} onClick={notNow}>
                   {text("signIn.notNow")}
@@ -178,7 +182,7 @@ function SignInForm({ why, telling }: Props) {
                 <Button variant="outline" busy={going} onClick={() => send(question.accept)}>
                   {text(problem?.failure === "out_of_step" ? "signIn.goOn" : "signIn.goOnNew")}
                 </Button>
-              </div>
+              </Buttons>
             ) : (
               problem?.failure && needsLoading(problem.failure) && <LoadAgain />
             )
@@ -211,7 +215,7 @@ function SignInForm({ why, telling }: Props) {
           <p>{text("signIn.forgotHelp")}</p>
         </details>
         <p className={styles.invitation}>{text("signIn.invitation")}</p>
-      </div>
+      </Column>
     </Page>
   );
 }

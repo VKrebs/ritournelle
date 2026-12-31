@@ -55,9 +55,6 @@
 }
 
 .pages {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: var(--space-5);
   padding-block-end: var(--space-5);
 }
 

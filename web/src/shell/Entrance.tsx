@@ -1,6 +1,6 @@
 import { type FirstStart as Start, stepTitles, useFirstStart } from "../first-start";
-import { languages, useFormats, useLanguage, useText } from "../language";
-import { languagesByName } from "../names";
+import { useFormats, useLanguage, useLanguageNames, useText } from "../language";
+import { AppLinks } from "../parts/AppLinks";
 import { Link } from "../parts/Link";
 import { Select } from "../parts/Select";
 import { StandaloneLink } from "../parts/StandaloneLink";
@@ -62,11 +62,7 @@ function LanguageChoice() {
     <Select
       label={text("household.language")}
       quiet
-      options={languagesByName(languages, language).map(({ code, name }) => ({
-        value: code,
-        label: name,
-        lang: code,
-      }))}
+      options={useLanguageNames()}
       value={chosen ?? language}
       onChange={choose}
     />
@@ -124,8 +120,7 @@ function WayIn({ session, start }: { session: Before; start: Start }) {
       {shown.at === "keysLeft" && <KeysLeft />}
       {/* The pages about the app itself, which everyone may read before they sign in. */}
       <div className={styles.pages}>
-        <StandaloneLink to="/about">{text("about.title")}</StandaloneLink>
-        <StandaloneLink to="/server-knows">{text("serverKnows.title")}</StandaloneLink>
+        <AppLinks />
       </div>
     </>
   );

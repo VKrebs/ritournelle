@@ -1,10 +1,9 @@
 import { type Display, useDisplay } from "../display";
-import { languages, type TextName, useFormats, useLanguage, useText } from "../language";
-import { languagesByName } from "../names";
+import { type TextName, useLanguage, useLanguageNames, useText } from "../language";
+import { AppLinks } from "../parts/AppLinks";
 import { Choices } from "../parts/Choices";
 import { Page } from "../parts/Page";
 import { SignOut } from "../parts/SignOut";
-import { StandaloneLink } from "../parts/StandaloneLink";
 import { Waiting } from "../parts/Waiting";
 import { useSession } from "../session";
 import { Formats } from "./Formats";
@@ -24,7 +23,7 @@ export function Household() {
   const text = useText();
   const session = useSession();
   const { household, opening, failure } = session.at === "signedIn" ? session : closed;
-  const { language } = useFormats();
+  const languages = useLanguageNames();
   const [chosen, setLanguage] = useLanguage();
   const [display, setDisplay] = useDisplay();
   return (
@@ -39,14 +38,7 @@ export function Household() {
       <Choices
         legend={text("household.language")}
         name="language"
-        options={[
-          ...languagesByName(languages, language).map(({ code, name }) => ({
-            value: code,
-            label: name,
-            lang: code,
-          })),
-          { value: "", label: text("device.same") },
-        ]}
+        options={[...languages, { value: "", label: text("device.same") }]}
         value={chosen ?? ""}
         onChange={(code) => setLanguage(code || null)}
       />
@@ -64,11 +56,7 @@ export function Household() {
           <SignOut />
         </div>
       )}
-      {/* The pages about the app itself, which is why they are not in the navigation. */}
-      <div className={styles.pages}>
-        <StandaloneLink to="/about">{text("about.title")}</StandaloneLink>
-        <StandaloneLink to="/server-knows">{text("serverKnows.title")}</StandaloneLink>
-      </div>
+      <AppLinks />
     </Page>
   );
 }

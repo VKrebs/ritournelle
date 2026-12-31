@@ -2,9 +2,3 @@
 .narrow {
   max-width: var(--form);
 }
-
-.pages {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: var(--space-5);
-}

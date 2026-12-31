@@ -1,0 +1,14 @@
+/* What stands under a heading in the way in: narrow, so that a button is near its sentence. */
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: var(--form);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

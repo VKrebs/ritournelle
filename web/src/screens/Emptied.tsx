@@ -1,8 +1,8 @@
 import { useText } from "../language";
 import { Button } from "../parts/Button";
+import { Buttons, Column } from "../parts/Column";
 import { focusHeading, Page } from "../parts/Page";
 import { tryAgain } from "../session";
-import styles from "./FirstStart.module.css";
 
 /**
  * A server without a household, where this device was in one. A new one would only hide what is
@@ -12,9 +12,9 @@ export function Emptied({ onBeginAnew }: { onBeginAnew: () => void }) {
   const text = useText();
   return (
     <Page title="start.emptiedTitle">
-      <div className={styles.column}>
+      <Column>
         <p>{text("start.emptied")}</p>
-        <div className={styles.answers}>
+        <Buttons>
           <Button variant="outline" onClick={tryAgain}>
             {text("server.tryAgain")}
           </Button>
@@ -28,8 +28,8 @@ export function Emptied({ onBeginAnew }: { onBeginAnew: () => void }) {
           >
             {text("start.anew")}
           </Button>
-        </div>
-      </div>
+        </Buttons>
+      </Column>
     </Page>
   );
 }

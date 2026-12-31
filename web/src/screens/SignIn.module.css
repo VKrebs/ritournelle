@@ -1,17 +1,3 @@
-.column {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  width: 100%;
-  max-width: var(--form);
-}
-
-.answers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 /* A line to tap, as high as a control, with the browser's own mark. */
 .forgot {
   width: fit-content;

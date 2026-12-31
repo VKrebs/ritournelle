@@ -16,12 +16,6 @@
   max-width: var(--form);
 }
 
-.answers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 @media print {
   .above {
     display: none;
