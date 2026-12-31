@@ -136,14 +136,14 @@ const steps: Steps = {
     });
   },
 
-  async signIn({ userName, password, acceptOlder }) {
+  async signIn({ userName, password, accept }) {
     const core = await rules();
     const user = settledUserName(userName);
     const work = await askBytes("POST", "/api/session/work", core.ask_work(user));
     const attempt = new core.Attempt(user, settledPassword(password), work);
     return new Promise((resolve, reject) => {
       alone(async () => {
-        const { household, lock } = await signInWith(core, attempt, acceptOlder);
+        const { household, lock } = await signInWith(core, attempt, accept);
         // The person is in. The other steps wait for the rest, as its answer could bring back a
         // cookie.
         resolve(household);
@@ -285,7 +285,7 @@ async function signInToOwn(ready: NonNullable<typeof founding>, refusal: unknown
 }
 
 /** Signs in, and gives the household and the member's keys locked again, if that is needed. */
-async function signInWith(core: Core, attempt: Attempt, acceptOlder: boolean) {
+async function signInWith(core: Core, attempt: Attempt, accept: Uint8Array | null) {
   // The server would keep the earlier session for 90 days, as nobody could end it any more.
   await endSession();
   const since = await leave();
@@ -295,7 +295,9 @@ async function signInWith(core: Core, attempt: Attempt, acceptOlder: boolean) {
     const unlocked = attempt.unlock(signedIn);
     const everything = await askBytes("GET", "/api/household").catch(cookieRefused);
     // Kept only once it has opened everything.
-    const opened = core.open_new(unlocked, everything, knew ?? undefined, acceptOlder);
+    const opened = asked(core, () =>
+      core.open_new(unlocked, everything, knew ?? undefined, accept ?? new Uint8Array()),
+    );
     const { household, kept } = taken(opened);
     await keep(core, kept, since);
     arrived();
@@ -361,12 +363,29 @@ async function openKept(core: Core, refused = asItIs): Promise<Household> {
     }
     return refused(error);
   });
-  const { household, kept } = taken(core.open(before, everything));
+  const { household, kept } = taken(asked(core, () => core.open(before, everything)));
   await keep(core, kept, since);
   return household;
 }
 
 type Opened = ReturnType<Core["open"]>;
+
+/** Runs a step of the shared rules that says more than a word if it refuses something. */
+function asked<T>(core: Core, run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    if (!(error instanceof core.Refusal)) {
+      throw error;
+    }
+    const [code, accept, missing] = [error.code(), error.offered(), error.missing()];
+    error.free();
+    if (!isFailure(code)) {
+      throw new Error("The shared rules gave a word that nobody knows.");
+    }
+    throw new Failed(code, null, accept === undefined ? null : { accept, missing });
+  }
+}
 
 /** Copies what was opened out of the shared rules, and lets them forget it. */
 function taken(opened: Opened): { household: Household; kept: Uint8Array } {
@@ -452,8 +471,8 @@ async function answer({ id, step, input }: Asked): Promise<void> {
     const run = steps[step] as (input: unknown) => Promise<unknown>;
     say({ kind: "done", id, result: await run(input) });
   } catch (error) {
-    const { failure, seconds } = failed(error);
-    say({ kind: "failed", id, failure, seconds });
+    const { failure, seconds, question } = failed(error);
+    say({ kind: "failed", id, failure, seconds, question });
   }
 }
 

@@ -3,7 +3,9 @@
 import type { Page } from "@playwright/test";
 import type { Failure, Household, State } from "../src/keeper/messages.ts";
 
-type SignedIn = Household | { failure: Failure; seconds?: number };
+type SignedIn =
+  | Household
+  | { failure: Failure; seconds?: number; question?: { missing: number; accept: Uint8Array } };
 
 export type Answers = {
   state?: State | { failure: Failure };
@@ -32,7 +34,7 @@ export function answerInstead(page: Page, answers: Answers) {
         }
         const failed = answer !== null && typeof answer === "object" && "failure" in answer;
         const data = failed
-          ? { kind: "failed", id, seconds: null, ...answer }
+          ? { kind: "failed", id, seconds: null, question: null, ...answer }
           : { kind: "done", id, result: answer };
         setTimeout(() => this.onmessage?.({ data }));
       }

@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useCountdown } from "../countdown";
 import { failureTexts, needsLoading } from "../failures";
-import { Failed, type Failure, failureOf } from "../keeper";
+import { Failed, type Failure, failureOf, type Question } from "../keeper";
 import { type TextName, useText } from "../language";
 import { Button } from "../parts/Button";
 import { Field } from "../parts/Field";
@@ -18,20 +18,28 @@ import styles from "./SignIn.module.css";
 type FieldName = "userName" | "password";
 
 /** What came of the last try, where it is said, and the field that is to be typed again. */
-type Problem = { said: TextName; under: FieldName | "button"; failure: Failure | null };
+type Problem = {
+  said: TextName;
+  under: FieldName | "button";
+  failure: Failure | null;
+  question: Question | null;
+};
 
 const empty = (under: FieldName): Problem => ({
   said: under === "userName" ? "signIn.noUserName" : "signIn.noPassword",
   under,
   failure: null,
+  question: null,
 });
 
-function problemOf(failure: Failure): Problem {
+function problemOf(error: unknown): Problem {
+  const failure = failureOf(error);
+  const question = error instanceof Failed ? error.question : null;
   const under =
     failure === "wrong" ? "password" : failure === "bad_user_name" ? "userName" : "button";
-  // Here it is a question, as nobody is signed in who would have to sign out first.
-  const said = failure === "out_of_step" ? "signIn.older" : failureTexts[failure];
-  return { said, under, failure };
+  // Whoever is signed in reads something else, as the question comes only here.
+  const said = question && failure === "out_of_step" ? "signIn.older" : failureTexts[failure];
+  return { said, under, failure, question };
 }
 
 type Props = {
@@ -79,8 +87,8 @@ function SignInForm({ why, telling }: Props) {
     }
   }, [problem]);
 
-  /** With `acceptOlder`, although the server has an older state: the person decided so. */
-  async function send(acceptOlder: boolean) {
+  /** `accept` is what the person said yes to, if they were asked. */
+  async function send(accept: Uint8Array | null) {
     // Phones add a space after the name that they suggest.
     const name = userName.trim();
     setSpaced(false);
@@ -88,7 +96,7 @@ function SignInForm({ why, telling }: Props) {
       setProblem(empty(name === "" ? "userName" : "password"));
       return;
     }
-    if (!acceptOlder) {
+    if (accept === null) {
       // Otherwise the question stays until its answer has led somewhere, and the focus with it.
       setProblem(null);
     }
@@ -96,7 +104,7 @@ function SignInForm({ why, telling }: Props) {
     setGoing(true);
     try {
       // The areas take the place of this screen then.
-      await signIn(name, password, acceptOlder);
+      await signIn(name, password, accept);
     } catch (error) {
       const failure = failureOf(error);
       if (failure === "wrong") {
@@ -105,7 +113,7 @@ function SignInForm({ why, telling }: Props) {
       } else if (error instanceof Failed && failure === "wait") {
         wait(error.seconds ?? 0);
       }
-      setProblem(problemOf(failure));
+      setProblem(problemOf(error));
       setGoing(false);
     }
   }
@@ -120,7 +128,8 @@ function SignInForm({ why, telling }: Props) {
   }
 
   // What was typed stays as it is until the person has answered, as the answer is about that.
-  const asking = problem?.failure === "out_of_step";
+  const question = problem?.question ?? null;
+  const asking = question !== null;
   // What came before the first try. It stands under the button too, so that the fields never move.
   const before = tried
     ? null
@@ -143,20 +152,20 @@ function SignInForm({ why, telling }: Props) {
       <div className={styles.column}>
         <Form
           action={text("signIn.action")}
-          onSubmit={() => send(false)}
+          onSubmit={() => send(null)}
           asking={asking}
           doing={going ? text("signIn.doing") : null}
-          message={message && text(message)}
+          message={message && text(message, { missing: question?.missing ?? 0 })}
           pause={left > 0 ? text("signIn.left", { seconds: left }) : null}
           help={
-            asking ? (
+            question !== null ? (
               <div className={styles.answers}>
                 {/* The careful one first. */}
                 <Button variant="outline" busy={going} onClick={notNow}>
                   {text("signIn.notNow")}
                 </Button>
-                <Button variant="outline" busy={going} onClick={() => send(true)}>
-                  {text("signIn.goOn")}
+                <Button variant="outline" busy={going} onClick={() => send(question.accept)}>
+                  {text(problem?.failure === "out_of_step" ? "signIn.goOn" : "signIn.goOnNew")}
                 </Button>
               </div>
             ) : (

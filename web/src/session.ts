@@ -206,16 +206,16 @@ async function enter(step: () => Promise<Household>): Promise<void> {
 }
 
 /**
- * Signs in, or is rejected as `keeper.signIn` is. With `acceptOlder` it goes on although the server
- * has an older state than this browser knows: only for a person who was asked, and decided so.
+ * Signs in, or is rejected as `keeper.signIn` is. `accept` is what a person said yes to, if they were
+ * asked.
  */
 export async function signIn(
   userName: string,
   password: string,
-  acceptOlder: boolean,
+  accept: Uint8Array | null,
 ): Promise<void> {
   try {
-    await enter(() => keeper.signIn(userName, password, { acceptOlder }));
+    await enter(() => keeper.signIn(userName, password, { accept }));
   } catch (error) {
     if (session.at !== "keysLeft" && keeper.seemsSignedIn()) {
       // In another tab, meanwhile.

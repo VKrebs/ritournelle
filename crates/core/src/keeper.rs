@@ -44,13 +44,33 @@ pub enum Fault {
     OtherHousehold,
     /// The server gives a list that does not go on from the one that this device knows: a
     /// backup was restored, or the server is dishonest. The two look the same.
-    OutOfStep,
+    OutOfStep(Offer),
+    /// Someone signs in to another household than the one that this device was in before.
+    /// Of the founding, which stands for it.
+    NewHousehold([u8; 32]),
     /// A newer version made it.
     TooNew,
     /// What the server gave, or what the device kept, is not right.
     Damaged,
     /// Nothing that a person or a server did: the page made a mistake.
     Failed,
+}
+
+/// The list that the server gives in the place of the known one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offer {
+    /// Its last entry.
+    pub place: Place,
+    /// How many of the known changes it lacks at least.
+    pub missing: u32,
+}
+
+impl Offer {
+    fn new(place: Place, known: &Place) -> Self {
+        // One that is as long lacks the last one, or it would be the same.
+        let missing = known.number.saturating_sub(place.number).max(1);
+        Self { place, missing }
+    }
 }
 
 impl Fault {
@@ -64,10 +84,31 @@ impl Fault {
             Self::TooLittleMemory => "too_little_memory",
             Self::Lock => "lock",
             Self::OtherHousehold => "other_household",
-            Self::OutOfStep => "out_of_step",
+            Self::OutOfStep(_) => "out_of_step",
+            Self::NewHousehold(_) => "new_household",
             Self::TooNew => "too_new",
             Self::Damaged => "damaged",
             Self::Failed => "failed",
+        }
+    }
+
+    /// What a person can say yes to, for `open_new`: this list or this household, and no
+    /// other.
+    pub fn offered(self) -> Option<Vec<u8>> {
+        match self {
+            Self::OutOfStep(Offer { place, .. }) => {
+                Some([&[1][..], &place.number.to_be_bytes(), &place.fingerprint].concat())
+            }
+            Self::NewHousehold(founding) => Some([&[2][..], &founding].concat()),
+            _ => None,
+        }
+    }
+
+    /// How many changes a list lacks at least.
+    pub fn missing(self) -> u32 {
+        match self {
+            Self::OutOfStep(offer) => offer.missing,
+            _ => 0,
         }
     }
 }
@@ -112,7 +153,8 @@ impl From<NotOpened> for Fault {
     fn from(why: NotOpened) -> Self {
         match why {
             NotOpened::List(why) => why.into(),
-            NotOpened::OtherList => Self::OutOfStep,
+            // `checked` tells more of it.
+            NotOpened::OtherList => Self::Damaged,
             // An honest server ends the session of who is no member any more. And no page
             // renews the keys of a member yet: one that does needs a code for these.
             NotOpened::NotAMember | NotOpened::OtherKeys | NotOpened::NoKey => Self::Damaged,
@@ -255,17 +297,18 @@ pub fn open(kept: &[u8], everything: &[u8]) -> Result<(Shown, Zeroizing<Vec<u8>>
 }
 
 /// The same for a device that just got the keys (`Attempt::unlock`). It may have been in
-/// this household before, and then it has what it `knew` when its keys went: a list that
-/// lacks this is refused. After a backup was restored, a person can decide to
-/// `accept_older` all the same.
+/// a household before, and then it has what it `knew` when its keys went. A list that lacks
+/// this, or another household, is refused until a person decided about it. What they
+/// `accepted` is `Fault::offered` of that refusal: if the server gives something else after
+/// the yes, it is refused again.
 ///
-/// Nobody can accept a list that lacks what the keys themselves came with. The server has
-/// both from one moment, so no backup explains it.
+/// Nobody is asked about a list that lacks what the keys themselves came with. The server
+/// has both from one moment, so no backup explains it.
 pub fn open_new(
     unlocked: &[u8],
     everything: &[u8],
     knew: Option<&[u8]>,
-    accept_older: bool,
+    accepted: &[u8],
 ) -> Result<(Shown, Zeroizing<Vec<u8>>), Fault> {
     let knew = match knew.map(|bytes| form::read::<Known>(KNOWN_FORMAT, bytes)) {
         // What is spoilt is worth nothing, and must not keep anyone out.
@@ -274,14 +317,21 @@ pub fn open_new(
         Some(Ok(knew)) => Some(knew),
     };
     let (opened, kept) = checked(unlocked, everything).map_err(|why| match why {
-        Fault::OutOfStep if accept_older => Fault::Damaged,
+        Fault::OutOfStep(_) => Fault::Damaged,
         other => other,
     })?;
-    let same_household = knew.filter(|knew| knew.anchor == kept.bundle.anchor.0);
-    if same_household.is_some_and(|knew| !opened.roster.holds(&knew.since)) && !accept_older {
-        return Err(Fault::OutOfStep);
+    let question = knew.and_then(|knew| {
+        let anchor = kept.bundle.anchor.0;
+        if knew.anchor != anchor {
+            return Some(Fault::NewHousehold(anchor));
+        }
+        let offer = Offer::new(opened.roster.place(), &knew.since);
+        (!opened.roster.holds(&knew.since)).then_some(Fault::OutOfStep(offer))
+    });
+    match question {
+        Some(asks) if asks.offered().as_deref() != Some(accepted) => Err(asks),
+        _ => Ok((Shown::new(opened, kept.bundle.member), kept.to_bytes())),
     }
-    Ok((Shown::new(opened, kept.bundle.member), kept.to_bytes()))
 }
 
 fn checked(kept: &[u8], everything: &[u8]) -> Result<(Opened, Kept), Fault> {
@@ -292,7 +342,16 @@ fn checked(kept: &[u8], everything: &[u8]) -> Result<(Opened, Kept), Fault> {
     if begins.is_some_and(|founding| founding != kept.bundle.anchor.0) {
         return Err(Fault::OtherHousehold);
     }
-    Ok(kept.open(&everything).map_err(|(why, _)| why)?)
+    let last = everything.entries.last().map(|entry| Place {
+        number: everything.entries.len().try_into().unwrap_or(u32::MAX),
+        fingerprint: entry.fingerprint(),
+    });
+    kept.open(&everything).map_err(|(why, kept)| match last {
+        Some(last) if why == NotOpened::OtherList => {
+            Fault::OutOfStep(Offer::new(last, &kept.bundle.since))
+        }
+        _ => why.into(),
+    })
 }
 
 /// What stays on a device whose keys are gone: which household it was in, and how far the

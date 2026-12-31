@@ -73,9 +73,6 @@ export const home: Household = {
   unread: [],
 };
 
-/** The question of a sign-in for which the server has less than this browser once saw. */
-export const older = "The server has an older state of your household than this browser knows.";
-
 export const fakes = (page: Page, answers: Answers) =>
   answerInstead(page, { state: "signedIn", open: home, ...answers });
 

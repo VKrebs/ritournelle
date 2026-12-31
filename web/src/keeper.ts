@@ -25,6 +25,7 @@ export {
   failureOf,
   type Household,
   type Member,
+  type Question,
   type SetUpInput,
   type State,
   type Unread,
@@ -110,7 +111,7 @@ function begin(): Helper {
         settle(data.id)?.resolve(data.result);
         break;
       case "failed":
-        settle(data.id)?.reject(new Failed(data.failure, data.seconds));
+        settle(data.id)?.reject(new Failed(data.failure, data.seconds, data.question));
         break;
       case "broken":
         // Here, as the worker does not live long enough to be heard.
@@ -192,14 +193,15 @@ export const keeper = {
 
   /**
    * Signs in. Whoever was signed in on this browser is signed out first. If the server lacks changes
-   * that this device has seen, it fails with `out_of_step`. Only for a person who knows that a
-   * backup was restored, `acceptOlder` goes on all the same.
+   * that this device has seen, or has another household, it fails with a `question`. Only after a
+   * person said yes to it, go on with its `accept`. If the server then gives something else, it asks
+   * again.
    */
   signIn: (
     userName: string,
     password: string,
-    { acceptOlder = false }: { acceptOlder?: boolean } = {},
-  ): Promise<Household> => ask("signIn", { userName, password, acceptOlder }),
+    { accept = null }: { accept?: Uint8Array | null } = {},
+  ): Promise<Household> => ask("signIn", { userName, password, accept }),
 
   /** The household of whoever is signed in, as the server has it now. */
   open: (): Promise<Household> => ask("open"),

@@ -161,58 +161,118 @@ fn a_password_locks_again_once_the_list_has_gone_on() {
     // The next new device takes no list without Kim.
     let next = ATTEMPT.unlock(&signed_in(sent.lock)).unwrap();
     let older = open(&next, &everything(&HOME).to_bytes());
-    assert_eq!(fault(older), Some(Fault::OutOfStep));
+    assert_eq!(fault(older).map(Fault::code), Some("out_of_step"));
     assert!(open(&next, &with_kim().to_bytes()).is_ok());
+}
+
+/// The keys as a password gives them, locked before Kim came: they do not tell what is
+/// missing.
+fn fresh() -> Zeroizing<Vec<u8>> {
+    let lock = set_up(&HOME).password_lock;
+    ATTEMPT.unlock(&signed_in(lock)).unwrap()
+}
+
+/// What a device knows from now on that signs in where it `knew` this, and `accepted`
+/// that.
+fn signs_in(given: &Everything, knew: Option<&[u8]>, accepted: &[u8]) -> Result<Vec<u8>, Fault> {
+    let opened = open_new(&fresh(), &given.to_bytes(), knew, accepted);
+    opened.map(|(_, kept)| known(&kept).unwrap())
+}
+
+fn place(given: &Everything) -> Place {
+    let last = given.entries.last().unwrap();
+    Place {
+        number: given.entries.len().try_into().unwrap(),
+        fingerprint: last.fingerprint(),
+    }
 }
 
 #[test]
 fn what_a_device_knew_outlives_its_keys() {
-    let unlock = || ATTEMPT.unlock(&signed_in(set_up(&HOME).password_lock));
-    let fresh = unlock().unwrap();
-    let (first, later) = (everything(&HOME).to_bytes(), with_kim().to_bytes());
-    let known = known(&open(&fresh, &later).unwrap().1).unwrap();
-    let signs_in = |given: &[u8], known: Option<&[u8]>, accept_older| {
-        let opened = open_new(&fresh, given, known, accept_older);
-        opened.map(|(_, kept)| super::known(&kept).unwrap())
-    };
+    let (first, later) = (everything(&HOME), with_kim());
+    let knew = signs_in(&later, None, &[]).unwrap();
 
-    // The keys were locked before Kim came, so they do not tell what is missing.
-    assert!(signs_in(&first, None, false).is_ok());
-    let refused = signs_in(&first, Some(&known), false);
-    assert_eq!(refused, Err(Fault::OutOfStep));
-    assert_eq!(signs_in(&later, Some(&known), false), Ok(known.clone()));
+    assert!(signs_in(&first, None, &[]).is_ok());
+    assert_eq!(signs_in(&later, Some(&knew), &[]), Ok(knew.clone()));
+    let asked = signs_in(&first, Some(&knew), &[]).unwrap_err();
+    let expected = Fault::OutOfStep(Offer {
+        place: place(&first),
+        missing: 1,
+    });
+    assert_eq!(asked, expected);
 
     // Someone decided that it is right, and this is what the device knows from now on.
-    let older = signs_in(&first, Some(&known), true).unwrap();
-    assert_ne!(older, known);
-    assert!(signs_in(&first, Some(&older), false).is_ok());
-    assert!(signs_in(&later, Some(&older), false).is_ok());
+    let older = signs_in(&first, Some(&knew), &asked.offered().unwrap()).unwrap();
+    assert_ne!(older, knew);
+    assert!(signs_in(&first, Some(&older), &[]).is_ok());
+    assert!(signs_in(&later, Some(&older), &[]).is_ok());
 }
 
 #[test]
-fn what_a_device_knew_of_another_household_does_not_count() {
-    let fresh = ATTEMPT.unlock(&signed_in(set_up(&HOME).password_lock));
-    let (fresh, given) = (fresh.unwrap(), everything(&HOME).to_bytes());
-    let with = |known: &[u8]| fault(open_new(&fresh, &given, Some(known), false));
+fn a_yes_is_for_the_list_that_was_asked_about_and_no_other() {
+    let (first, later) = (everything(&HOME), with_kim());
+    let after_kim = signs_in(&later, None, &[]).unwrap();
+    let mut much_later = form::read::<Known>(KNOWN_FORMAT, &after_kim).ok().unwrap();
+    much_later.since = Place {
+        number: 5,
+        fingerprint: [7; 32],
+    };
+    let knew = form::write(KNOWN_FORMAT, &much_later);
+    let asked = |given: &Everything, accepted: &[u8]| {
+        let refused = signs_in(given, Some(&knew), accepted).unwrap_err();
+        (refused.offered().unwrap(), refused.missing())
+    };
 
+    let (yes, missing) = asked(&later, &[]);
+    assert_eq!(missing, 3);
+    // The server gives another list than the one that the person said yes to.
+    let (other, missing) = asked(&first, &yes);
+    assert_eq!(missing, 4);
+    assert_ne!(other, yes);
+    assert_eq!(asked(&later, &yes[1..]).0, yes);
+    assert_eq!(asked(&later, &other).0, yes);
+    assert!(signs_in(&later, Some(&knew), &yes).is_ok());
+
+    // A list that is as long, but another one, lacks at least the last change.
+    much_later.since.number = 2;
+    let knew = form::write(KNOWN_FORMAT, &much_later);
+    let forked = signs_in(&later, Some(&knew), &[]).unwrap_err();
+    assert_eq!(forked.missing(), 1);
+}
+
+#[test]
+fn another_household_takes_the_place_of_a_known_one_only_after_a_yes() {
+    let given = everything(&HOME);
     let elsewhere = known(&found(&mut other_random()).kept()).unwrap();
-    assert_eq!(with(&elsewhere), None);
-    // Nor does what is spoilt, as nobody could sign in here any more.
-    assert_eq!(with(&elsewhere[..9]), None);
-    assert_eq!(with(&[]), None);
+    let anchor = Kept::from_bytes(&HOME.kept()).ok().unwrap().bundle.anchor.0;
+
+    let asked = signs_in(&given, Some(&elsewhere), &[]).unwrap_err();
+    assert_eq!(asked, Fault::NewHousehold(anchor));
+    assert_eq!(asked.missing(), 0);
+    let yes = asked.offered().unwrap();
+    let own = signs_in(&given, Some(&elsewhere), &yes).unwrap();
+    assert!(signs_in(&given, Some(&own), &[]).is_ok());
+
+    // A yes to a household is none to an older list of it.
+    let knew = signs_in(&with_kim(), None, &[]).unwrap();
+    let older = signs_in(&given, Some(&knew), &yes).unwrap_err();
+    assert_eq!(older.code(), "out_of_step");
+
+    // What is spoilt does not count, as nobody could sign in here any more.
+    assert!(signs_in(&given, Some(&elsewhere[..9]), &[]).is_ok());
+    assert!(signs_in(&given, Some(&[]), &[]).is_ok());
     let newer = [&[2][..], &elsewhere[1..]].concat();
-    assert_eq!(with(&newer), Some(Fault::TooNew));
+    assert_eq!(signs_in(&given, Some(&newer), &[]), Err(Fault::TooNew));
 }
 
 #[test]
-fn nobody_can_accept_a_list_that_lacks_what_came_with_the_keys() {
+fn nobody_is_asked_about_a_list_that_lacks_what_came_with_the_keys() {
     // An honest server that was restored has the keys and the list of one moment.
     let (_, later) = open(&HOME.kept(), &with_kim().to_bytes()).unwrap();
     let given = everything(&HOME).to_bytes();
-    let refused = |accept_older| fault(open_new(&later, &given, None, accept_older));
 
-    assert_eq!(refused(false), Some(Fault::OutOfStep));
-    assert_eq!(refused(true), Some(Fault::Damaged));
+    let refused = fault(open_new(&later, &given, None, &[]));
+    assert_eq!(refused, Some(Fault::Damaged));
 }
 
 #[test]
@@ -243,8 +303,12 @@ fn what_does_not_fit_is_told_and_opens_nothing() {
     let refused = |given: &[u8]| fault(open(&kept, given));
 
     // From before the last change that this device knows.
-    let older = everything(&HOME).to_bytes();
-    assert_eq!(refused(&older), Some(Fault::OutOfStep));
+    let older = everything(&HOME);
+    let offered = Fault::OutOfStep(Offer {
+        place: place(&older),
+        missing: 1,
+    });
+    assert_eq!(refused(&older.to_bytes()), Some(offered));
 
     let elsewhere = found(&mut other_random());
     let elsewhere = everything(&elsewhere).to_bytes();
@@ -346,6 +410,10 @@ fn what_cannot_be_used_is_told_before_the_long_work() {
 
 #[test]
 fn every_fault_has_a_code_of_its_own() {
+    let offer = Offer {
+        place: place(&everything(&HOME)),
+        missing: 1,
+    };
     let codes = [
         (Fault::UserName, "bad_user_name"),
         (Fault::HouseholdName, "bad_household_name"),
@@ -354,7 +422,8 @@ fn every_fault_has_a_code_of_its_own() {
         (Fault::TooLittleMemory, "too_little_memory"),
         (Fault::Lock, "lock"),
         (Fault::OtherHousehold, "other_household"),
-        (Fault::OutOfStep, "out_of_step"),
+        (Fault::OutOfStep(offer), "out_of_step"),
+        (Fault::NewHousehold([1; 32]), "new_household"),
         (Fault::TooNew, "too_new"),
         (Fault::Damaged, "damaged"),
         (Fault::Failed, "failed"),

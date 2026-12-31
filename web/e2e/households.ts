@@ -2,7 +2,7 @@
 // real program with a data folder of its own, behind a small proxy that a test can listen to,
 // change or stop. The proxy also has the page through which the tests reach the keeper, under
 // `/keeper-page/`. Tests that change nothing share a server: `signed-in.ts`.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -25,7 +25,7 @@ import {
   expect,
   type Page,
 } from "@playwright/test";
-import type { Failure, Household, SetUpInput, State } from "../src/keeper/messages.ts";
+import type { Failed, Failure, Household, SetUpInput, State } from "../src/keeper/messages.ts";
 
 const target = join(import.meta.dirname, "..", "..", "target");
 const program = join(
@@ -244,7 +244,19 @@ export async function serve(from?: string) {
         running = await start(data);
       };
     },
-    /** Puts back the data that the server began with, as a backup does. */
+    /** Makes a backup as the hosting guide says, and gives what puts it back as the guide says. */
+    backUp: async () => {
+      const file = join(folder, `${Date.now()}.backup`);
+      const run = (...input: string[]) =>
+        execFileSync(program, [...input, "--data", data], { stdio: "pipe" });
+      run("backup", file);
+      return async () => {
+        await stop(running.child);
+        run("restore", "--replace", file);
+        running = await start(data);
+      };
+    },
+    /** Puts back the data that the server began with, as if someone copied it there by hand. */
     goBack: async () => {
       if (from === undefined) {
         throw new Error("This server began with nothing.");
@@ -276,7 +288,13 @@ export async function openKeeper(context: BrowserContext, { url }: Server): Prom
 }
 
 /** What a step of the keeper gave, or why it was rejected. */
-export type Outcome<Result> = Result | { failure: Failure; seconds: number | null };
+export type Outcome<Result> =
+  | Result
+  | {
+      failure: Failure;
+      seconds: number | null;
+      question?: { missing: number; accept: number[] };
+    };
 
 /** The steps of the keeper in a page. */
 export function keeperOf(page: Page) {
@@ -290,8 +308,10 @@ export function keeperOf(page: Page) {
         try {
           return await steps[step as string]?.(...(input as unknown[]));
         } catch (error) {
-          const { failure, seconds } = error as { failure: string; seconds: number | null };
-          return { failure, seconds };
+          const { failure, seconds, question } = error as Failed;
+          // A question goes on as plain numbers.
+          const asks = question && { ...question, accept: [...question.accept] };
+          return { failure, seconds, ...(asks && { question: asks }) };
         }
       },
       [step, input],
@@ -302,8 +322,9 @@ export function keeperOf(page: Page) {
     checkCode: (code: string) => ask<undefined>("checkCode", code),
     prepare: (input: SetUpInput) => ask<{ recoveryCode: string }>("prepare", input),
     setUp: () => ask<Household>("setUp"),
-    signIn: (userName: string, password: string, options?: { acceptOlder: boolean }) =>
-      ask<Household>("signIn", userName, password, options),
+    /** `accept` is that of a question. */
+    signIn: (userName: string, password: string, accept?: number[]) =>
+      ask<Household>("signIn", userName, password, accept && { accept: Uint8Array.from(accept) }),
     open: () => ask<Household>("open"),
     signOut: () => ask<undefined>("signOut"),
   };

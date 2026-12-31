@@ -232,7 +232,7 @@ test("a list from before the last known change is refused", async ({ context, se
   const known = await keptBytes(page);
 
   server.put(instead(asksHousehold, older ?? null));
-  expect(await keeper.open()).toEqual(failed("out_of_step"));
+  expect(await keeper.open()).toMatchObject({ failure: "out_of_step", question: { missing: 1 } });
   // Nothing is forgotten, so the right list opens again.
   expect(await keptBytes(page)).toEqual(known);
   expect(await keeper.state()).toBe("signedIn");
@@ -304,7 +304,8 @@ test("a password locks the keys again once the list has gone on", async ({
   server.put(instead(asksHousehold, before ?? null));
   const later = await newStranger(browser);
   const next = keeperOf(await openKeeper(later, server));
-  expect(await next.signIn(userName, password)).toEqual(failed("out_of_step"));
+  // No backup explains a list that lacks what the keys came with, so nobody is asked.
+  expect(await next.signIn(userName, password)).toEqual(failed("damaged"));
   expect(await next.state()).toBe("signedOut");
   // No session is left behind without keys.
   expect(await later.cookies()).toEqual([]);
@@ -450,13 +451,16 @@ test("what a device knew of the list outlives a sign-out", async ({ context, ser
 
   // The locked keys do not know of Hugo, but this device does.
   server.put(instead(asksHousehold, older ?? null));
+  let accept: number[] = [];
   for (let times = 0; times < 2; times += 1) {
-    expect(await keeper.signIn(userName, password)).toEqual(failed("out_of_step"));
+    const refused = await keeper.signIn(userName, password);
+    expect(refused).toMatchObject({ failure: "out_of_step", question: { missing: 1 } });
+    accept = (refused as { question: { accept: number[] } }).question.accept;
     expect(await keptBytes(page)).toBeNull();
     expect(await context.cookies()).toEqual([]);
   }
   // Someone knows that a backup was restored, and from now on this is what the device knows.
-  const accepted = await keeper.signIn(userName, password, { acceptOlder: true });
+  const accepted = await keeper.signIn(userName, password, accept);
   expect(seen(accepted)).toEqual(home);
   expect(seen(await keeper.open())).toEqual(home);
   await keeper.signOut();

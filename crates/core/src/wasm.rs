@@ -105,10 +105,29 @@ pub struct Opened {
     kept: Zeroizing<Vec<u8>>,
 }
 
+/// Why nothing was opened, with what a person has to know of it.
 #[wasm_bindgen]
-pub fn open(kept: Vec<u8>, everything: &[u8]) -> Answer<Opened> {
+pub struct Refusal(Fault);
+
+#[wasm_bindgen]
+impl Refusal {
+    pub fn code(&self) -> String {
+        self.0.code().to_owned()
+    }
+
+    pub fn offered(&self) -> Option<Vec<u8>> {
+        self.0.offered()
+    }
+
+    pub fn missing(&self) -> u32 {
+        self.0.missing()
+    }
+}
+
+#[wasm_bindgen]
+pub fn open(kept: Vec<u8>, everything: &[u8]) -> Result<Opened, Refusal> {
     let kept = Zeroizing::new(kept);
-    let (shown, kept) = keeper::open(&kept, everything).map_err(Fault::code)?;
+    let (shown, kept) = keeper::open(&kept, everything).map_err(Refusal)?;
     Ok(Opened { shown, kept })
 }
 
@@ -117,11 +136,11 @@ pub fn open_new(
     unlocked: Vec<u8>,
     everything: &[u8],
     knew: Option<Vec<u8>>,
-    accept_older: bool,
-) -> Answer<Opened> {
+    accepted: &[u8],
+) -> Result<Opened, Refusal> {
     let unlocked = Zeroizing::new(unlocked);
-    let opened = keeper::open_new(&unlocked, everything, knew.as_deref(), accept_older);
-    let (shown, kept) = opened.map_err(Fault::code)?;
+    let opened = keeper::open_new(&unlocked, everything, knew.as_deref(), accepted);
+    let (shown, kept) = opened.map_err(Refusal)?;
     Ok(Opened { shown, kept })
 }
 

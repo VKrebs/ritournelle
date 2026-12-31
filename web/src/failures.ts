@@ -26,6 +26,7 @@ export const failureTexts: Record<Failure, TextName> = {
   other_household: "failure.otherHousehold",
   // While signing in it is a question, which `SignIn.tsx` asks.
   out_of_step: "failure.outOfStep",
+  new_household: "signIn.newHousehold",
   lock: "failure.lock",
   damaged: "failure.damaged",
   too_new: "failure.tooNew",

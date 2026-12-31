@@ -211,7 +211,12 @@ test.describe("signed out", () => {
     test(`longer texts have room beside a failure to sign in: ${failure}`, async ({ page }) => {
       await answerInstead(page, {
         state: "signedOut",
-        signIn: { failure, seconds: 30 },
+        signIn: {
+          failure,
+          seconds: 30,
+          question:
+            failure === "out_of_step" ? { missing: 1000, accept: new Uint8Array() } : undefined,
+        },
       });
       await open(page, "/");
       await page.locator("summary").click();

@@ -1,9 +1,9 @@
 // What the app makes of what the server says of a household, or does not say.
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { Household } from "../src/keeper/messages.ts";
 import { answerInstead } from "./fake-keeper.ts";
 import { lilas, test } from "./households.ts";
-import { addMember } from "./keeper-tools.ts";
+import { addMember, prepared } from "./keeper-tools.ts";
 import {
   asksHousehold,
   fakes,
@@ -13,7 +13,6 @@ import {
   leftBehind,
   long,
   lookAgain,
-  older,
   openAt,
   password,
   problem,
@@ -52,48 +51,9 @@ test("signed in without the server, the areas are there with a word about it", a
   expect(server.asked).toHaveLength(after);
 });
 
-test("an older state on the server is a question, and not now is an answer", async ({
-  server,
-  stranger,
-}) => {
-  const page = await stranger.newPage();
-  await answerInstead(page, { state: "signedOut", signIn: { failure: "out_of_step" } });
-  await page.goto(server.url);
-  await fillIn(page, "léa", "sesame");
-  await submit(page).click();
-  await expect(said(page)).toContainText(older);
-  await expect(said(page)).toContainText("Either a backup was restored, or someone has tampered");
-  // The answer is about what was typed, so that stays as it is until then.
-  await expect(password(page)).toHaveValue("sesame");
-  await expect(password(page)).toHaveAttribute("readonly");
-  await expect(userName(page)).toHaveAttribute("readonly");
-  await expect(submit(page)).toHaveAttribute("aria-disabled", "true");
-  // The careful way comes first, also for the keyboard.
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Not now" })).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(said(page)).toBeEmpty();
-  await expect(heading(page)).toBeFocused();
-  await expect(password(page)).toHaveValue("");
-  await expect(userName(page)).toHaveValue("léa");
-  await expect(submit(page)).not.toHaveAttribute("aria-disabled");
-  await expect(page.getByRole("button", { name: "Go on with the older state" })).toHaveCount(0);
-});
-
-test("whoever knows of the backup goes on with the older state", async ({ server, stranger }) => {
-  const page = await stranger.newPage();
-  const signIn = [{ failure: "out_of_step" as const }, home];
-  await answerInstead(page, { state: "signedOut", signIn });
-  await page.goto(`${server.url}/calendar`);
-  await fillIn(page, "léa", "sesame");
-  await submit(page).click();
-  await page.getByRole("button", { name: "Go on with the older state" }).click();
-  await expect(heading(page)).toHaveText("Calendar");
-});
-
 for (const [failure, words, button] of [
-  ["other_household", "Either the server was set up anew, or someone has tampered", "Try again"],
-  ["out_of_step", "you are then asked whether to go on with the older state", "Try again"],
+  ["other_household", "Do not sign out: that would delete what opens your household", "Try again"],
+  ["out_of_step", "you are then asked before anything is lost", "Try again"],
   ["too_new", "A newer version of the app wrote this.", "Load the page again"],
   ["not_loaded", "A part of the app did not load.", "Load the page again"],
 ] as const) {
@@ -191,32 +151,6 @@ test.describe("on a journey", () => {
   });
 });
 
-test("a backup that was restored is a question at the next sign-in", async ({ page, server }) => {
-  await page.goto("/household");
-  await expect(page.locator("[data-member]")).toHaveText(["Léa"]);
-  await addMember(page, "Hugo");
-  await page.reload();
-  await expect(page.locator("[data-member]")).toHaveText(["Léa", "Hugo"]);
-  await server.goBack();
-  await page.reload();
-  await expect(problem(page)).toContainText("The server has an older state of your household");
-  await problem(page).getByRole("button", { name: "Sign out" }).click();
-
-  await fillIn(page, lilas.userName, lilas.password);
-  await submit(page).click();
-  await expect(said(page)).toContainText(older);
-  // The question comes back until it is answered with yes.
-  await page.getByRole("button", { name: "Not now" }).click();
-  await password(page).fill(lilas.password);
-  await submit(page).click();
-  await page.getByRole("button", { name: "Go on with the older state" }).click();
-  await expect(page.locator("[data-member]")).toHaveText(["Léa"]);
-  await expect(problem(page)).toHaveCount(0);
-  await page.reload();
-  await expect(page.locator("[data-member]")).toHaveText(["Léa"]);
-  await expect(problem(page)).toHaveCount(0);
-});
-
 for (const [where, answers, path, brief] of [
   ["before anyone knows who is here", {}, "/", "Waiting for the server…"],
   ["while the household opens", { state: "signedIn" }, "/household", "Opening your household…"],
@@ -307,4 +241,129 @@ test("the first start asks first where this device was in a household", async ({
   await page.getByRole("button", { name: "Set up a new household" }).click();
   await expect(heading(page)).toHaveText("Set up this server");
   await expect(heading(page)).toBeFocused();
+});
+
+const goOn = (page: Page) => page.getByRole("button", { name: "Go on with the older list" });
+const member = (page: Page) => page.locator("[data-member]");
+
+test("after a backup was put back as the guide says, the older list is a question", async ({
+  page,
+  server,
+}) => {
+  await page.goto("/household");
+  await expect(member(page)).toHaveText(["Léa"]);
+  const putBack = await server.backUp();
+  for (const [at, name] of ["Hugo", "Zoé"].entries()) {
+    await addMember(page, name);
+    await page.reload();
+    await expect(member(page)).toHaveCount(at + 2);
+  }
+  await putBack();
+  // It ends every session, so this is the first that anyone notices.
+  await page.reload();
+  await expect(heading(page)).toHaveText("Welcome back");
+  await expect(said(page)).toContainText("This device is not signed in any more.");
+  await fillIn(page, lilas.userName, lilas.password);
+  await submit(page).click();
+
+  await expect(said(page)).toContainText("at least 2 changes are missing");
+  await expect(said(page)).toContainText(
+    "Someone who was removed since then may be in the household",
+  );
+  await expect(said(page)).toContainText("but not through this app");
+  // The answer is about what was typed, so that stays as it is until then.
+  await expect(password(page)).toHaveValue(lilas.password);
+  await expect(password(page)).toHaveAttribute("readonly");
+  await expect(userName(page)).toHaveAttribute("readonly");
+  await expect(submit(page)).toHaveAttribute("aria-disabled", "true");
+  // The careful way comes first, also for the keyboard.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Not now" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(said(page)).toBeEmpty();
+  await expect(heading(page)).toBeFocused();
+  await expect(password(page)).toHaveValue("");
+  await expect(goOn(page)).toHaveCount(0);
+
+  // The question comes back until it is answered with yes.
+  await password(page).fill(lilas.password);
+  await submit(page).click();
+  await goOn(page).click();
+  await expect(member(page)).toHaveText(["Léa"]);
+  await page.reload();
+  await expect(member(page)).toHaveText(["Léa"]);
+  await expect(problem(page)).toHaveCount(0);
+});
+
+test("a yes to one older list is none to another", async ({ page, server }) => {
+  const lists: Buffer[] = [];
+  let given: Buffer | undefined;
+  server.put(async (asked, forward) => {
+    const answer = await forward();
+    if (!asksHousehold(asked) || answer.status !== 200) {
+      return answer;
+    }
+    lists.push(answer.body);
+    const body = given ?? answer.body;
+    return { ...answer, headers: { ...answer.headers, "content-length": `${body.length}` }, body };
+  });
+  await page.goto("/household");
+  await expect(member(page)).toHaveText(["Léa"]);
+  const [first] = lists;
+  let yesterday: Buffer | undefined;
+  for (const [at, name] of ["Hugo", "Zoé", "Ana"].entries()) {
+    await addMember(page, name);
+    lists.length = 0;
+    await page.reload();
+    await expect(member(page)).toHaveCount(at + 2);
+    if (name === "Zoé") {
+      yesterday = lists[0];
+    }
+  }
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(heading(page)).toHaveText("Welcome back");
+  given = yesterday;
+  await fillIn(page, lilas.userName, lilas.password);
+  await submit(page).click();
+  await expect(said(page)).toContainText("at least 1 change is missing");
+  // Between the question and the answer, the server goes back further.
+  given = first;
+  await goOn(page).click();
+  await expect(said(page)).toContainText("at least 3 changes are missing");
+  await expect(member(page)).toHaveCount(0);
+  given = yesterday;
+  await goOn(page).click();
+  await expect(said(page)).toContainText("at least 1 change is missing");
+  await goOn(page).click();
+  await expect(member(page)).toHaveText(["Léa", "Hugo", "Zoé"]);
+});
+
+test("another household takes the place of the one before only after a yes", async ({
+  page,
+  server,
+  stranger,
+}) => {
+  await page.goto("/household");
+  await expect(member(page)).toHaveText(["Léa"]);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(heading(page)).toHaveText("Welcome back");
+  await server.loseData();
+  const { keeper } = await prepared(stranger, server);
+  expect(await keeper.setUp()).toHaveProperty("name", lilas.householdName);
+
+  await page.reload();
+  await fillIn(page, lilas.userName, lilas.password);
+  await submit(page).click();
+  await expect(said(page)).toContainText("another household than the one that this device was in");
+  await expect(goOn(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Not now" }).click();
+  await password(page).fill(lilas.password);
+  await submit(page).click();
+  await page.getByRole("button", { name: "Go on to this household" }).click();
+  await expect(member(page)).toHaveText(["Léa"]);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await fillIn(page, lilas.userName, lilas.password);
+  await submit(page).click();
+  // From now on, this is the one that the device knows.
+  await expect(member(page)).toHaveText(["Léa"]);
 });

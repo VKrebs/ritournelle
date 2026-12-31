@@ -5,9 +5,9 @@
  * Why something was not done, with what it means for the person, and what helps.
  *
  * None of them takes the keys from the device but `signed_out`. So whoever cannot open their
- * household can always try again, or sign out and in again. That does not help after
- * `out_of_step`, as the device remembers how far it knew the household (`acceptOlder` does), nor
- * after `other_household`: then this server does not have the household of this device.
+ * household can always try again, or sign out and in again. After `out_of_step` that leads to a
+ * question, as the device remembers how far it knew the household. After `other_household` and
+ * `server_empty`, nobody should sign out: this server does not have the household of the device.
  */
 export const failures = [
   // What someone typed.
@@ -64,13 +64,17 @@ export const failures = [
   /** The server has no household at all any more: perhaps its data was not connected as it started.
    *  The keys stay, as they open the household once it is there again. Do not sign out. */
   "server_empty",
-  /** The household of the server is not the one that this device knows. The server was set up anew,
-   *  or it is dishonest. */
+  /** The household of the server is not the one that this device is signed in to. An honest server
+   *  never does that: one that was set up anew knows no session. */
   "other_household",
   /** The server lacks changes that this device has seen. A backup was restored, or the server is
-   *  dishonest: the two look the same. Whoever knows that it was a backup can sign out, and in
-   *  again with `acceptOlder`. */
+   *  dishonest: the two look the same. While someone signs in it comes with a `question`. While
+   *  someone is signed in it is no backup that was restored as the guide says, as that ends every
+   *  session: the data was copied back by hand, or the server is dishonest. */
   "out_of_step",
+  /** Only while signing in: this is another household than the one that this device was in before.
+   *  The server was set up anew, or it is dishonest. It comes with a `question`. */
+  "new_household",
   /** The password was right, but the member's keys do not open with it: the server's copy is
    *  damaged, or it is dishonest. */
   "lock",
@@ -99,16 +103,27 @@ export const failures = [
 
 export type Failure = (typeof failures)[number];
 
+/** What a person has to decide about before `signIn` goes on. */
+export type Question = {
+  /** How many changes to the list of members the server lacks at least. */
+  missing: number;
+  /** What a yes accepts, for `signIn`: this very list or household, and no other. */
+  accept: Uint8Array;
+};
+
 /** What every step of the keeper is rejected with. */
 export class Failed extends Error {
   readonly failure: Failure;
   /** How long to wait, after `wait`. */
   readonly seconds: number | null;
+  /** What to decide about, after `out_of_step` and `new_household` while signing in. */
+  readonly question: Question | null;
 
-  constructor(failure: Failure, seconds: number | null = null) {
+  constructor(failure: Failure, seconds: number | null = null, question: Question | null = null) {
     super(failure);
     this.failure = failure;
     this.seconds = seconds;
+    this.question = question;
   }
 }
 
@@ -200,7 +215,11 @@ export type Steps = {
   checkCode(code: string): Promise<void>;
   prepare(input: SetUpInput): Promise<{ recoveryCode: string }>;
   setUp(): Promise<Household>;
-  signIn(input: { userName: string; password: string; acceptOlder: boolean }): Promise<Household>;
+  signIn(input: {
+    userName: string;
+    password: string;
+    accept: Uint8Array | null;
+  }): Promise<Household>;
   open(): Promise<Household>;
   signOut(): Promise<void>;
 };
@@ -215,7 +234,13 @@ export type Told =
   /** Whether someone is signed in here, whenever the worker learns it. */
   | { kind: "here"; signedIn: boolean }
   | { kind: "done"; id: number; result: unknown }
-  | { kind: "failed"; id: number; failure: Failure; seconds: number | null }
+  | {
+      kind: "failed";
+      id: number;
+      failure: Failure;
+      seconds: number | null;
+      question: Question | null;
+    }
   /**
    * Something went wrong that nobody foresaw. The page writes down its kind, and begins another
    * worker.
