@@ -61,22 +61,28 @@ export const answerWith = (status: number, type: string, body: string): Answer =
   body: Buffer.from(body),
 });
 
-type Running = { child: ChildProcess; port: number; code: Promise<string> };
+type Running = { child: ChildProcess; port: number; code: Promise<string>; log: string[] };
 
 /** What the server names as its source. `pages.spec.ts` looks for it, to see that the page asks. */
 export const namedSource = "https://code.example.org/ritournelle";
 
-/** Runs the program with this data folder. A server without a household says a setup code. */
-async function start(data: string): Promise<Running> {
+/**
+ * Runs the program with this data folder, and logs this much. A server without a household says a
+ * setup code.
+ */
+async function start(data: string, level = "info"): Promise<Running> {
   const env = {
     ...process.env,
     RITOURNELLE_DATA: data,
     RITOURNELLE_LISTEN: "127.0.0.1:0",
     RITOURNELLE_SOURCE: namedSource,
+    RITOURNELLE_LOG: level,
   };
   const child = spawn(program, ["serve"], { env, stdio: ["ignore", "ignore", "pipe"] });
   // Read to the end, so that the program never waits for a reader.
   const lines = createInterface({ input: child.stderr });
+  const log: string[] = [];
+  lines.on("line", (line) => log.push(line));
   const said = (pattern: RegExp) =>
     new Promise<string>((resolve) => {
       lines.on("line", (line) => {
@@ -92,7 +98,7 @@ async function start(data: string): Promise<Running> {
   });
   stopped.catch(() => {});
   const port = Number(await Promise.race([said(/Listening on http:\/\/[\d.]+:(\d+)/), stopped]));
-  return { child, port, code };
+  return { child, port, code, log };
 }
 
 async function stop(child: ChildProcess): Promise<void> {
@@ -126,14 +132,14 @@ export async function serveFounded() {
   };
 }
 
-/** A server with a copy of this data folder, or a new one. */
-export async function serve(from?: string) {
+/** A server with a copy of this data folder, or a new one, that logs this much. */
+export async function serve(from?: string, level?: string) {
   const folder = mkdtempSync(join(tmpdir(), "ritournelle-household-"));
   const data = join(folder, "data");
   if (from !== undefined) {
     cpSync(from, data, { recursive: true });
   }
-  let running = await start(data);
+  let running = await start(data, level);
   const asked: Asked[] = [];
   let between: Between = (_, forward) => forward();
   let beforeWorker = "";
@@ -211,6 +217,8 @@ export async function serve(from?: string) {
         .map(({ method, path }) => `${method} ${path}`),
     /** The setup code, which only a server without a household says. */
     code: () => running.code,
+    /** What the server wrote in its log since it last started. */
+    log: () => running.log.join("\n"),
     /** From now on, this stands between the browser and the program. */
     put: (next: Between) => {
       between = next;
