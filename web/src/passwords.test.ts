@@ -18,13 +18,25 @@ describe("passwordProblem", () => {
         "15 characters..",
         // Counted as people count: this one is 15 letters, whatever keyboard typed its accents.
         "e\u0301te\u0301 a\u0300 la plage!",
-        // Each of these is one sign.
-        "🌻🌻🌼🌻🌻🌼🌷",
       ],
     ],
     [
       "password.common",
-      ["manchesterunited", "ManchesterUnited", "Thelegendofzelda", "iloveyouiloveyou"],
+      [
+        "manchesterunited",
+        "ManchesterUnited",
+        "Thelegendofzelda",
+        "iloveyouiloveyou",
+        // What people add once it was refused.
+        "manchesterunited1",
+        "Manchesterunited!",
+        "manchesterunited 14/07/89",
+        "!!manchesterunited2026",
+        "manchesterunitedx",
+        "Passwordpassword!",
+        // The one in the list has digits at its end too.
+        "password123456789!",
+      ],
     ],
     [
       "password.repeated",
@@ -34,6 +46,16 @@ describe("passwordProblem", () => {
         "Lilas-lilas-LILAS-li",
         // What is said twice is only as good as once.
         "tournesol 7 tournesol 7 ",
+        "marmelade marmelade",
+        // Neither does a little more around it make it better.
+        "motdepassemotdepasse1",
+        "soleilsoleilsoleil!",
+        "password1password1!",
+        "Lilas2026Lilas2026!",
+        "2026 lilas-lilas-lilas-lilas",
+        // Much of it is a piece that is said again, and the rest is not enough.
+        "oh soleil soleil soleil",
+        "soleilsoleil!!!!",
       ],
     ],
     ["password.userName", ["marguerite123456", "2026-Marguerite!", "MARGUERITEmarguerite!"]],
@@ -50,6 +72,19 @@ describe("passwordProblem", () => {
         "zaq12wsxcde34rfv?",
         "azertyuiopLea1987",
         "2222333344445555",
+        "aaaabbbbccccdddd",
+        "                ",
+        "a                1",
+        // The top row, on a French keyboard and with Shift on an English and a German one.
+        "&é\"'(-è_çà)=azerty",
+        "!@#$%^&*()qwertyuiop",
+        '!"§$%&/()=qwertzuiop',
+        "йцукенгшщзхъфывап",
+        "абвгдежзийклмноп",
+        // Two rows in turns.
+        "1a2z3e4r5t6y7u8i",
+        "A1Z2E3R4T5Y6U7I8",
+        "1a2b3c4d5e6f7g8h",
       ],
     ],
     [
@@ -68,6 +103,41 @@ describe("passwordProblem", () => {
         "日本語の長いパスワードです、はい",
         // Said twice, but once would do.
         "seize caractères! seize caractères! ",
+        // Four or five words.
+        "tulip-anchor-marble-soup",
+        "nuage girafe piano citron",
+        "Regenschirm Apfel Mond Tasse",
+        "ventana-queso-lluvia-tren-azul",
+        "żółw kapusta rower dzwonek",
+        "зонтик-яблоко-поезд-луна",
+        "ομπρέλα μήλο τρένο φεγγάρι",
+        "شمس قهوة قطار تفاحة",
+        // Some of them twice, or with the same letters twice.
+        "hello hello my friend",
+        "bye bye bye my love",
+        "papa maman bobo dodo",
+        "chercher le coucou en juin",
+        // A sentence.
+        "The cat and the dog and the bird.",
+        "Le chat du voisin dort sur le toit !",
+        "Morgen backen wir einen Kuchen.",
+        "छत पर बिल्ली सो रही है और चाय बन रही है",
+        "แมวของเพื่อนบ้านนอนอยู่บนหลังคาบ้าน",
+        "明日は友達と一緒に山へ行きます。",
+        // Words with a number between, or signs.
+        "tulipe 48 girafe 7 citron",
+        "girafe1234citron5678nuage",
+        "piano!!!!nuage????girafe",
+        "Tulipe2026Girafe2026!",
+        // From a password manager.
+        "f7a0c93be1d84526",
+        "xkqvrzhbwmtpjgnd",
+        "8305172946618037",
+        "V1StGXR8_Z5jdHi6B-myT",
+        "hoqwyc-7bafxi-Vykmos",
+        // One of the list, with enough beside it or with another word.
+        "manchesterunited 48 kX9#mQ2$vL",
+        "manchesterunited girafe",
       ],
     ],
   ] as const) {

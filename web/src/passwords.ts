@@ -10,10 +10,17 @@ const least = 16;
 /** What has to be left of a password without what is easily guessed. */
 const enough = 10;
 
+const digits = "1234567890";
+const alphabet = "abcdefghijklmnopqrstuvwxyz";
+
+/** One of each in turns, as in "1q2w3e4r". */
+const inTurns = (one: string, other: string) =>
+  [...one].map((sign, at) => sign + (other[at] ?? "")).join("");
+
 /** Neighbours on keyboards, as people run along them: rows, and the columns from the top. */
 const rows = [
-  "1234567890",
-  "abcdefghijklmnopqrstuvwxyz",
+  digits,
+  alphabet,
   // English, French and German keyboards.
   "qwertyuiop",
   "asdfghjkl",
@@ -30,6 +37,19 @@ const rows = [
   "5tgb",
   "6yhn",
   "7ujm",
+  // The top row in French, and with Shift in English and German.
+  "&é\"'(-è_çà)=",
+  "!@#$%^&*()_+",
+  '!"§$%&/()=',
+  // Russian.
+  "йцукенгшщзхъ",
+  "фывапролджэ",
+  "ячсмитьбю",
+  "абвгдежзийклмнопрстуфхцчшщъыьэюя",
+  ...["qwertyuiop", "azertyuiop", "qwertzuiop", alphabet].flatMap((letters) => [
+    inTurns(digits, letters),
+    inTurns(letters.slice(0, digits.length), digits),
+  ]),
 ].flatMap((row) => [row, [...row].reverse().join("")]);
 /** Shorter runs are in many words, such as "ert" in "liberty". */
 const shortestRun = 4;
@@ -41,33 +61,66 @@ export function knowCommon(list: string): void {
   common = new Set(list.slice(list.indexOf("\n\n") + 2).split("\n"));
 }
 
-/** The length of the piece that the password says again and again, or else its own. */
-function pieceOf(signs: string[]): number {
-  for (let length = 1; length <= signs.length / 2; length += 1) {
-    if (signs.every((sign, at) => at < length || sign === signs[at - length])) {
-      return length;
+/**
+ * Whether nothing but these stands around a common password or a repeated piece: digits, signs and
+ * at most one letter. People add that to a password that was refused. A word may be a good one.
+ */
+const isLittle = (around: string[]) =>
+  around.length < enough && around.filter((sign) => /\p{L}/u.test(sign)).length <= 1;
+
+/** The password, and what is left of it without a little at either end, if that is long enough. */
+function* cores(signs: string[]): Generator<string[]> {
+  for (let start = 0; start < enough; start += 1) {
+    for (let end = signs.length; end - start >= least; end -= 1) {
+      if (!isLittle([...signs.slice(0, start), ...signs.slice(end)])) {
+        break;
+      }
+      yield signs.slice(start, end);
     }
   }
-  return signs.length;
+}
+
+/** Where a piece of this length that begins here is no longer said again. */
+function endOfRepeats(signs: string[], at: number, length: number): number {
+  let end = at + length;
+  while (end < signs.length && signs[end] === signs[end - length]) {
+    end += 1;
+  }
+  // The sign between two, as in "lilas lilas", need not follow the last one.
+  return end - at >= 2 * length - 1 ? end : at + length;
+}
+
+/** Whether it only says a piece again and again that is too short by itself. */
+function isRepeated(signs: string[]): boolean {
+  for (let length = 1; length < least; length += 1) {
+    if (endOfRepeats(signs, 0, length) === signs.length) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Whether these are neighbours, one after the other, or one key again and again. */
-const isRun = (signs: string) =>
-  rows.some((row) => row.includes(signs)) || signs === signs.charAt(0).repeat(signs.length);
+const isRun = (signs: string[]) =>
+  signs.every((sign) => sign === signs[0]) || rows.some((row) => row.includes(signs.join("")));
 
-/** How long it is if each run counts as one sign. */
-function withoutRuns(password: string): number {
+/** Where the run that begins here ends, or `at` if none does. */
+function endOfRun(signs: string[], at: number): number {
+  let end = at + shortestRun;
+  if (end > signs.length || !isRun(signs.slice(at, end))) {
+    return at;
+  }
+  while (end < signs.length && isRun(signs.slice(at, end + 1))) {
+    end += 1;
+  }
+  return end;
+}
+
+/** How many signs are left if each run counts as one. */
+function withoutRuns(signs: string[]): number {
   let count = 0;
-  for (let at = 0; at < password.length; count += 1) {
-    let end = at + shortestRun;
-    if (end > password.length || !isRun(password.slice(at, end))) {
-      at += 1;
-      continue;
-    }
-    while (end < password.length && isRun(password.slice(at, end + 1))) {
-      end += 1;
-    }
-    at = end;
+  for (let at = 0; at < signs.length; count += 1) {
+    at = Math.max(at + 1, endOfRun(signs, at));
   }
   return count;
 }
@@ -76,6 +129,24 @@ function withoutRuns(password: string): number {
 export const isSame = (one: string, other: string) =>
   settledPassword(one) === settledPassword(other);
 
+/** The signs without what is said again right after a piece, which counts once. */
+function withoutRepeats(signs: string[]): string[] {
+  const left: string[] = [];
+  for (let at = 0; at < signs.length; ) {
+    // Shorter ones are in many words, as in "coucou". Longer ones are enough by themselves.
+    let [length, end] = [1, at + 1];
+    for (let longer = shortestRun; longer < enough && length === 1; longer += 1) {
+      const found = endOfRepeats(signs, at, longer);
+      if (found - at - longer >= shortestRun) {
+        [length, end] = [longer, found];
+      }
+    }
+    left.push(...signs.slice(at, at + length));
+    at = end;
+  }
+  return left;
+}
+
 /** What is wrong with this password for this user, or `null`. */
 export function passwordProblem(password: string, userName: string): TextName | null {
   const settled = settledPassword(password);
@@ -83,15 +154,18 @@ export function passwordProblem(password: string, userName: string): TextName | 
     return "password.short";
   }
   const small = settled.toLowerCase();
-  if (common.has(small)) {
-    return "password.common";
-  }
-  if (pieceOf([...small]) < least) {
-    return "password.repeated";
-  }
+  const signs = [...small];
   const name = settledUserName(userName.trim());
   if ([...name].length > 2 && [...small.replaceAll(name, "")].length < enough) {
     return "password.userName";
   }
-  return withoutRuns(small) < enough ? "password.keys" : null;
+  if (withoutRuns(signs) < enough) {
+    return "password.keys";
+  }
+  const inside = [...cores(signs)];
+  if (inside.some((core) => common.has(core.join("")))) {
+    return "password.common";
+  }
+  const isRepeating = inside.some(isRepeated) || withoutRuns(withoutRepeats(signs)) < enough;
+  return isRepeating ? "password.repeated" : null;
 }
