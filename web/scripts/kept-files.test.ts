@@ -19,19 +19,22 @@ function built(t: TestContext, files: Record<string, string>): string {
 
 const urls = (folder: string) => keptFiles(folder).files.map((file) => file.url);
 
-test("every file is kept, but the worker and the typefaces of other alphabets", (t) => {
+test("every file is kept, but the worker and what few devices need", (t) => {
   const folder = built(t, {
     "index.html": "page",
     "display.js": "display",
     "service-worker.js": "worker",
     "icons/icon-192.png": "icon",
     "assets/fr-1a2b.js": "french",
+    "assets/common-passwords-1a2b.txt": "common passwords",
+    "assets/common-passwords-1a2b.js": "what loads them",
     "assets/inter-latin-wght-normal-1a.woff2": "latin",
     "assets/inter-latin-ext-wght-normal-1a.woff2": "latin-ext",
     "assets/inter-extra-wght-normal-1a.woff2": "extra",
     "assets/caveat-cyrillic-wght-normal-1a.woff2": "cyrillic",
   });
   assert.deepEqual(urls(folder), [
+    "/assets/common-passwords-1a2b.js",
     "/assets/fr-1a2b.js",
     "/assets/inter-latin-wght-normal-1a.woff2",
     "/display.js",
