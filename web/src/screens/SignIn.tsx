@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useCountdown } from "../countdown";
 import { failureTexts, needsLoading } from "../failures";
 import { Failed, type Failure, failureOf, type Question } from "../keeper";
+import { settledUserName } from "../keeper/form";
 import { type TextName, useText } from "../language";
 import { Button } from "../parts/Button";
 import { Field } from "../parts/Field";
@@ -31,6 +32,9 @@ const empty = (under: FieldName): Problem => ({
   failure: null,
   question: null,
 });
+
+/** The user name as the server counts the tries of it. */
+const counted = (typed: string) => settledUserName(typed.trim());
 
 function problemOf(error: unknown): Problem {
   const failure = failureOf(error);
@@ -73,6 +77,8 @@ function SignInForm({ why, telling }: Props) {
   /** Whether the password that was wrong began or ended with a space, which is easily pasted. */
   const [spaced, setSpaced] = useState(false);
   const [left, wait] = useCountdown();
+  /** The user name that has to wait. Every other one can be tried at once. */
+  const [waiting, setWaiting] = useState<string | null>(null);
   const tellingLasts = useLasts(telling, moment);
   const userNameField = useRef<HTMLInputElement>(null);
   const passwordField = useRef<HTMLInputElement>(null);
@@ -112,6 +118,7 @@ function SignInForm({ why, telling }: Props) {
         setSpaced(password !== password.trim());
       } else if (error instanceof Failed && failure === "wait") {
         wait(error.seconds ?? 0);
+        setWaiting(counted(name));
       }
       setProblem(problemOf(error));
       setGoing(false);
@@ -138,14 +145,18 @@ function SignInForm({ why, telling }: Props) {
       : tellingLasts
         ? "signIn.telling"
         : null;
-  const waited = problem?.failure === "wait" && left === 0;
-  const message = waited
-    ? "signIn.again"
-    : spaced
-      ? "signIn.spaceInPassword"
-      : problem?.under === "button"
-        ? problem.said
-        : before;
+  const waits = waiting !== null && waiting === counted(userName);
+  const paused = waits && left > 0;
+  const about = problem?.failure === "wait" && !waits ? null : problem;
+  const message = paused
+    ? failureTexts.wait
+    : about?.failure === "wait"
+      ? "signIn.again"
+      : spaced
+        ? "signIn.spaceInPassword"
+        : about?.under === "button"
+          ? about.said
+          : before;
 
   return (
     <Page title="signIn.title">
@@ -156,7 +167,7 @@ function SignInForm({ why, telling }: Props) {
           asking={asking}
           doing={going ? text("signIn.doing") : null}
           message={message && text(message, { missing: question?.missing ?? 0 })}
-          pause={left > 0 ? text("signIn.left", { seconds: left }) : null}
+          pause={paused ? text("signIn.left", { seconds: left }) : null}
           help={
             question !== null ? (
               <div className={styles.answers}>

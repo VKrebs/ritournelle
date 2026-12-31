@@ -141,6 +141,39 @@ test("after too many tries the time left is said, and the button comes back", as
   await expect(heading(page)).toHaveText("Today");
 });
 
+test("too many tries with one user name do not keep another one out", async ({
+  server,
+  stranger,
+}) => {
+  server.put(async (asked, forward) => {
+    if (!signsIn(asked)) {
+      return forward();
+    }
+    const answer = answerWith(429, "application/json", '{"error":"wait"}');
+    return { ...answer, headers: { ...answer.headers, "retry-after": "30" } };
+  });
+  const page = await openAt(stranger, server);
+  await fillIn(page, "noé", "not the password");
+  await submit(page).click();
+  const left = page.getByText(/^You can try again in/);
+  await expect(left).toBeVisible();
+  server.put((_, forward) => forward());
+
+  await userName(page).fill(lilas.userName);
+  await expect(left).toHaveCount(0);
+  await expect(said(page)).toBeEmpty();
+  await expect(submit(page)).not.toHaveAttribute("aria-disabled");
+  // The first one still has to wait, however it is written.
+  await userName(page).fill("NOÉ ");
+  await expect(left).toBeVisible();
+  await expect(said(page)).toHaveText("Too many tries with this user name. Please wait a little.");
+  await expect(submit(page)).toHaveAttribute("aria-disabled", "true");
+
+  await fillIn(page, lilas.userName, lilas.password);
+  await submit(page).click();
+  await expect(heading(page)).toHaveText("Today");
+});
+
 test("without the server the password stays in its field", async ({ server, stranger }) => {
   const page = await openAt(stranger, server);
   await expect(heading(page)).toHaveText("Welcome back");
