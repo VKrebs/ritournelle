@@ -148,6 +148,38 @@ describe("passwordProblem", () => {
     }
   }
 
+  // Each of these signs is made of several characters.
+  const [family, flag] = ["👨‍👩‍👧‍👦", "🇫🇷"];
+  const joined = `${family}👩🏽‍💻🏳️‍🌈🧑🏽‍🚀`;
+  for (const [what, password] of [
+    ["8 emoji", "🌻🍋🌼🚲🐈🍎🌷🎈"],
+    ["15 emoji", "🌻🍋🌼🚲🐈🍎🌷🎈🍞🌙🐟🎹🧦🍇🚂"],
+    ["4 joined emoji", joined],
+    ["one joined emoji and 14 letters", `${family}quatorze signe`],
+    ["8 flags", "🇫🇷🇩🇪🇮🇹🇪🇸🇵🇱🇧🇪🇨🇭🇳🇱"],
+    ["a few words of Hindi", "बिल्ली सो रही है"],
+    ["a few words of Thai", "ที่นี่มีน้ำดื่มฟรี"],
+  ] as const) {
+    test(`${what} are too short`, () => {
+      assert.ok(password.length >= 16);
+      assert.equal(passwordProblem(password, "marguerite"), "password.short");
+    });
+  }
+
+  test("16 emoji are enough, and one joined emoji again and again is not", () => {
+    assert.equal(passwordProblem("🌻🍋🌼🚲🐈🍎🌷🎈🍞🌙🐟🎹🧦🍇🚂🧀", "marguerite"), null);
+    assert.equal(passwordProblem(flag.repeat(16), "marguerite"), "password.keys");
+    assert.equal(passwordProblem(joined.repeat(4), "marguerite"), "password.repeated");
+  });
+
+  test("a browser that cannot count as people do refuses no good password", (t) => {
+    const { Segmenter } = Intl;
+    t.after(() => Object.assign(Intl, { Segmenter }));
+    Reflect.deleteProperty(Intl, "Segmenter");
+    assert.equal(passwordProblem("crème brûlée à la vanille", "marguerite"), null);
+    assert.equal(passwordProblem("15 characters..", "marguerite"), "password.short");
+  });
+
   test("a user name counts in the form that it is kept in", () => {
     assert.equal(passwordProblem("marguerite123456", " Marguerite "), "password.userName");
   });

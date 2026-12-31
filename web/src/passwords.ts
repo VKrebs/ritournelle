@@ -61,6 +61,16 @@ export function knowCommon(list: string): void {
   common = new Set(list.slice(list.indexOf("\n\n") + 2).split("\n"));
 }
 
+/** What people count as one sign each, such as a flag or a letter with its accents. */
+function signsOf(text: string): string[] {
+  // Firefox has it since 125, and the page is built for 114 on. Without it a few signs, most of
+  // them emoji, count as several.
+  if (!("Segmenter" in Intl)) {
+    return [...text];
+  }
+  return Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment);
+}
+
 /**
  * Whether nothing but these stands around a common password or a repeated piece: digits, signs and
  * at most one letter. People add that to a password that was refused. A word may be a good one.
@@ -150,13 +160,13 @@ function withoutRepeats(signs: string[]): string[] {
 /** What is wrong with this password for this user, or `null`. */
 export function passwordProblem(password: string, userName: string): TextName | null {
   const settled = settledPassword(password);
-  if ([...settled].length < least) {
+  if (signsOf(settled).length < least) {
     return "password.short";
   }
   const small = settled.toLowerCase();
-  const signs = [...small];
+  const signs = signsOf(small);
   const name = settledUserName(userName.trim());
-  if ([...name].length > 2 && [...small.replaceAll(name, "")].length < enough) {
+  if (signsOf(name).length > 2 && signsOf(small.replaceAll(name, "")).length < enough) {
     return "password.userName";
   }
   if (withoutRuns(signs) < enough) {
