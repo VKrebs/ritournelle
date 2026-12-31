@@ -594,7 +594,8 @@ test("a password is judged once typing stops, and again when it is sent", async 
     ["manchesterunited", "Many people use this password."],
     ["lilas lilas lilas lilas", "This says the same thing again and again."],
     ["marguerite2026!!", "This is mostly your user name."],
-    ["qwertyuiop7890!!", "This is mostly keys that lie side by side."],
+    ["qwertyuiop7890!!", "This is mostly simple sequences, such as qwerty, abcd or aaaa."],
+    ["aaaabbbbccccdddd", "This is mostly simple sequences, such as qwerty, abcd or aaaa."],
   ] as const) {
     await password.fill(typed);
     await start.keyboard.press("Enter");

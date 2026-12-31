@@ -74,7 +74,7 @@
   "password.common": "Beaucoup de gens utilisent ce mot de passe.",
   "password.repeated": "C’est toujours la même chose, répétée.",
   "password.userName": "C’est surtout votre nom d’utilisateur.",
-  "password.keys": "Ce sont surtout des touches voisines.",
+  "password.keys": "Ce sont surtout des suites faciles, comme azerty, abcd ou aaaa.",
   "password.capsLock": "Verr. Maj est activé.",
   "signOut.action": "Se déconnecter",
   "signOut.doing": "Déconnexion en cours…",

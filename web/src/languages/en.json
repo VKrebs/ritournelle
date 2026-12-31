@@ -74,7 +74,7 @@
   "password.common": "Many people use this password.",
   "password.repeated": "This says the same thing again and again.",
   "password.userName": "This is mostly your user name.",
-  "password.keys": "This is mostly keys that lie side by side.",
+  "password.keys": "This is mostly simple sequences, such as qwerty, abcd or aaaa.",
   "password.capsLock": "Caps Lock is on.",
   "signOut.action": "Sign out",
   "signOut.doing": "Signing out…",
