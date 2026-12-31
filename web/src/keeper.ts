@@ -185,7 +185,8 @@ export const keeper = {
 
   /**
    * Makes a household that no server knows yet. It takes as long as a password does. What was made
-   * before goes, unless the server may have it: then it fails with `set_up_unknown`.
+   * before goes, unless the server may have it: then it fails with `set_up_unknown`. If the worker
+   * that sent it has stopped, `sentBefore` makes this one ask the server first.
    */
   prepare: (input: SetUpInput): Promise<{ recoveryCode: string }> => ask("prepare", input),
 

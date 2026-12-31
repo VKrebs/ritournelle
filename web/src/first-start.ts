@@ -9,7 +9,7 @@ import { Failed, type Failure, failureOf, keeper } from "./keeper";
 import { type TextName, useFormats } from "./language";
 import { isSame, passwordProblem } from "./passwords";
 import { endsWith } from "./recovery-code";
-import { setUp, setUpByOther } from "./session";
+import { setUp, setUpAlready } from "./session";
 import { useSteps } from "./steps";
 
 export const stepTitles = [
@@ -79,6 +79,9 @@ export function useFirstStart(isNew: boolean) {
   const [anew, setAnew] = useState(false);
   const [answers, setAnswers] = useState(nothing);
   const [prepared, setPrepared] = useState<Prepared | null>(null);
+  /** Whether a household was sent, and the server did not say that it is not there. The keeper
+   *  knows it too, but its worker may stop. */
+  const [sent, setSent] = useState(false);
   /** Whether another recovery code was shown before this one. */
   const [renewed, setRenewed] = useState(false);
   /** Whether only the setup code has to be typed again, as the server started again. */
@@ -102,6 +105,7 @@ export function useFirstStart(isNew: boolean) {
       setAnew(false);
       setAnswers(nothing());
       setPrepared(null);
+      setSent(false);
       setRenewed(false);
       setCodeOnly(false);
       setDoing(null);
@@ -145,7 +149,7 @@ export function useFirstStart(isNew: boolean) {
         await keeper.checkCode(answers.code);
       } catch (error) {
         if (failureOf(error) === "already_set_up") {
-          return setUpByOther();
+          return setUpAlready(sent);
         }
         throw error;
       }
@@ -193,12 +197,18 @@ export function useFirstStart(isNew: boolean) {
       if (prepared === null || parts.some((part) => prepared.answers[part] !== chosen[part])) {
         const { lastFour: _, again: __, ...input } = chosen;
         try {
-          const { recoveryCode } = await keeper.prepare(input);
+          const { recoveryCode } = await keeper.prepare({ ...input, sentBefore: sent });
+          // Had the server taken the one before, there would be no other.
+          setSent(false);
           setPrepared({ answers: chosen, recoveryCode });
           setRenewed(renewed || prepared !== null);
           setAnswers({ ...chosen, lastFour: "" });
         } catch (error) {
-          if (failureOf(error) !== "set_up_unknown" || prepared === null) {
+          const failure = failureOf(error);
+          if (failure === "set_up_before") {
+            return setUpAlready(true);
+          }
+          if (failure !== "set_up_unknown" || prepared === null) {
             throw error;
           }
           // The server may have the household that was sent. So that one is shown again.
@@ -224,10 +234,15 @@ export function useFirstStart(isNew: boolean) {
     return during("start.creating", async () => {
       try {
         // The areas take the place of this screen then.
-        await setUp();
+        await setUp(sent);
       } catch (error) {
         const failure = failureOf(error);
+        if (failure === "unreachable" || failure === "failed") {
+          // `failed` too: the worker may have stopped just after it was sent.
+          setSent(true);
+        }
         if (failure === "wrong_code") {
+          setSent(false);
           setCodeOnly(true);
         } else if (failure === "not_prepared") {
           setPrepared(null);

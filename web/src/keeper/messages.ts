@@ -32,9 +32,11 @@ export const failures = [
   /** This server has a household by now. After `setUp`, it is not the one that was sent: the
    *  password that was chosen does not open it. Sign in, or ask whoever set it up. */
   "already_set_up",
-  /** Nothing is ready to be set up, as the worker stopped since. Only if `state` is `new`, prepare
-   *  it again, which gives another recovery code. Otherwise the server took what was sent: sign in
-   *  with the password that was chosen. The recovery code that was written down is the right one. */
+  /** The same, but this page had sent one before the worker stopped, so it is probably that one:
+   *  with the password and the recovery code of then. Nothing was prepared. */
+  "set_up_before",
+  /** Nothing is ready to be set up: the worker stopped since, or it is of no use any more. Only if
+   *  `state` is `new`, prepare it again, which gives another recovery code. Otherwise sign in. */
   "not_prepared",
   /** The server may have taken the household that was sent before, so nothing else is prepared in
    *  its place. Send it again first, with `setUp`. */
@@ -206,6 +208,8 @@ export type SetUpInput = {
   name: string;
   userName: string;
   password: string;
+  /** Whether a household was sent before, as far as the page knows: the worker may have stopped. */
+  sentBefore?: boolean;
 };
 
 /** What the page can ask the worker to do. */

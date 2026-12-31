@@ -1,5 +1,5 @@
 // Setting up a new server through the keeper, also when an answer is lost on the way.
-import { expect } from "@playwright/test";
+import { type BrowserContext, expect } from "@playwright/test";
 import {
   answerWith,
   failed,
@@ -208,4 +208,48 @@ test("setting up waits for what another tab has begun", async ({ newServer, stra
   expect(seen(await founding)).toEqual(home);
   expect(await keptBytes(page)).not.toBeNull();
   expect(await keeper.state()).toBe("signedIn");
+});
+
+test("the worker forgets what it prepared once that is of no use", async ({
+  newServer,
+  stranger,
+  browser,
+}) => {
+  const { keeper } = await prepared(stranger, newServer);
+  const others = await Promise.all([newStranger(browser), newStranger(browser)]);
+  const [{ keeper: second }, { keeper: third }] = [
+    await prepared(others[0] as BrowserContext, newServer),
+    await prepared(others[1] as BrowserContext, newServer),
+  ];
+  const code = await newServer.code();
+  // The household is there, and its keys are kept. Only opening it failed.
+  newServer.put(instead(asksHousehold, null));
+  expect(await keeper.setUp()).toEqual(failed("unreachable"));
+  newServer.put((_, forward) => forward());
+  expect(await keeper.setUp()).toEqual(failed("not_prepared"));
+  expect(seen(await keeper.open())).toEqual(home);
+  // Someone else was first.
+  expect(await second.setUp()).toEqual(failed("already_set_up"));
+  expect(await second.setUp()).toEqual(failed("not_prepared"));
+  expect(await third.checkCode(code)).toEqual(failed("already_set_up"));
+  expect(await third.setUp()).toEqual(failed("not_prepared"));
+  await Promise.all(others.map((other) => other.close()));
+});
+
+test("what a stopped worker had sent is not prepared anew while its fate is not known", async ({
+  newServer,
+  stranger,
+}) => {
+  const keeper = keeperOf(await openKeeper(stranger, newServer));
+  const input = { ...lilas, code: await newServer.code(), sentBefore: true };
+  newServer.put(() => Promise.resolve(null));
+  expect(await keeper.prepare(input)).toEqual(failed("unreachable"));
+  expect(await keeper.setUp()).toEqual(failed("not_prepared"));
+  newServer.put((_, forward) => forward());
+  expect(await keeper.prepare(input)).toHaveProperty("recoveryCode");
+  expect(seen(await keeper.setUp())).toEqual(home);
+  await keeper.signOut();
+  // Now the server has one.
+  expect(await keeper.prepare(input)).toEqual(failed("set_up_before"));
+  expect(await keeper.setUp()).toEqual(failed("not_prepared"));
 });

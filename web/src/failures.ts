@@ -14,6 +14,7 @@ export const failureTexts: Record<Failure, TextName> = {
   bad_settings: "failure.badSettings",
   signed_out: "failure.signedOut",
   already_set_up: "failure.alreadySetUp",
+  set_up_before: "failure.setUpBefore",
   not_prepared: "failure.notPrepared",
   set_up_unknown: "failure.setUpUnknown",
   session_left: "failure.sessionLeft",

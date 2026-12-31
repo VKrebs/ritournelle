@@ -38,8 +38,16 @@ let founding:
       sent: boolean;
       /** Whether this device keeps its keys, as the server said that it is there. */
       kept: boolean;
+      /** Whether it ever did. */
+      own: boolean;
     }
   | undefined;
+
+/** It holds the password's keys, the recovery code and the setup code: no longer than needed. */
+function forgetFounding(): void {
+  founding?.made.free();
+  founding = undefined;
+}
 
 /** The most that a step waits for the other tabs: a little more than the longest of theirs. */
 const longestStep = 4 * patience + 10_000;
@@ -86,32 +94,52 @@ const steps: Steps = {
 
   async checkCode(code) {
     const core = await rules();
-    await tell("POST", "/api/setup/code", core.check_code(code));
+    await tell("POST", "/api/setup/code", core.check_code(code)).catch((error: unknown) => {
+      if (failureOf(error) === "already_set_up") {
+        forgetFounding();
+      }
+      throw error;
+    });
     if (founding !== undefined) {
       founding.code = code;
     }
   },
 
-  async prepare({ code, householdName, timeZone, firstDay, name, userName, password }) {
+  async prepare(input) {
+    const { code, householdName, timeZone, firstDay, name, userName, password } = input;
     const core = await rules();
     if (founding?.sent) {
       throw new Failed("set_up_unknown");
     }
+    // The worker that sent it is gone. Another one would come with a recovery code that opens
+    // nothing, if the server took the first.
+    if (founding === undefined && input.sentBefore && (await askState()) !== "new") {
+      throw new Failed("set_up_before");
+    }
     const [user, secret] = [settledUserName(userName), settledPassword(password)];
     const made = new core.Founding(householdName, timeZone, firstDay, name, user, secret);
-    founding?.made.free();
-    founding = { made, code, sent: false, kept: false };
+    forgetFounding();
+    founding = { made, code, sent: false, kept: false, own: false };
     return { recoveryCode: made.recovery_code() };
   },
 
   async setUp() {
     const core = await rules();
-    const ready = founding;
-    if (ready === undefined) {
+    if (founding === undefined) {
       throw new Failed("not_prepared");
     }
     return alone(async () => {
+      const ready = founding;
+      if (ready === undefined) {
+        throw new Failed("not_prepared");
+      }
       if (!ready.kept) {
+        // Another tab may have set up this server, or signed in, since this was prepared: its keys
+        // stay. Keys that were left by a household which the server lost do not count.
+        if (!ready.own && (await hasKeys()) && (await askState()) !== "new") {
+          forgetFounding();
+          throw new Failed("already_set_up");
+        }
         const since = await leave();
         await sendSetUp(ready);
         // Without waiting for what the server gives: this device made all of it.
@@ -120,6 +148,7 @@ const steps: Steps = {
           throw error;
         });
         ready.kept = true;
+        ready.own = true;
         arrived();
       }
       const household = await openKept(core, cookieRefused).catch((error: unknown) => {
@@ -127,11 +156,13 @@ const steps: Steps = {
         if (failure === "signed_out" || failure === "cookie_refused") {
           // Then it is sent again, which gives another session.
           ready.kept = false;
+        } else {
+          // The household is there, and what is kept opens it.
+          forgetFounding();
         }
         throw error;
       });
-      ready.made.free();
-      founding = undefined;
+      forgetFounding();
       return household;
     });
   },
@@ -144,6 +175,7 @@ const steps: Steps = {
     return new Promise((resolve, reject) => {
       alone(async () => {
         const { household, lock } = await signInWith(core, attempt, accept);
+        forgetFounding();
         // The person is in. The other steps wait for the rest, as its answer could bring back a
         // cookie.
         resolve(household);
@@ -277,7 +309,8 @@ async function signInToOwn(ready: NonNullable<typeof founding>, refusal: unknown
     await askBytes("POST", "/api/session", ready.made.sign_in(device));
   } catch (error) {
     if (failureOf(error) === "wrong") {
-      ready.sent = false;
+      // It is of no use to anyone.
+      forgetFounding();
       throw refusal;
     }
     throw error;

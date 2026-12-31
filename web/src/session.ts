@@ -225,11 +225,15 @@ export async function signIn(
   }
 }
 
-/** Someone else set up this server first, or this person did in another tab. */
-export const setUpByOther = (): void => showSignedOut("already_set_up");
+/**
+ * This server has a household by now, from someone else or from another tab. `sentBefore`: or from
+ * here, as one was sent and no answer came.
+ */
+export const setUpAlready = (sentBefore: boolean): void =>
+  showSignedOut(sentBefore ? "set_up_before" : "already_set_up");
 
 /** Sets up the server with what was prepared, or is rejected as `keeper.setUp` is. */
-export async function setUp(): Promise<void> {
+export async function setUp(sentBefore: boolean): Promise<void> {
   try {
     await enter(keeper.setUp);
   } catch (error) {
@@ -238,12 +242,12 @@ export async function setUp(): Promise<void> {
       // The household is there, and its keys are kept. Only opening it failed.
       return look();
     }
-    if (
-      failure === "already_set_up" ||
-      // The server took what was sent before the worker stopped.
-      (failure === "not_prepared" && !["new", "emptied"].includes(await keeper.state()))
-    ) {
-      setUpByOther();
+    if (failure === "already_set_up") {
+      // Not the one that was sent, as the keeper has tried its password.
+      setUpAlready(false);
+    } else if (failure === "not_prepared" && !["new", "emptied"].includes(await keeper.state())) {
+      // The server may have taken what was sent before the worker stopped.
+      setUpAlready(sentBefore);
     }
     throw error;
   }

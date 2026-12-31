@@ -381,21 +381,26 @@ test("whoever comes second is led to the sign-in screen", async ({ start, newSer
   await other.close();
 });
 
+/** Ends the worker as a browser short of memory does, and waits until the page knows of it. */
+async function stopWorker(page: Page) {
+  await page.workers()[0]?.evaluate(() => self.close());
+  // It holds a lock for as long as it runs, and the page waits for that.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { held = [], pending = [] } = await navigator.locks.query();
+        return [...held, ...pending].filter(({ name }) => name?.includes("keeper")).length;
+      }),
+    )
+    .toBe(0);
+}
+
 test("a worker that stopped is no loss before anything was sent", async ({ start, newServer }) => {
   await goTo(start, newServer, 4);
   const first = await shownCode(start);
-  await start.workers()[0]?.evaluate(() => self.close());
-  // The first step after that finds another worker, or none that was asked before.
+  await stopWorker(start);
   await create(start);
-  await expect
-    .poll(async () => {
-      const again = await said(start).textContent();
-      if (again?.includes("Something went wrong here.")) {
-        await button(start, en.create).click();
-      }
-      return heading(start).textContent();
-    })
-    .toBe("How you sign in");
+  await expectStep(start, 3);
   await expect(said(start)).toContainText("The app had to start again");
   await expect(field(start, en.password)).toHaveValue(lilas.password);
   await button(start, en.next).click();
@@ -403,6 +408,161 @@ test("a worker that stopped is no loss before anything was sent", async ({ start
   expect(await shownCode(start)).not.toBe(first);
   await create(start);
   await expect(heading(start)).toHaveText("Today");
+});
+
+/** The server sets up the household, but its answers are lost. */
+const answersLost: Between = async (_, forward) => {
+  await forward();
+  return null;
+};
+
+for (const [what, goOn] of [
+  [
+    "another password",
+    async (page: Page) => {
+      await button(page, en.back).click();
+      await choose(page, "another long password for Léa");
+      await button(page, en.next).click();
+    },
+  ],
+  ["another try", create],
+] as const) {
+  test(`a household that was sent is not replaced after the worker stopped: ${what}`, async ({
+    start,
+    newServer,
+  }) => {
+    await goTo(start, newServer, 4);
+    const code = await shownCode(start);
+    /** Every recovery code that was on the screen from now on. */
+    await start.evaluate(() => {
+      const shown = new Set<string>();
+      Object.assign(window, { shown });
+      new MutationObserver(() => {
+        const code = document.querySelector("[data-recovery-code]")?.textContent;
+        if (code) {
+          shown.add(code.trim().replace(/\s+/g, "-"));
+        }
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
+    newServer.put(answersLost);
+    await create(start);
+    await expect(said(start)).toContainText("The server does not answer.");
+    await stopWorker(start);
+    newServer.put((_, forward) => forward());
+    await goOn(start);
+
+    await expect(heading(start)).toHaveText("Welcome back");
+    const main = start.getByRole("main");
+    await expect(main).toContainText("This server has a household now.");
+    await expect(main).toContainText("when you last pressed “Create the household”");
+    await expect(main).not.toContainText("stays valid");
+    const shown = await start.evaluate(() => [
+      ...(window as unknown as { shown: Set<string> }).shown,
+    ]);
+    expect(shown.filter((one) => one !== code)).toEqual([]);
+    // What it says is so.
+    await field(start, en.userName).fill(lilas.userName);
+    await field(start, en.password).fill("another long password for Léa");
+    await button(start, "Sign in").click();
+    await expect(main).toContainText("The user name or the password is wrong.");
+    await field(start, en.password).fill(lilas.password);
+    await button(start, "Sign in").click();
+    await expect(heading(start)).toHaveText("Today");
+  });
+}
+
+test("a household that never arrived is made anew after the worker stopped", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 4);
+  const code = await shownCode(start);
+  newServer.put(() => Promise.resolve(null));
+  await create(start);
+  await expect(said(start)).toContainText("The server does not answer.");
+  await stopWorker(start);
+  await button(start, en.back).click();
+  await choose(start, "another long password for Léa");
+  await button(start, en.next).click();
+  // Nobody knows yet whether it arrived, so nothing is made in its place.
+  await expect(said(start)).toContainText("The server does not answer.");
+  await expectStep(start, 3);
+  newServer.put((_, forward) => forward());
+  await button(start, en.next).click();
+  await expectStep(start, 4);
+  expect(await shownCode(start)).not.toBe(code);
+  await expect(start.getByRole("main")).toContainText("The earlier one opens nothing.");
+  await create(start);
+  await expect(heading(start)).toHaveText("Today");
+});
+
+test("of two tabs that set up a server at once, both end in the household", async ({
+  start,
+  newServer,
+  stranger,
+}) => {
+  const other = await stranger.newPage();
+  await other.goto(newServer.url);
+  await goTo(start, newServer, 4);
+  await goTo(other, newServer, 4);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let reached = false;
+  newServer.put(async (asked, forward) => {
+    const answer = await forward();
+    if (setsUp(asked)) {
+      reached = true;
+      await held;
+    }
+    return answer;
+  });
+  await create(start);
+  await expect.poll(() => reached).toBe(true);
+  await create(other);
+  release();
+  for (const page of [start, other]) {
+    await expect(heading(page)).toHaveText("Today");
+    await page.getByRole("navigation").getByRole("link", { name: "Household" }).click();
+    await expect(page.getByRole("main")).toContainText(lilas.householdName);
+    await page.reload();
+    await expect(page.getByRole("main")).toContainText(lilas.householdName);
+  }
+});
+
+test("what was typed is forgotten once the server has a household", async ({
+  start,
+  newServer,
+  browser,
+}) => {
+  await goTo(start, newServer, 4);
+  const other = await newStranger(browser);
+  const first = await other.newPage();
+  await first.goto(newServer.url);
+  await goTo(first, newServer, 4);
+  await create(first);
+  await expect(heading(first)).toHaveText("Today");
+  await other.close();
+  await create(start);
+  await expect(heading(start)).toHaveText("Welcome back");
+
+  // The same page begins again if the server is empty once more. The word that makes it look comes
+  // from another tab otherwise.
+  await newServer.loseData();
+  await start.evaluate(() => new BroadcastChannel("ritournelle").postMessage("signedIn"));
+  await expectStep(start, 1);
+  await expect(field(start, en.code)).toHaveValue("");
+  await field(start, en.code).fill(await newServer.code());
+  await button(start, en.next).click();
+  await expectStep(start, 2);
+  await expect(field(start, en.household)).toHaveValue("");
+  await expect(field(start, en.name)).toHaveValue("");
+  await field(start, en.household).fill(lilas.householdName);
+  await field(start, en.name).fill(lilas.name);
+  await button(start, en.next).click();
+  await expectStep(start, 3);
+  for (const name of [en.userName, en.password, en.again]) {
+    await expect(field(start, name)).toHaveValue("");
+  }
 });
 
 test("a password is judged once typing stops, and again when it is sent", async ({
