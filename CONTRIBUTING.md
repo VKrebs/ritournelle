@@ -91,7 +91,7 @@ This part is for someone who speaks the language. You do not need to program or 
 
 What to expect:
 
-- There are about 150 texts, most of them one sentence, some 1500 words in all.
+- There are about 170 texts, most of them one or two sentences, some 2000 words in all.
 - Other people read your translation before it is accepted. They may ask for changes.
 - Only languages written from left to right can be added for now. The checks refuse a language written from right to left, such as Arabic or Hebrew: the screens cannot show it yet.
 

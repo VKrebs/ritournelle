@@ -43,7 +43,7 @@
   "start.noName": "Enter your name.",
   "start.longName": "Use at most 50 characters.",
   "start.timeZone": "Time zone",
-  "start.fromDevice": "At first, both are as on this device. They say when a day and a week begin for the household.",
+  "start.fromDevice": "At first, both come from this device. They say when a day and a week begin for the household.",
   "start.signInTitle": "How you sign in",
   "start.signInHelp": "You need this name and this password on every new device, and here after you sign out. The server sees the name, but never the password. Four or five words that have nothing to do with each other make a good password: long, and easy to remember.",
   "start.again": "The same password again",
