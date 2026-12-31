@@ -707,3 +707,105 @@ test("another tab that is signed out here does not end the first start", async (
   await start.waitForTimeout(300);
   await expectStep(start, 3);
 });
+
+test("the browser's own Back goes back one step, and leaves from the first", async ({
+  start,
+  newServer,
+}) => {
+  await start.goto(`${newServer.url}/about`);
+  await start.getByRole("link", { name: "Back to the setup" }).click();
+  await goTo(start, newServer, 4);
+  const code = await shownCode(start);
+  // Nothing but the number of the step is in the history, and nothing in the address.
+  expect(await start.evaluate(() => [history.state, location.href])).toEqual([
+    { step: 4 },
+    `${newServer.url}/`,
+  ]);
+  await start.goBack();
+  await expectStep(start, 3);
+  await expect(heading(start)).toBeFocused();
+  await expect(field(start, en.password)).toHaveValue(lilas.password);
+  await start.goBack();
+  await expectStep(start, 2);
+  await expect(field(start, en.household)).toHaveValue(lilas.householdName);
+  // The page's own does the same, and the two agree.
+  await button(start, en.next).click();
+  await expectStep(start, 3);
+  await button(start, en.next).click();
+  await expectStep(start, 4);
+  expect(await shownCode(start)).toBe(code);
+  await button(start, en.back).click();
+  await expectStep(start, 3);
+  await start.goBack();
+  await expectStep(start, 2);
+  await start.goBack();
+  await expectStep(start, 1);
+  await start.goBack();
+  await expect(heading(start)).toHaveText("About");
+});
+
+test("Back leaves the app as it was, once the household is there", async ({ start, newServer }) => {
+  await start.goto(`${newServer.url}/about`);
+  await start.getByRole("link", { name: "Back to the setup" }).click();
+  await goTo(start, newServer, 4);
+  await create(start);
+  await expect(heading(start)).toHaveText("Today");
+  await start.waitForTimeout(300);
+  await start.goBack();
+  await expect(heading(start)).toHaveText("About");
+});
+
+test("Forward and a page that is loaded again lead to no step that was not reached", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 3);
+  await start.goBack();
+  await expectStep(start, 2);
+  await start.goForward();
+  await start.waitForTimeout(300);
+  await expectStep(start, 2);
+  await button(start, en.next).click();
+  await expectStep(start, 3);
+  await start.reload();
+  await expectStep(start, 1);
+  await expect(field(start, en.code)).toHaveValue("");
+  await goTo(start, newServer, 2);
+  await start.goBack();
+  await expectStep(start, 1);
+});
+
+test("Back waits while something is being done", async ({ start, newServer }) => {
+  await goTo(start, newServer, 2);
+  await start.goBack();
+  await expectStep(start, 1);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  newServer.put(async (asked, forward) => {
+    await (asks("POST", "/api/setup")(asked) && held);
+    return forward();
+  });
+  await goTo(start, newServer, 4);
+  await create(start);
+  await expect(said(start)).toHaveText("Creating your household…");
+  await start.goBack();
+  await start.waitForTimeout(300);
+  await expectStep(start, 4);
+  release();
+  await expect(heading(start)).toHaveText("Today");
+});
+
+test("a look at another page changes nothing of the steps", async ({ start, newServer }) => {
+  await goTo(start, newServer, 3);
+  await start.getByRole("link", { name: "About" }).click();
+  await expect(heading(start)).toHaveText("About");
+  await start.goBack();
+  await expectStep(start, 3);
+  await start.getByRole("link", { name: "About" }).click();
+  await start.getByRole("link", { name: "Back to the setup" }).click();
+  await expectStep(start, 3);
+  await button(start, en.back).click();
+  await expectStep(start, 2);
+  await button(start, en.back).click();
+  await expectStep(start, 1);
+});

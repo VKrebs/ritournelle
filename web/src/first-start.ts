@@ -10,6 +10,7 @@ import { type TextName, useFormats } from "./language";
 import { isSame, passwordProblem } from "./passwords";
 import { endsWith } from "./recovery-code";
 import { setUp, setUpByOther } from "./session";
+import { useSteps } from "./steps";
 
 export const stepTitles = [
   "start.codeTitle",
@@ -76,7 +77,6 @@ export function useFirstStart(isNew: boolean) {
   const habits = useFormats();
   /** Whether the person decided to begin anew on a server that had a household. */
   const [anew, setAnew] = useState(false);
-  const [step, setStep] = useState<Step>(1);
   const [answers, setAnswers] = useState(nothing);
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   /** Whether another recovery code was shown before this one. */
@@ -85,12 +85,21 @@ export function useFirstStart(isNew: boolean) {
   const [codeOnly, setCodeOnly] = useState(false);
   const [doing, setDoing] = useState<TextName | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const steps = useSteps({
+    active: isNew,
+    busy: doing !== null,
+    onBack: () => {
+      setProblem(null);
+      setCodeOnly(false);
+    },
+  });
+  const step = steps.step as Step;
+  const setStep: (step: Step) => void = steps.goTo;
   const firstDay = answers.firstDay ?? habits.firstDay;
 
   useEffect(() => {
     if (!isNew) {
       setAnew(false);
-      setStep(1);
       setAnswers(nothing());
       setPrepared(null);
       setRenewed(false);
@@ -237,6 +246,7 @@ export function useFirstStart(isNew: boolean) {
     answers: { ...answers, firstDay },
     recoveryCode: prepared?.recoveryCode ?? "",
     renewed,
+    mark: steps.mark,
     doing,
     problem,
     /** Takes what is typed. What was wrong with it is not said any more. */

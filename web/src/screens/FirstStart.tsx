@@ -15,9 +15,12 @@ const steps = { 1: SetupCode, 2: TheHousehold, 3: SignInChoice, 4: RecoveryCode 
 
 export function FirstStart({ start }: { start: Start }) {
   const text = useText();
-  const { step, problem, doing } = start;
+  const { step, problem, doing, mark } = start;
   const shown = useRef(step);
   const Content = steps[step];
+
+  // So that the browser's own Back comes back to where one is.
+  useEffect(mark, [mark]);
 
   // To the field that is wrong, once the words are under it. Or else a new step starts at its top,
   // and a screen reader says where one is.
