@@ -71,7 +71,7 @@
   "recovery.file": "Recovery code of {name}, for {address}\n\nUser name: {userName}\nCode: {code}\n\nIt is for the day when you forget your password: a later version of the app takes it. Whoever has it could then open your household in your place, so keep this file where nobody else finds it.\n",
   "password.show": "Show password",
   "password.short": "Use at least 16 characters.",
-  "password.common": "Many people use this password.",
+  "password.common": "Many people use this password, or nearly this one.",
   "password.repeated": "This says the same thing again and again.",
   "password.userName": "This is mostly your user name.",
   "password.keys": "This is mostly simple sequences, such as qwerty, abcd or aaaa.",

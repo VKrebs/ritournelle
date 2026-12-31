@@ -71,7 +71,7 @@
   "recovery.file": "Code de secours de {name}, pour {address}\n\nNom d’utilisateur\u00a0: {userName}\nCode\u00a0: {code}\n\nIl servira le jour où vous oublierez votre mot de passe\u00a0: une prochaine version de l’application l’acceptera. Quiconque l’a pourrait alors ouvrir le foyer à votre place\u00a0: gardez ce fichier là où personne d’autre ne le trouve.\n",
   "password.show": "Afficher le mot de passe",
   "password.short": "Il faut au moins 16 caractères.",
-  "password.common": "Beaucoup de gens utilisent ce mot de passe.",
+  "password.common": "Beaucoup de gens utilisent ce mot de passe, ou presque le même.",
   "password.repeated": "C’est toujours la même chose, répétée.",
   "password.userName": "C’est surtout votre nom d’utilisateur.",
   "password.keys": "Ce sont surtout des suites faciles, comme azerty, abcd ou aaaa.",

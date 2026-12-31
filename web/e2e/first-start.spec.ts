@@ -591,7 +591,7 @@ test("a password is judged once typing stops, and again when it is sent", async 
 
   await field(start, en.userName).fill("marguerite");
   for (const [typed, problem] of [
-    ["manchesterunited", "Many people use this password."],
+    ["manchesterunited", "Many people use this password, or nearly this one."],
     ["lilas lilas lilas lilas", "This says the same thing again and again."],
     ["marguerite2026!!", "This is mostly your user name."],
     ["qwertyuiop7890!!", "This is mostly simple sequences, such as qwerty, abcd or aaaa."],
@@ -778,7 +778,7 @@ test("without the list of common passwords nobody goes on, until it is there", a
   await expect(said(start)).toContainText("A part of the app did not load.");
   await start.unroute("**/common-passwords-*.txt");
   await button(start, en.next).click();
-  await expect(start.getByText("Many people use this password.")).toBeVisible();
+  await expect(start.getByText("Many people use this password, or nearly this one.")).toBeVisible();
 });
 
 test("names that cannot be used are told where they were typed", async ({ start, newServer }) => {
