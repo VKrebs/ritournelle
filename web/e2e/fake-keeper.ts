@@ -7,6 +7,9 @@ type SignedIn = Household | { failure: Failure; seconds?: number };
 
 export type Answers = {
   state?: State | { failure: Failure };
+  checkCode?: null | { failure: Failure };
+  prepare?: { recoveryCode: string } | { failure: Failure };
+  setUp?: Household | { failure: Failure };
   open?: Household | { failure: Failure };
   /** A list has one answer for each time, and the last one from then on. */
   signIn?: SignedIn | SignedIn[];

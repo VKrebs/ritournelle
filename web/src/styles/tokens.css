@@ -82,6 +82,8 @@
   --radio: 18px;
   /* The width of the arrow of a list. */
   --arrow: 8px;
+  /* The least that four characters of a recovery code need. */
+  --group: 4rem;
   /* The height of the ribbon at the end of the screens before someone signs in. */
   --ribbon: 130px;
   /* The widest a screen's content gets, and the room at its sides. */
@@ -105,6 +107,14 @@
 
 :root[data-display="dark"] {
   color-scheme: dark;
+}
+
+/* Paper is white, whatever the screen shows. */
+@media print {
+  :root,
+  :root[data-display="dark"] {
+    color-scheme: light;
+  }
 }
 
 /* Phones. */

@@ -3,11 +3,13 @@ import { readdirSync } from "node:fs";
 import { test } from "node:test";
 import {
   deviceRegion,
+  deviceTimeZone,
   type Formats,
   formatsFor,
   type Personal,
   personalChoices,
   regions,
+  timeZones,
 } from "./formats.ts";
 
 // A Monday.
@@ -343,4 +345,26 @@ test("no country writes with a narrow space", () => {
     }
   }
   assert.deepEqual([...found], []);
+});
+
+test("the time zone of the device is among those to choose from, whatever it is called", () => {
+  const before = process.env.TZ;
+  try {
+    for (const zone of ["Europe/Paris", "America/Argentina/Buenos_Aires", "Asia/Calcutta", "UTC"]) {
+      process.env.TZ = zone;
+      const own = deviceTimeZone();
+      assert.match(own, /^[\w/+-]{1,64}$/);
+      const zones = timeZones();
+      assert.ok(zones.includes(own), own);
+      assert.equal(new Set(zones).size, zones.length);
+      assert.deepEqual(zones, zones.toSorted());
+    }
+    assert.ok(timeZones().length > 300);
+  } finally {
+    if (before === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = before;
+    }
+  }
 });

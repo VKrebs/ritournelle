@@ -420,13 +420,14 @@ test("whoever seems signed in is not shown out because the keeper fails", async 
   await expect(problem(page).getByRole("button")).toHaveText(["Try again", "Sign out"]);
 });
 
-test("a server without a household says so", async ({ newServer, stranger }) => {
+test("a server without a household begins with its setup code, at every address", async ({
+  newServer,
+  stranger,
+}) => {
   const page = await openAt(stranger, newServer, "/calendar");
-  await expect(heading(page)).toHaveText("This server is new");
-  await expect(page.getByRole("main")).toContainText(
-    "It has no household yet, so nobody can sign in.",
-  );
-  await expect(page.locator("form")).toHaveCount(0);
+  await expect(heading(page)).toHaveText("Set up this server");
+  await expect(page.getByRole("textbox", { name: "Setup code" })).toBeVisible();
+  await expect(password(page)).toHaveCount(0);
 });
 
 test("Household shows its name, its members and who manages it", async ({ page }) => {

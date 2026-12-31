@@ -54,9 +54,9 @@ function fromElsewhere(page: Page) {
       "placeholder",
       "label",
     ];
-    // No text to translate: the product's name, what people wrote, a date or a time, and a
-    // language's own name.
-    const excepted = "[data-product-name], [data-written], time, [lang]:not(html)";
+    // No text to translate: the product's name, what people wrote, a code or a command, a date or a
+    // time, and a language's own name.
+    const excepted = "[data-product-name], [data-written], [translate=no], time, [lang]:not(html)";
     const found: string[] = [];
     let checked = 0;
     const check = (element: Element, text: string | null) => {
@@ -242,10 +242,35 @@ test.describe("signed out", () => {
     await expectRoom(page);
   });
 
-  test("longer texts have room on a new server", async ({ page }) => {
-    await answerInstead(page, { state: "new" });
+  test("longer texts have room in the steps of the first start", async ({ page }) => {
+    test.setTimeout(60_000);
+    const recoveryCode = "WWWW-MMMM-WWWW-MMMM-WWWW-MMMM-WWWW";
+    await answerInstead(page, { state: "new", checkCode: null, prepare: { recoveryCode } });
     await open(page, "/");
-    await expectRoom(page);
+    const field = (at: number) => page.locator("form input").nth(at);
+    const send = () => page.locator("form [type=submit]").click();
+    /** The step as it is, and then with something wrong. */
+    const check = async () => {
+      await expectRoom(page);
+      await send();
+      await expect(page.locator("[aria-invalid]")).toHaveCount(1);
+      await expectRoom(page);
+    };
+    await check();
+    await field(0).fill("0000-0000-0000-0000");
+    await send();
+    await expect(field(1)).toBeVisible();
+    await check();
+    await field(0).fill("Rue des Lilas");
+    await field(1).fill("Léa");
+    await send();
+    await expect(page.locator("[autocomplete=new-password]")).toBeVisible();
+    await check();
+    await field(0).fill("léa");
+    await field(1).fill("a good password for Léa");
+    await send();
+    await expect(page.locator("[data-recovery-code]")).toBeVisible();
+    await check();
   });
 });
 

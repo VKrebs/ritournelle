@@ -119,6 +119,10 @@ let ownWord = false;
 /** Someone signed in or out, in this tab or another. */
 function follow(): void {
   if (!keeper.seemsSignedIn()) {
+    if (session.at === "new") {
+      // It is about the keys of an earlier household, which the first start clears away.
+      return;
+    }
     // At once, so that nothing of the household stays on the screen. The keeper is not asked: of a
     // storage that it cannot read, it says that someone may be signed in.
     showSignedOut(null);
@@ -171,6 +175,35 @@ export async function signIn(
     if (failureOf(error) === "not_deleted") {
       // The keys of whoever was here before.
       showSignedOut("not_deleted");
+    }
+    throw error;
+  }
+}
+
+/** Someone else set up this server first, or this person did in another tab. */
+export const setUpByOther = (): void => showSignedOut("already_set_up");
+
+/** Sets up the server with what was prepared, or is rejected as `keeper.setUp` is. */
+export async function setUp(): Promise<void> {
+  ownWord = true;
+  try {
+    const household = await keeper.setUp();
+    leaving = false;
+    show({ at: "signedIn", household, opening: false, failure: null });
+  } catch (error) {
+    ownWord = false;
+    const failure = failureOf(error);
+    if (failure === "not_deleted") {
+      // The keys of whoever was here before.
+      showSignedOut(failure);
+    } else if (keeper.seemsSignedIn()) {
+      // The household is there, and its keys are kept. Only opening it failed.
+      return look();
+    } else if (failure === "already_set_up") {
+      setUpByOther();
+    } else if (failure === "not_prepared" && (await keeper.state()) !== "new") {
+      // The server took what was sent before the worker stopped.
+      setUpByOther();
     }
     throw error;
   }

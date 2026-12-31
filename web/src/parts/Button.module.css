@@ -17,9 +17,12 @@
   }
 }
 
-/* Words alone. */
+/* Words alone, underlined as a link is. */
 .plain {
   composes: button;
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: var(--space-1);
 }
 
 .outline {

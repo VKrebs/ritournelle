@@ -1,0 +1,54 @@
+// The first start of a server: four steps, one screen each. What they do is in `first-start.ts`.
+import { useEffect, useRef } from "react";
+import type { FirstStart as Start } from "../first-start";
+import { stepTitles } from "../first-start";
+import { useText } from "../language";
+import { Button } from "../parts/Button";
+import { focusHeading, Page } from "../parts/Page";
+import styles from "./FirstStart.module.css";
+import { RecoveryCode } from "./first-start/RecoveryCode";
+import { SetupCode } from "./first-start/SetupCode";
+import { SignInChoice } from "./first-start/SignInChoice";
+import { TheHousehold } from "./first-start/TheHousehold";
+
+const steps = { 1: SetupCode, 2: TheHousehold, 3: SignInChoice, 4: RecoveryCode } as const;
+
+export function FirstStart({ start }: { start: Start }) {
+  const text = useText();
+  const { step, problem, doing } = start;
+  const shown = useRef(step);
+  const Content = steps[step];
+
+  // To the field that is wrong, once the words are under it. Or else a new step starts at its top,
+  // and a screen reader says where one is.
+  useEffect(() => {
+    const isNew = shown.current !== step;
+    shown.current = step;
+    if (problem !== null && problem.under !== "button") {
+      document.querySelector<HTMLElement>("main form [aria-invalid]")?.focus();
+    } else if (isNew) {
+      window.scrollTo(0, 0);
+      focusHeading();
+    }
+  }, [step, problem]);
+
+  return (
+    <Page
+      title={stepTitles[step - 1] as (typeof stepTitles)[number]}
+      above={
+        <div className={styles.above}>
+          <p>{text("start.step", { step, steps: stepTitles.length })}</p>
+          {step > 1 && (
+            <Button busy={doing !== null} onClick={start.back}>
+              {text("start.back")}
+            </Button>
+          )}
+        </div>
+      }
+    >
+      <div className={styles.column}>
+        <Content start={start} />
+      </div>
+    </Page>
+  );
+}

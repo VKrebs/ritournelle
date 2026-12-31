@@ -12,6 +12,15 @@
   max-width: var(--field);
 }
 
+.wide {
+  position: relative;
+  width: 100%;
+}
+
+.strong {
+  font-weight: var(--weight-strong);
+}
+
 /* Little room at the sides, so that a long choice is read whole on the narrowest phone. */
 .field {
   appearance: none;

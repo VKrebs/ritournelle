@@ -1,0 +1,12 @@
+/* Something to copy into a terminal. */
+.command {
+  padding: var(--space-2) var(--space-3);
+  border: var(--stroke) solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--tint);
+}
+
+.word {
+  display: inline-block;
+  white-space: pre;
+}

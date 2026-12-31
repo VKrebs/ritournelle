@@ -45,3 +45,8 @@
   min-height: var(--line-room);
   color: var(--late);
 }
+
+.hint {
+  min-height: var(--line-room);
+  color: var(--ink-soft);
+}

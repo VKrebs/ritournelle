@@ -2,7 +2,12 @@ import type { ReactNode } from "react";
 import { type TextName, useText } from "../language";
 import styles from "./Page.module.css";
 
-type Props = { title: TextName; children: ReactNode };
+type Props = {
+  title: TextName;
+  /** What stands over the heading, such as the way back. */
+  above?: ReactNode;
+  children: ReactNode;
+};
 
 /** Puts the focus on the heading of the screen, so that a screen reader says where one is. */
 export function focusHeading(options?: FocusOptions): void {
@@ -10,10 +15,11 @@ export function focusHeading(options?: FocusOptions): void {
 }
 
 /** A screen: its heading, then its content. */
-export function Page({ title, children }: Props) {
+export function Page({ title, above, children }: Props) {
   const text = useText();
   return (
     <main className={styles.page}>
+      {above}
       {/* It takes the focus after a move to this screen, and after a notice is closed. */}
       <h1 className={styles.title} tabIndex={-1}>
         {text(title)}

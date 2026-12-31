@@ -1,0 +1,40 @@
+/* Four groups in a row, so that it is copied by hand without losing the place. Fewer with large text. */
+.code {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(max(var(--group), 22%), 1fr));
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-4);
+  border: var(--stroke) solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--tint);
+  font-size: var(--size-3);
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.strong {
+  font-weight: var(--weight-strong);
+}
+
+.ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.paper {
+  display: none;
+}
+
+/* On paper there is nothing to press. */
+@media print {
+  .paper {
+    display: block;
+  }
+
+  .ways,
+  .confirm {
+    display: none;
+  }
+}

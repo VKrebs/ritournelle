@@ -13,6 +13,12 @@ export type FieldProps = {
   errorIn?: string | null;
   /** The `id` of the line under this one, for another field to name in its `errorIn`. */
   errorId?: string;
+  /** Something to know about what is in it, which is not wrong. It takes the place of an error. */
+  hint?: Text | null;
+  /** Whether a screen reader says it by itself, as it appears while someone is in the field. */
+  live?: boolean;
+  /** For the name of a person or a household, which begins with a capital. */
+  capitals?: boolean;
   /** It cannot be changed for now, as what is in it is being used. */
   readOnly?: boolean;
   ref?: Ref<HTMLInputElement>;
@@ -32,11 +38,12 @@ type Props = FieldProps & {
  * or gives them a capital, and no spelling service gets them.
  */
 export function Field(props: Props) {
-  const { label, value, error = null, errorIn = null, onKey } = props;
+  const { label, value, error = null, errorIn = null, hint = null, onKey } = props;
   const id = useId();
   const ownErrorId = useId();
   const errorId = props.errorId ?? ownErrorId;
   const describedBy = error === null ? errorIn : errorId;
+  const described = describedBy ?? (hint === null ? undefined : errorId);
   return (
     <div className={styles.field}>
       <div className={styles.top}>
@@ -53,7 +60,7 @@ export function Field(props: Props) {
           type={props.type ?? "text"}
           name={props.autoComplete}
           autoComplete={props.autoComplete}
-          autoCapitalize="none"
+          autoCapitalize={props.capitals ? "words" : "none"}
           autoCorrect="off"
           spellCheck={false}
           readOnly={props.readOnly}
@@ -62,13 +69,17 @@ export function Field(props: Props) {
           onKeyDown={(event) => onKey?.(event.nativeEvent)}
           onKeyUp={(event) => onKey?.(event.nativeEvent)}
           aria-invalid={describedBy === null ? undefined : true}
-          aria-describedby={describedBy ?? undefined}
+          aria-describedby={described}
         />
         {props.children}
       </div>
-      {/* Not said by itself: the field gets the focus, and a screen reader says this with it. */}
-      <p id={errorId} className={styles.error}>
-        {error}
+      {/* Mostly not said by itself: the field gets the focus, and a screen reader says this too. */}
+      <p
+        id={errorId}
+        className={error === null ? styles.hint : styles.error}
+        role={props.live ? "status" : undefined}
+      >
+        {error ?? hint}
       </p>
     </div>
   );

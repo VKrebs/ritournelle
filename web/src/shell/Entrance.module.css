@@ -60,3 +60,11 @@
   column-gap: var(--space-5);
   padding-block-end: var(--space-5);
 }
+
+/* On paper, the name and what the screen itself says. */
+@media print {
+  .choices,
+  .pages {
+    display: none;
+  }
+}

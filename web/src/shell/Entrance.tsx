@@ -1,3 +1,4 @@
+import { type FirstStart as Start, stepTitles, useFirstStart } from "../first-start";
 import { languages, useFormats, useLanguage, useText } from "../language";
 import { languagesByName } from "../names";
 import { Link } from "../parts/Link";
@@ -6,8 +7,8 @@ import { StandaloneLink } from "../parts/StandaloneLink";
 import { Waiting } from "../parts/Waiting";
 import { productName } from "../product";
 import { screens } from "../screens";
+import { FirstStart } from "../screens/FirstStart";
 import { KeysLeft } from "../screens/KeysLeft";
-import { NewServer } from "../screens/NewServer";
 import { NotReached } from "../screens/NotReached";
 import { SignIn } from "../screens/SignIn";
 import type { Session } from "../session";
@@ -24,6 +25,8 @@ type Before = Exclude<Session, { at: "signedIn" }>;
  * address, but for the pages that need no account.
  */
 export function Entrance({ address, session }: { address: string; session: Before }) {
+  // Here, so that it outlasts a look at one of the open pages.
+  const start = useFirstStart(session.at === "new");
   const page = screens.find((screen) => screen.open && screen.path === address);
   return (
     <div className={styles.entrance}>
@@ -39,7 +42,11 @@ export function Entrance({ address, session }: { address: string; session: Befor
           <DisplaySwitch />
         </span>
       </header>
-      {page === undefined ? <WayIn session={session} /> : <OpenPage {...page} />}
+      {page === undefined ? (
+        <WayIn session={session} start={start} />
+      ) : (
+        <OpenPage {...page} isNew={session.at === "new"} />
+      )}
       <Ribbon />
     </div>
   );
@@ -65,14 +72,16 @@ function LanguageChoice() {
   );
 }
 
-function OpenPage({ title, Screen }: Pick<(typeof screens)[number], "title" | "Screen">) {
+type Open = Pick<(typeof screens)[number], "title" | "Screen"> & { isNew: boolean };
+
+function OpenPage({ title, Screen, isNew }: Open) {
   const text = useText();
   useTabTitle(text(title));
   return (
     <>
       <Notices />
       <p className={styles.back}>
-        <StandaloneLink to="/">{text("signIn.back")}</StandaloneLink>
+        <StandaloneLink to="/">{text(isNew ? "start.backTo" : "signIn.back")}</StandaloneLink>
       </p>
       <Screen />
     </>
@@ -82,17 +91,20 @@ function OpenPage({ title, Screen }: Pick<(typeof screens)[number], "title" | "S
 const tabTitles = {
   asking: null,
   unknown: "server.notReached",
-  new: "server.new",
   signedOut: "signIn.action",
 } as const;
 
-function WayIn({ session }: { session: Before }) {
+function WayIn({ session, start }: { session: Before; start: Start }) {
   const text = useText();
   // Without HTTPS nobody can sign in, whatever the server says: so nothing is awaited.
   const shown = window.isSecureContext ? session : { at: "signedOut" as const, why: null };
   const keysLeft = shown.at === "signedOut" && shown.why === "not_deleted";
-  const title = keysLeft ? "signOut.keysLeft" : tabTitles[shown.at];
-  useTabTitle(title && text(title));
+  const title = keysLeft
+    ? "signOut.keysLeft"
+    : shown.at === "new"
+      ? stepTitles[start.step - 1]
+      : tabTitles[shown.at];
+  useTabTitle(title ? text(title) : null);
   return (
     <>
       <Notices onWayIn />
@@ -102,7 +114,7 @@ function WayIn({ session }: { session: Before }) {
         </main>
       )}
       {shown.at === "unknown" && <NotReached failure={shown.failure} trying={shown.again} />}
-      {shown.at === "new" && <NewServer />}
+      {shown.at === "new" && <FirstStart start={start} />}
       {shown.at === "signedOut" && (keysLeft ? <KeysLeft /> : <SignIn why={shown.why} />)}
       {/* The pages about the app itself, which everyone may read before they sign in. */}
       <div className={styles.pages}>

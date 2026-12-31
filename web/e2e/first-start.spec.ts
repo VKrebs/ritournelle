@@ -1,0 +1,658 @@
+// The first start of a server, from its setup code to the household, against the real program.
+import { readFile } from "node:fs/promises";
+import AxeBuilder from "@axe-core/playwright";
+import { type BrowserContext, expect, type Page } from "@playwright/test";
+import {
+  type Asked,
+  type Between,
+  test as base,
+  lilas,
+  newStranger,
+  type Server,
+} from "./households.ts";
+
+const phone = { width: 390, height: 844 };
+const computer = { width: 1280, height: 800 };
+
+const words = {
+  en: {
+    steps: ["Step 1 of 4", "Step 2 of 4", "Step 3 of 4", "Step 4 of 4"],
+    titles: ["Set up this server", "Your household", "How you sign in", "Your recovery code"],
+    code: "Setup code",
+    household: "Name of the household",
+    name: "Your name",
+    zone: "Time zone",
+    firstDay: "First day of the week",
+    monday: "Monday",
+    userName: "User name",
+    password: "Password",
+    lastFour: "The last 4 characters of the code",
+    next: "Continue",
+    back: "Back",
+    create: "Create the household",
+    today: "Today",
+  },
+  fr: {
+    steps: ["Étape 1 sur 4", "Étape 2 sur 4", "Étape 3 sur 4", "Étape 4 sur 4"],
+    titles: ["Installer ce serveur", "Votre foyer", "Votre connexion", "Votre code de secours"],
+    code: "Code d’installation",
+    household: "Nom du foyer",
+    name: "Votre nom",
+    zone: "Fuseau horaire",
+    firstDay: "Premier jour de la semaine",
+    monday: "Lundi",
+    userName: "Nom d’utilisateur",
+    password: "Mot de passe",
+    lastFour: "Les 4 derniers caractères du code",
+    next: "Continuer",
+    back: "Retour",
+    create: "Créer le foyer",
+    today: "Aujourd’hui",
+  },
+} as const;
+type Words = (typeof words)["en" | "fr"];
+const { en } = words;
+
+const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+/** What is said under the button. */
+const said = (page: Page) => page.locator("form").getByRole("status").last();
+const shownCode = async (page: Page) =>
+  ((await page.locator("[data-recovery-code]").textContent()) ?? "").trim().replace(/\s+/g, "-");
+
+const asks = (method: string, path: string) => (asked: Asked) =>
+  asked.method === method && asked.path === path;
+const setsUp = asks("POST", "/api/setup");
+
+async function expectStep(page: Page, step: 1 | 2 | 3 | 4, said: Words = en) {
+  await expect(heading(page)).toHaveText(said.titles[step - 1] as string);
+  await expect(page.getByRole("main")).toContainText(said.steps[step - 1] as string);
+}
+
+/** Goes through the steps up to this one, as someone does who makes no mistake. */
+async function goTo(page: Page, server: Server, step: 2 | 3 | 4, said: Words = en) {
+  await field(page, said.code).fill(await server.code());
+  await button(page, said.next).click();
+  await expectStep(page, 2, said);
+  if (step === 2) {
+    return;
+  }
+  await field(page, said.household).fill(lilas.householdName);
+  await field(page, said.name).fill(lilas.name);
+  await button(page, said.next).click();
+  await expectStep(page, 3, said);
+  if (step === 3) {
+    return;
+  }
+  await field(page, said.userName).fill(lilas.userName);
+  await field(page, said.password).fill(lilas.password);
+  await button(page, said.next).click();
+  await expectStep(page, 4, said);
+}
+
+async function create(page: Page, said: Words = en) {
+  await field(page, said.lastFour).fill((await shownCode(page)).slice(-4));
+  await button(page, said.create).click();
+}
+
+/** Whether the server has a household. */
+async function state(server: Server): Promise<string> {
+  const answer = await fetch(`${server.url}/api/session`);
+  return ((await answer.json()) as { state: string }).state;
+}
+
+/** The new server, open in a browser that was never there. */
+const test = base.extend<{ start: Page }>({
+  start: async ({ newServer, stranger }, use) => {
+    const page = await stranger.newPage();
+    await page.goto(newServer.url);
+    await expectStep(page, 1);
+    await use(page);
+  },
+});
+
+/** Opens a new server in a browser with these habits. */
+async function openWith(
+  browser: Parameters<typeof newStranger>[0],
+  server: Server,
+  options: Parameters<typeof browser.newContext>[0],
+): Promise<[BrowserContext, Page]> {
+  const context = await browser.newContext({
+    storageState: { cookies: [], origins: [] },
+    ...options,
+  });
+  const page = await context.newPage();
+  await page.goto(server.url);
+  return [context, page];
+}
+
+for (const [locale, viewport, said, zone, day] of [
+  ["en-GB", phone, words.en, "Europe/London", "Monday"],
+  ["fr-FR", computer, words.fr, "Europe/Paris", "Lundi"],
+] as const) {
+  test(`a whole first start, ${locale}, ${viewport.width} px`, async ({ browser, newServer }) => {
+    const [context, page] = await openWith(browser, newServer, {
+      locale,
+      viewport,
+      timezoneId: zone,
+    });
+    await expectStep(page, 1, said);
+    await expect(page).toHaveTitle(`${said.titles[0]} – Ritournelle`);
+    await expect(page.getByRole("main")).toContainText(
+      "docker compose logs --no-log-prefix ritournelle ",
+    );
+    // As it can be typed: in small letters, with spaces.
+    await field(page, said.code).fill(
+      ` ${(await newServer.code()).toLowerCase().replaceAll("-", " ")}`,
+    );
+    await button(page, said.next).click();
+
+    await expectStep(page, 2, said);
+    await expect(heading(page)).toBeFocused();
+    await expect(page).toHaveTitle(`${said.titles[1]} – Ritournelle`);
+    // Taken from the device.
+    await expect(field(page, said.zone)).toHaveValue(zone);
+    await expect(field(page, said.firstDay).locator("option:checked")).toHaveText(day);
+    await field(page, said.zone).selectOption("Europe/Rome");
+    await field(page, said.household).fill(" Rue  des Lilas ");
+    await field(page, said.name).fill("Léa ");
+    await button(page, said.next).click();
+
+    await expectStep(page, 3, said);
+    await field(page, said.userName).fill("Léa ");
+    await field(page, said.password).fill(lilas.password);
+    await button(page, said.next).click();
+
+    await expectStep(page, 4, said);
+    expect(await shownCode(page)).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){6}$/);
+    expect(await state(newServer)).toBe("new");
+    await create(page, said);
+
+    await expect(heading(page)).toHaveText(said.today);
+    await expect(heading(page)).toBeFocused();
+    await page.goto(`${newServer.url}/household`);
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { level: 2 }).first()).toHaveText("Rue des Lilas");
+    await expect(main.getByRole("listitem")).toContainText(["Léa"]);
+    expect(newServer.asked.filter(setsUp)).toHaveLength(1);
+    await context.close();
+
+    // The password alone opens it elsewhere.
+    const [elsewhere, other] = await openWith(browser, newServer, { locale: "en-US" });
+    await field(other, "User name").fill("léa");
+    await field(other, "Password").fill(lilas.password);
+    await button(other, "Sign in").click();
+    await expect(heading(other)).toHaveText("Today");
+    await elsewhere.close();
+  });
+}
+
+test("a wrong setup code is told, and nothing else is asked for", async ({ start, newServer }) => {
+  await button(start, en.next).click();
+  await expect(field(start, en.code)).toBeFocused();
+  await expect(start.getByText("Enter the setup code.")).toBeVisible();
+  for (const wrong of ["0000-0000-0000-0000", "no code", "x".repeat(300)]) {
+    await field(start, en.code).fill(wrong);
+    await start.keyboard.press("Enter");
+    await expect(start.getByText("This is not the last code in the log.")).toBeVisible();
+    await expect(field(start, en.code)).toBeFocused();
+    await expect(field(start, en.code)).toHaveAttribute("aria-invalid", "true");
+    await expectStep(start, 1);
+  }
+  await field(start, en.code).fill(await newServer.code());
+  await start.keyboard.press("Enter");
+  await expectStep(start, 2);
+});
+
+test("the way back keeps what was typed, and the recovery code if nothing changed", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 4);
+  const first = await shownCode(start);
+  await button(start, en.back).click();
+  await expectStep(start, 3);
+  await expect(heading(start)).toBeFocused();
+  await expect(field(start, en.userName)).toHaveValue(lilas.userName);
+  await expect(field(start, en.password)).toHaveValue(lilas.password);
+  await button(start, en.back).click();
+  await expect(field(start, en.household)).toHaveValue(lilas.householdName);
+  await expect(field(start, en.name)).toHaveValue(lilas.name);
+  // Someone may read these two pages before they give any name.
+  await start.getByRole("link", { name: "What this server knows" }).click();
+  await start.getByRole("link", { name: "Back to the setup" }).click();
+  await expectStep(start, 2);
+  await expect(field(start, en.household)).toHaveValue(lilas.householdName);
+  await button(start, en.next).click();
+  await button(start, en.next).click();
+  await expectStep(start, 4);
+  // What was written down still holds.
+  expect(await shownCode(start)).toBe(first);
+  const changed = start.getByText("This is a new code, as something was changed.");
+  await expect(changed).toHaveCount(0);
+
+  await button(start, en.back).click();
+  await field(start, en.password).fill("another long password for Léa");
+  await button(start, en.next).click();
+  await expectStep(start, 4);
+  await expect(changed).toBeVisible();
+  expect(await shownCode(start)).not.toBe(first);
+  await create(start);
+  await expect(heading(start)).toHaveText("Today");
+});
+
+test("closing the page before the end leaves nothing behind", async ({
+  start,
+  stranger,
+  newServer,
+}) => {
+  await goTo(start, newServer, 4);
+  await field(start, en.lastFour).fill((await shownCode(start)).slice(-4));
+  await start.close();
+  expect(await state(newServer)).toBe("new");
+  expect(newServer.asked.filter(setsUp)).toEqual([]);
+  const next = await stranger.newPage();
+  await next.goto(newServer.url);
+  await expectStep(next, 1);
+  await expect(field(next, en.code)).toHaveValue("");
+  expect(await next.evaluate(() => ({ ...localStorage, ...sessionStorage }))).toEqual({});
+});
+
+test("the last characters are asked for, so that the code is on paper", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 4);
+  await button(start, en.create).click();
+  await expect(start.getByText("Type the last 4 characters.")).toBeVisible();
+  await expect(field(start, en.lastFour)).toBeFocused();
+  const code = await shownCode(start);
+  await field(start, en.lastFour).fill(
+    code.slice(0, 4) === code.slice(-4) ? "0000" : code.slice(0, 4),
+  );
+  await start.keyboard.press("Enter");
+  await expect(start.getByText("These are not the last 4 characters.")).toBeVisible();
+  await expect(field(start, en.lastFour)).toBeFocused();
+  expect(newServer.asked.filter(setsUp)).toEqual([]);
+  await field(start, en.lastFour).fill(code.slice(-4).toLowerCase());
+  await start.keyboard.press("Enter");
+  await expect(heading(start)).toHaveText("Today");
+});
+
+test("an answer that is lost on the way is asked for again, and lets the person in", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 4);
+  const code = await shownCode(start);
+  const lost: Between = async (asked, forward) => {
+    const answer = await forward();
+    return setsUp(asked) ? null : answer;
+  };
+  newServer.put(lost);
+  await create(start);
+  await expect(said(start)).toContainText("The server does not answer.");
+  await expect(button(start, en.create)).toBeFocused();
+  expect(await state(newServer)).toBe("signed_out");
+
+  // Nothing else can be sent in its place, and what was sent is shown again.
+  await button(start, en.back).click();
+  await field(start, en.password).fill("another long password for Léa");
+  await button(start, en.next).click();
+  await expectStep(start, 4);
+  await expect(said(start)).toContainText("The server may have your household already.");
+  expect(await shownCode(start)).toBe(code);
+  await button(start, en.back).click();
+  await expect(field(start, en.password)).toHaveValue(lilas.password);
+  await button(start, en.next).click();
+
+  newServer.put((_, forward) => forward());
+  await create(start);
+  await expect(heading(start)).toHaveText("Today");
+});
+
+test("a household that was created but does not open yet lets the person in all the same", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 4);
+  newServer.put((asked, forward) =>
+    asks("GET", "/api/household")(asked) ? Promise.resolve(null) : forward(),
+  );
+  await create(start);
+  await expect(heading(start)).toHaveText("Today");
+  await expect(start.getByText("Your household could not be opened.")).toBeVisible();
+  newServer.put((_, forward) => forward());
+  await button(start, "Try again").click();
+  await expect(start.getByText("Your household could not be opened.")).toHaveCount(0);
+});
+
+test("a server that started again asks for its new code, and the recovery code stays", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 4);
+  const code = await shownCode(start);
+  await newServer.restart();
+  await create(start);
+  await expectStep(start, 1);
+  await expect(field(start, en.code)).toBeFocused();
+  await expect(start.getByText("This is not the last code in the log.")).toBeVisible();
+  await field(start, en.code).fill(await newServer.code());
+  await button(start, en.next).click();
+  // Straight to where it went wrong.
+  await expectStep(start, 4);
+  expect(await shownCode(start)).toBe(code);
+  await create(start);
+  await expect(heading(start)).toHaveText("Today");
+});
+
+test("whoever comes second is led to the sign-in screen", async ({ start, newServer, browser }) => {
+  const other = await newStranger(browser);
+  const second = await other.newPage();
+  await second.goto(newServer.url);
+  await goTo(second, newServer, 4);
+  const third = await other.newPage();
+  await third.goto(newServer.url);
+  await expectStep(third, 1);
+  const code = await newServer.code();
+
+  await goTo(start, newServer, 4);
+  await create(start);
+  await expect(heading(start)).toHaveText("Today");
+
+  await create(second);
+  await field(third, en.code).fill(code);
+  await button(third, en.next).click();
+  for (const page of [second, third]) {
+    await expect(heading(page)).toHaveText("Welcome back");
+    await expect(page.getByRole("main")).toContainText("This server is set up already.");
+    await expect(field(page, en.password)).toHaveValue("");
+  }
+  await other.close();
+});
+
+test("a worker that stopped is no loss before anything was sent", async ({ start, newServer }) => {
+  await goTo(start, newServer, 4);
+  const first = await shownCode(start);
+  await start.workers()[0]?.evaluate(() => self.close());
+  // The first step after that finds another worker, or none that was asked before.
+  await create(start);
+  await expect
+    .poll(async () => {
+      const again = await said(start).textContent();
+      if (again?.includes("Something went wrong here.")) {
+        await button(start, en.create).click();
+      }
+      return heading(start).textContent();
+    })
+    .toBe("How you sign in");
+  await expect(said(start)).toContainText("The app had to start again");
+  await expect(field(start, en.password)).toHaveValue(lilas.password);
+  await button(start, en.next).click();
+  await expectStep(start, 4);
+  expect(await shownCode(start)).not.toBe(first);
+  await create(start);
+  await expect(heading(start)).toHaveText("Today");
+});
+
+test("a password is judged once typing stops, and again when it is sent", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 3);
+  await start.clock.install();
+  const password = field(start, en.password);
+  const short = start.getByText("Use at least 16 characters.");
+  await password.pressSequentially("sesame");
+  await start.clock.runFor(500);
+  await expect(short).toHaveCount(0);
+  await password.pressSequentially("s");
+  await start.clock.runFor(700);
+  await expect(short).toHaveCount(0);
+  await start.clock.runFor(500);
+  await expect(short).toBeVisible();
+  await expect(password).toHaveAttribute("aria-invalid", "true");
+  // Said by a screen reader, as the focus is in the field already.
+  expect(await short.evaluate((it) => it.closest("[role=status]") !== null)).toBe(true);
+  // Gone as soon as it is right.
+  await password.pressSequentially(" ouvre-toi vite");
+  await expect(short).toHaveCount(0);
+  await expect(password).not.toHaveAttribute("aria-invalid");
+
+  await field(start, en.userName).fill("marguerite");
+  for (const [typed, problem] of [
+    ["manchesterunited", "Many people use this password."],
+    ["lilas lilas lilas lilas", "This says the same thing again and again."],
+    ["marguerite2026!!", "This is mostly your user name."],
+    ["qwertyuiop7890!!", "This is mostly keys that lie side by side."],
+  ] as const) {
+    await password.fill(typed);
+    await start.keyboard.press("Enter");
+    await expect(start.getByText(problem)).toBeVisible();
+    await expect(password).toBeFocused();
+    await expect(password).toHaveValue(typed);
+  }
+  await expectStep(start, 3);
+  await password.fill("a good password for me ");
+  await start.clock.runFor(1500);
+  // Kept as it is, and said: it could have been pasted along.
+  await expect(start.getByText("It begins or ends with a space, which counts.")).toBeVisible();
+  await expect(password).not.toHaveAttribute("aria-invalid");
+});
+
+test("without the list of common passwords nobody goes on, until it is there", async ({
+  start,
+  newServer,
+}) => {
+  await start.route("**/common-passwords-*.txt", (route) => route.abort());
+  await goTo(start, newServer, 3);
+  await field(start, en.userName).fill("marguerite");
+  await field(start, en.password).fill("manchesterunited");
+  await button(start, en.next).click();
+  await expect(said(start)).toContainText("A part of the app did not load.");
+  await start.unroute("**/common-passwords-*.txt");
+  await button(start, en.next).click();
+  await expect(start.getByText("Many people use this password.")).toBeVisible();
+});
+
+test("names that cannot be used are told where they were typed", async ({ start, newServer }) => {
+  await goTo(start, newServer, 2);
+  await button(start, en.next).click();
+  await expect(field(start, en.household)).toBeFocused();
+  await expect(start.getByText("Enter a name for the household.")).toBeVisible();
+  await field(start, en.household).fill("Rue des Lilas");
+  await start.keyboard.press("Enter");
+  await expect(field(start, en.name)).toBeFocused();
+  await expect(start.getByText("Enter your name.")).toBeVisible();
+  // Only the shared rules know that a name is too long, once they make the household.
+  await field(start, en.name).fill("a".repeat(51));
+  await start.keyboard.press("Enter");
+  await field(start, en.userName).fill("l@éa");
+  await field(start, en.password).fill(lilas.password);
+  await start.keyboard.press("Enter");
+  await expect(field(start, en.userName)).toBeFocused();
+  await expect(start.getByText("Use only letters, digits and . _ or -.")).toBeVisible();
+  await field(start, en.userName).fill("léa");
+  await start.keyboard.press("Enter");
+  await expectStep(start, 2);
+  await expect(field(start, en.name)).toBeFocused();
+  await expect(start.getByText("This name cannot be used.")).toBeVisible();
+});
+
+test("a password manager and a phone's keyboard know the fields", async ({ start, newServer }) => {
+  await expect(field(start, en.code)).toHaveAttribute("autocomplete", "off");
+  await goTo(start, newServer, 2);
+  await expect(field(start, en.name)).toHaveAttribute("autocapitalize", "words");
+  await field(start, en.household).fill(lilas.householdName);
+  await field(start, en.name).fill(lilas.name);
+  await button(start, en.next).click();
+  await expect(field(start, en.userName)).toHaveAttribute("autocomplete", "username");
+  await expect(field(start, en.password)).toHaveAttribute("autocomplete", "new-password");
+  await expect(field(start, en.password)).toHaveAttribute("type", "password");
+  // Both in one form, which is how a manager tells that they belong together.
+  await expect(start.locator("form input")).toHaveCount(2);
+  await expect(start.locator("form")).toHaveAttribute("method", "post");
+});
+
+test("the recovery code can be copied, saved and printed", async ({
+  start,
+  newServer,
+  stranger,
+}) => {
+  await stranger.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: newServer.url,
+  });
+  await start.evaluate(() => {
+    window.print = () => {
+      document.documentElement.dataset.printed = "";
+    };
+  });
+  await goTo(start, newServer, 4);
+  const code = await shownCode(start);
+  await button(start, "Copy").click();
+  await expect(start.getByText("Copied.")).toBeVisible();
+  expect(await start.evaluate(() => navigator.clipboard.readText())).toBe(code);
+
+  const [file] = await Promise.all([
+    start.waitForEvent("download"),
+    button(start, "Save as a file").click(),
+  ]);
+  expect(file.suggestedFilename()).toBe("ritournelle-recovery-code.txt");
+  const saved = await readFile(await file.path(), "utf8");
+  expect(saved).toContain(code);
+  expect(saved).toContain(newServer.url);
+  expect(saved).toContain(lilas.userName);
+  expect(saved).not.toContain(lilas.password);
+
+  await button(start, "Print").click();
+  await expect(start.locator("html")).toHaveAttribute("data-printed", "");
+  // On paper: the code and what it is for, dark on white, and nothing to press.
+  await start.emulateMedia({ media: "print", colorScheme: "dark" });
+  await expect(start.locator("[data-recovery-code]")).toBeVisible();
+  await expect(start.getByRole("button")).toHaveCount(0);
+  await expect(start.getByRole("link")).toHaveText(["Ritournelle"]);
+  await expect(start.getByText(`For ${newServer.url}, user name ${lilas.userName}.`)).toBeVisible();
+  await expect(start.locator("form")).toBeHidden();
+  await expect(start.locator("body")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+
+  // Without the right to use the clipboard, it says so.
+  await start.emulateMedia({ media: "screen" });
+  await start.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new DOMException("No."));
+  });
+  await button(start, "Copy").click();
+  await expect(start.getByText("The browser did not copy it.")).toBeVisible();
+});
+
+test("the whole first start works with the keyboard alone", async ({ start, newServer }) => {
+  /** Goes on with Tab until this has the focus. */
+  const tabTo = async (name: string) => {
+    for (let step = 0; step < 14; step += 1) {
+      await start.keyboard.press("Tab");
+      const label = await start.evaluate(() => {
+        const on = document.activeElement as HTMLInputElement;
+        return on.labels?.[0]?.textContent ?? on.textContent;
+      });
+      if (label === name) {
+        return;
+      }
+    }
+    throw new Error(`Tab does not lead to ${name}.`);
+  };
+  await tabTo(en.code);
+  await start.keyboard.type(await newServer.code());
+  await start.keyboard.press("Enter");
+  await expectStep(start, 2);
+  await tabTo(en.household);
+  await start.keyboard.type(lilas.householdName);
+  await tabTo(en.name);
+  await start.keyboard.type(lilas.name);
+  await tabTo(en.next);
+  await start.keyboard.press("Enter");
+  await expectStep(start, 3);
+  await tabTo(en.userName);
+  await start.keyboard.type(lilas.userName);
+  await tabTo(en.password);
+  await start.keyboard.type(lilas.password);
+  await start.keyboard.press("Enter");
+  await expectStep(start, 4);
+  const lastFour = (await shownCode(start)).slice(-4);
+  await tabTo(en.lastFour);
+  await start.keyboard.type(lastFour);
+  await tabTo(en.create);
+  await start.keyboard.press("Space");
+  await expect(heading(start)).toHaveText("Today");
+});
+
+/** What sticks out of the screen, and what is too small to press. */
+function faults(page: Page) {
+  return page.evaluate(() => {
+    const found: string[] = [];
+    const width = document.documentElement.clientWidth;
+    if (document.documentElement.scrollWidth > width) {
+      found.push("the page scrolls sideways");
+    }
+    for (const element of document.querySelectorAll("main *, header *")) {
+      const box = element.getBoundingClientRect();
+      if (element.checkVisibility() && (box.left < -0.5 || box.right > width + 0.5)) {
+        found.push(`sticks out: ${element.textContent || element.tagName}`);
+      }
+      const control = element.matches("a, button, input, select, summary");
+      if (control && element.checkVisibility() && (box.width < 44 || box.height < 44)) {
+        found.push(`too small: ${element.textContent || element.tagName}`);
+      }
+    }
+    return found;
+  });
+}
+
+test("each step has no accessibility fault, and room on every screen", async ({
+  start,
+  newServer,
+}) => {
+  const check = async (step: number) => {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await start.emulateMedia({ colorScheme });
+      const { violations } = await new AxeBuilder({ page: start })
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+        .analyze();
+      expect.soft(violations, `step ${step}, ${colorScheme}`).toEqual([]);
+    }
+    for (const [width, size] of [
+      [320, "100%"],
+      [360, "200%"],
+      [1280, "100%"],
+    ] as const) {
+      await start.setViewportSize({ width, height: 800 });
+      await start.evaluate((size) => {
+        document.documentElement.style.fontSize = size;
+      }, size);
+      expect.soft(await faults(start), `step ${step}, ${width} px, ${size}`).toEqual([]);
+    }
+  };
+  await check(1);
+  await goTo(start, newServer, 2);
+  await check(2);
+  await field(start, en.household).fill(lilas.householdName);
+  await field(start, en.name).fill(lilas.name);
+  await button(start, en.next).click();
+  await expectStep(start, 3);
+  await check(3);
+  await field(start, en.userName).fill(lilas.userName);
+  await field(start, en.password).fill(lilas.password);
+  await button(start, en.next).click();
+  await expectStep(start, 4);
+  await check(4);
+});
+
+test("another tab that is signed out here does not end the first start", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 3);
+  await start.evaluate(() => new BroadcastChannel("ritournelle").postMessage("signedOut"));
+  await start.waitForTimeout(300);
+  await expectStep(start, 3);
+});

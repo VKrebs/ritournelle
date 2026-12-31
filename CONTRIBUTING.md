@@ -77,7 +77,7 @@ In `fr.json`, the space inside « » and before `:` is `\u00a0`, and before `;`,
 
 What the app says when something fails is in one table, `web/src/failures.ts`, with a text for each `Failure` of `web/src/keeper/messages.ts`. TypeScript refuses a failure without one.
 
-What people wrote themselves, such as the name of a household, is in no language file. Its element is marked with `data-written`, and a member's name with `data-member` too, which may be handwritten.
+What people wrote themselves, such as the name of a household, is in no language file. Its element is marked with `data-written`, and a member's name with `data-member` too, which may be handwritten. A code or a command that nobody may translate has `translate="no"`.
 
 The name of the product, "Ritournelle", is not translated: it is `productName` in `web/src/product.ts`.
 
@@ -91,7 +91,7 @@ This part is for someone who speaks the language. You do not need to program or 
 
 What to expect:
 
-- There are about 110 texts, most of them one sentence, some 1200 words in all.
+- There are about 150 texts, most of them one sentence, some 1500 words in all.
 - Other people read your translation before it is accepted. They may ask for changes.
 - Only languages written from left to right can be added for now. The checks refuse a language written from right to left, such as Arabic or Hebrew: the screens cannot show it yet.
 
@@ -267,6 +267,10 @@ Then `className={styles.title}` uses the class `.title` of that file. A property
 The look checks read that list, so the new screen is checked without anything else to do.
 
 The browser tests start signed in to a household that they share, through the `test` of `web/e2e/signed-in.ts`. A test that signs in or out, or changes what the server says, takes the one of `web/e2e/households.ts`, which has a server of its own. A test of a failure that no honest server gives puts its answers in the place of the keeper: `web/e2e/fake-keeper.ts`.
+
+## The list of common passwords
+
+`web/src/common-passwords.txt` holds passwords that the app refuses, whatever their length. `node web/scripts/common-passwords.ts` writes it from one state of [SecLists](https://github.com/danielmiessler/SecLists), named in the script. Its first lines are the licence, which has to stay. The other rules for a password are in `web/src/passwords.ts`.
 
 ## The service worker
 

@@ -1,0 +1,240 @@
+// The first start of a server, step by step: what was typed, where someone stands, and what went
+// wrong. The screens are in `screens/first-start/`. Nothing is kept on the device, and the server
+// has nothing before the end: whoever closes the page begins again.
+import { useEffect, useState } from "react";
+import { loadCommon } from "./common-passwords";
+import { failureTexts } from "./failures";
+import { deviceTimeZone } from "./formats";
+import { Failed, type Failure, failureOf, keeper } from "./keeper";
+import { type TextName, useFormats } from "./language";
+import { passwordProblem } from "./passwords";
+import { endsWith } from "./recovery-code";
+import { setUp, setUpByOther } from "./session";
+
+export const stepTitles = [
+  "start.codeTitle",
+  "start.householdTitle",
+  "start.signInTitle",
+  "start.recoveryTitle",
+] as const satisfies readonly TextName[];
+
+export type Step = 1 | 2 | 3 | 4;
+
+export type Answers = {
+  code: string;
+  householdName: string;
+  name: string;
+  timeZone: string;
+  /** `null` until someone chooses one: then it follows the country of the device. */
+  firstDay: number | null;
+  userName: string;
+  password: string;
+  lastFour: string;
+};
+
+/** What is wrong, and under which field it is said. */
+export type Problem = { said: TextName; under: keyof Answers | "button"; failure: Failure | null };
+
+/** What the household is made from. The setup code is not: it only lets it in. */
+const parts = ["householdName", "name", "timeZone", "firstDay", "userName", "password"] as const;
+
+type Prepared = { answers: Answers; recoveryCode: string };
+
+const nothing = (): Answers => ({
+  code: "",
+  householdName: "",
+  name: "",
+  timeZone: deviceTimeZone(),
+  firstDay: null,
+  userName: "",
+  password: "",
+  lastFour: "",
+});
+
+/** A name without the spaces that a keyboard adds, as the shared rules want it. */
+const tidy = (name: string) => name.trim().replace(/\s+/g, " ");
+
+/** Longer than any code: something else was pasted. The server would not even read it. */
+const longestCode = 64;
+
+/** Where a failure of the keeper is said, if that is not under the button. */
+const places: Partial<Record<Failure, [Step, keyof Answers]>> = {
+  wrong_code: [1, "code"],
+  bad_household_name: [2, "householdName"],
+  bad_name: [2, "name"],
+  bad_settings: [2, "timeZone"],
+  bad_user_name: [3, "userName"],
+};
+
+export type FirstStart = ReturnType<typeof useFirstStart>;
+
+/** `isNew`: whether the server has no household. Once it has, everything typed here is forgotten. */
+export function useFirstStart(isNew: boolean) {
+  const habits = useFormats();
+  const [step, setStep] = useState<Step>(1);
+  const [answers, setAnswers] = useState(nothing);
+  const [prepared, setPrepared] = useState<Prepared | null>(null);
+  /** Whether another recovery code was shown before this one. */
+  const [renewed, setRenewed] = useState(false);
+  /** Whether only the setup code has to be typed again, as the server started again. */
+  const [codeOnly, setCodeOnly] = useState(false);
+  const [doing, setDoing] = useState<TextName | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const firstDay = answers.firstDay ?? habits.firstDay;
+
+  useEffect(() => {
+    if (!isNew) {
+      setStep(1);
+      setAnswers(nothing());
+      setPrepared(null);
+      setRenewed(false);
+      setCodeOnly(false);
+      setDoing(null);
+      setProblem(null);
+    }
+  }, [isNew]);
+
+  const wrong = (under: keyof Answers | "button", said: TextName) =>
+    setProblem({ said, under, failure: null });
+
+  /** Goes to where this failure can be mended, and says it there. */
+  function fail(failure: Failure) {
+    const [where, under] = places[failure] ?? [null, "button" as const];
+    if (where !== null) {
+      setStep(where);
+    }
+    setProblem({ said: failureTexts[failure], under, failure });
+  }
+
+  /** Does something that takes a while. Until it is over, nothing can be typed or sent. */
+  async function during(what: TextName, run: () => Promise<void>) {
+    setProblem(null);
+    setDoing(what);
+    try {
+      await run();
+    } catch (error) {
+      fail(failureOf(error));
+    }
+    setDoing(null);
+  }
+
+  function checkCode() {
+    if (answers.code.trim() === "") {
+      return wrong("code", "start.noCode");
+    }
+    if (answers.code.trim().length > longestCode) {
+      return fail("wrong_code");
+    }
+    return during("start.checking", async () => {
+      try {
+        await keeper.checkCode(answers.code);
+      } catch (error) {
+        if (failureOf(error) === "already_set_up") {
+          return setUpByOther();
+        }
+        throw error;
+      }
+      setStep(codeOnly ? 4 : 2);
+      setCodeOnly(false);
+    });
+  }
+
+  function nameHousehold() {
+    const [householdName, name] = [tidy(answers.householdName), tidy(answers.name)];
+    if (householdName === "") {
+      return wrong("householdName", "start.noHouseholdName");
+    }
+    if (name === "") {
+      return wrong("name", "start.noName");
+    }
+    setAnswers({ ...answers, householdName, name });
+    setProblem(null);
+    setStep(3);
+  }
+
+  function chooseSignIn() {
+    const chosen = { ...answers, firstDay, userName: answers.userName.trim() };
+    if (chosen.userName === "") {
+      return wrong("userName", "signIn.noUserName");
+    }
+    if (chosen.password === "") {
+      return wrong("password", "signIn.noPassword");
+    }
+    return during("start.preparing", async () => {
+      await loadCommon().catch(() => {
+        throw new Failed("not_loaded");
+      });
+      const weak = passwordProblem(chosen.password, chosen.userName);
+      if (weak !== null) {
+        return wrong("password", weak);
+      }
+      // What was written down holds as long as nothing changed.
+      if (prepared === null || parts.some((part) => prepared.answers[part] !== chosen[part])) {
+        const { lastFour: _, ...input } = chosen;
+        try {
+          const { recoveryCode } = await keeper.prepare(input);
+          setPrepared({ answers: chosen, recoveryCode });
+          setRenewed(renewed || prepared !== null);
+          setAnswers({ ...chosen, lastFour: "" });
+        } catch (error) {
+          if (failureOf(error) !== "set_up_unknown" || prepared === null) {
+            throw error;
+          }
+          // The server may have the household that was sent. So that one is shown again.
+          setAnswers({ ...prepared.answers, code: answers.code });
+          setStep(4);
+          return fail("set_up_unknown");
+        }
+      }
+      setStep(4);
+    });
+  }
+
+  function create() {
+    if (prepared === null) {
+      return;
+    }
+    if (answers.lastFour.trim() === "") {
+      return wrong("lastFour", "start.noLastFour");
+    }
+    if (!endsWith(prepared.recoveryCode, answers.lastFour)) {
+      return wrong("lastFour", "start.wrongLastFour");
+    }
+    return during("start.creating", async () => {
+      try {
+        // The areas take the place of this screen then.
+        await setUp();
+      } catch (error) {
+        const failure = failureOf(error);
+        if (failure === "wrong_code") {
+          setCodeOnly(true);
+        } else if (failure === "not_prepared") {
+          setPrepared(null);
+          setRenewed(true);
+          setStep(3);
+        }
+        throw error;
+      }
+    });
+  }
+
+  return {
+    step,
+    answers: { ...answers, firstDay },
+    recoveryCode: prepared?.recoveryCode ?? "",
+    renewed,
+    doing,
+    problem,
+    /** Takes what is typed. What was wrong with it is not said any more. */
+    change(part: keyof Answers, value: string | number) {
+      setAnswers({ ...answers, [part]: value });
+      setProblem(problem?.under === part ? null : problem);
+    },
+    back() {
+      setProblem(null);
+      setCodeOnly(false);
+      setStep(Math.max(1, step - 1) as Step);
+    },
+    next: { 1: checkCode, 2: nameHousehold, 3: chooseSignIn, 4: create }[step],
+  };
+}
