@@ -403,28 +403,38 @@ fn the_code_is_said_even_when_the_log_is_off() {
 /// As when the program that started it reads nothing of it.
 #[test]
 fn a_server_runs_on_when_nobody_reads_what_it_says() {
-    let folder = tempfile::tempdir().unwrap();
-    // Free a moment ago: with nothing to read, the server cannot say which it takes.
-    let free = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = free.local_addr().unwrap();
-    drop(free);
-    let mut server = program()
-        .args(["serve", "--listen", &address.to_string(), "--data"])
-        .arg(folder.path())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    drop(server.stderr.take());
+    // How the server ended by itself, or `None` once it answers and still runs.
+    let end = || {
+        let folder = tempfile::tempdir().unwrap();
+        // Free a moment ago: with nothing to read, the server cannot say which it takes.
+        let free = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = free.local_addr().unwrap();
+        drop(free);
+        let mut server = program()
+            .args(["serve", "--listen", &address.to_string(), "--data"])
+            .arg(folder.path())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(server.stderr.take());
 
-    let healthy = (0..100).any(|_| {
-        thread::sleep(Duration::from_millis(50));
-        let asked = ["health", "--listen", &address.to_string()];
-        let answer = program().args(asked).output().unwrap();
-        answer.status.success()
-    });
+        let outcome = (0..100).find_map(|_| {
+            thread::sleep(Duration::from_millis(50));
+            let asked = ["health", "--listen", &address.to_string()];
+            let healthy = program().args(asked).output().unwrap().status.success();
+            // Asked last: what answers may be another server that took the port.
+            let ended = server.try_wait().unwrap();
+            (healthy || ended.is_some()).then_some(ended)
+        });
 
-    let ended = server.try_wait().unwrap();
-    let _ = server.kill();
-    let _ = server.wait();
-    assert!(healthy && ended.is_none(), "{ended:?}");
+        let _ = server.kill();
+        let _ = server.wait();
+        outcome.expect("the server runs, but does not answer")
+    };
+
+    // Another test may have taken the port since, and then the server rightly ends. One
+    // that ends each time has another reason.
+    let ends: Vec<_> = (0..3).map_while(|_| end()).collect();
+
+    assert!(ends.len() < 3, "the server ended each time: {ends:?}");
 }
