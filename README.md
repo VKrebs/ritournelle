@@ -1,10 +1,12 @@
 # Ritournelle
 
-Ritournelle is a household chores tracker that keeps rare chores from being forgotten, shares effort fairly and visibly, and keeps a history of what was done. What a household writes will be encrypted on its devices, so that the server cannot read it. Open source (AGPL-3.0), self-hosted. It is in English and French, and [other languages are welcome](CONTRIBUTING.md#how-to-add-a-language).
+Ritournelle is a household chores tracker that keeps rare chores from being forgotten, shares effort fairly and visibly, and keeps a history of what was done. What a household writes is encrypted on its devices, so that the server cannot read it. Open source (AGPL-3.0), self-hosted. It is in English and French, and [other languages are welcome](CONTRIBUTING.md#how-to-add-a-language).
 
-This folder holds the agreed requirements in [OpenSpec](https://github.com/Fission-AI/OpenSpec) format. There are no chore features yet: the app has its areas, settings for the language, for dates and numbers and for the display, and pages about itself and what the server knows. The server keeps a data folder that it can back up and restore. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and check it.
+This folder holds the agreed requirements in [OpenSpec](https://github.com/Fission-AI/OpenSpec) format. There are no chore features yet. You can set up a household, sign in to it with a password on any device, and sign out. The app also has its areas, settings for the language, for dates and numbers and for the display, and pages about itself and what the server knows. The server keeps a data folder that it can back up and restore. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and check it.
 
-To try it on your own machine with Docker, follow the [hosting guide](docs/hosting.md): installation, HTTPS, backups and upgrades.
+**Use it for a trial only.** You cannot invite anyone yet, and whoever forgets the password has lost the household: the recovery code cannot be used yet.
+
+To try it on your own machine with Docker, follow the [hosting guide](docs/hosting.md): installation, HTTPS, the first start, backups and upgrades.
 
 [What Ritournelle protects, and what it does not](docs/security.md) says how far you can trust the encryption, and what is not built yet. To report a weakness privately, see [SECURITY.md](SECURITY.md).
 

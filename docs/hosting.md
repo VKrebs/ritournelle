@@ -4,6 +4,8 @@
 
 Ritournelle is young. You can set up a household and sign in to it, but there are no chores yet, and you cannot invite anyone. Installing it is only useful for trying it.
 
+**Use it for a trial only: whoever forgets the password has lost the household.** The recovery code that you get cannot be used yet, and nobody can reset a password. Both come with later versions. [What Ritournelle protects, and what it does not](security.md) lists the other limits.
+
 This guide is for a home server, a NAS or a small rented server, and for someone who has used Docker once. Type each command in a terminal on that machine. The installation makes a folder `ritournelle`; type all later commands in it. On Linux or a NAS, if Docker answers `permission denied`, put `sudo` before `docker`, or add your user to the group `docker` (which gives that user full control of the machine).
 
 Ritournelle needs HTTPS, the encrypted form of web addresses (`https://`): without it, nobody can sign in, except in a browser on the machine itself. It will also need it for passkeys, for notifications and for use without a connection.
@@ -89,7 +91,17 @@ Look for these lines, where four groups of four letters and digits stand in the 
 
 If there are several, the server was started several times: only the last code works. Do not show the log to anyone before you are done.
 
-Enter the code in the browser. Then name your household, choose a user name and a password of at least 16 characters, and write down the recovery code that you are shown. You are the first manager of the household, and the setup code stops working.
+**If you cannot find the code,** start the server again. It then writes a new one, which you read with the same command as above:
+
+    docker compose restart ritournelle
+
+Enter the code in the browser. Then:
+
+1. Name your household, and give your own name in it. The server cannot read these names.
+2. Choose a user name, which the server can read, and a password of at least 16 characters. Four or five words that have nothing to do with each other are easy to remember. Do not use a password that you have elsewhere: Ritournelle does not check yet whether it was leaked.
+3. Write down the recovery code that you are shown, and type its last 4 characters.
+
+You are the first manager of the household, and the setup code stops working. On any other device, open the same address and sign in with your user name and your password.
 
 **If you are asked to sign in, although you never set up this server,** somebody else was first: they had your code. Nothing of yours is there yet, so [delete all data](#delete-all-data) and start the server again:
 
@@ -97,7 +109,7 @@ Enter the code in the browser. Then name your household, choose a user name and 
 
 Then use the new code, and show it to nobody.
 
-**Without the password, nobody can open the household in this version, not even you with full control of the machine.** Keep the recovery code all the same: a later version opens the household with it.
+**Without the password, nobody can open the household in this version, not even you with full control of the machine.** Keep the recovery code all the same: a later version opens the household with it. If you forgot the password and a device is still signed in, do not sign out there. If none is, only a new start is left: [delete all data](#delete-all-data).
 
 If you run the program without Docker, with `ritournelle serve`, the code appears in the terminal where it runs. `RITOURNELLE_LOG` does not change that, here or with Docker.
 
@@ -173,6 +185,8 @@ For a proxy in another container on this machine, publish no port. Put both on o
 - It serves HTTPS.
 - It does not ask for a login of its own in front of the app: that is not supported yet.
 - It gives Ritournelle an address of its own, not a folder such as `/chores` of another site.
+- It gives Ritournelle a host name of its own. The same name with another port is not enough: browsers would give the other program the session of whoever is signed in here.
+- It passes on the headers of each request as they came, `Host` too. If the app says that the server does not take requests from this address, look here first.
 - It does not change the pages and files on the way, for example by adding a script or by rewriting them. If it does, devices do not keep the app, and it does not open without your server.
 - It closes an idle connection to Ritournelle after less than 10 seconds. Ritournelle closes it at 10 seconds, and a proxy that still uses it then shows errors.
 - If you want the same privacy as with Caddy here, it keeps no access log, the list of who asked for what.
@@ -185,7 +199,7 @@ The backup holds your data in one file. First protect it: open `.env`, remove th
 
 **If you lose the passphrase, nobody can open your backups. Nobody can help.** Keep a copy of it away from this machine: if the machine dies, `.env` is lost with it. Do not keep that copy together with the backups.
 
-Without a passphrase, the backup is not protected: anyone who gets the file can read the data.
+Without a passphrase, the backup is not protected: whoever gets the file knows what the server knows, such as the user names, and can try to guess the passwords. The names that your household wrote stay unreadable without a password.
 
 On Linux or a NAS, other users of the machine may be able to read `.env`, and the passphrase in it. Keep it to yourself:
 
@@ -250,6 +264,14 @@ When you read `The data is restored`, start the server:
     docker compose up --detach --wait
 
 After every restore, everyone has to sign in again, with the user name and password that they had when the backup was made. A server with a restored household asks for no setup code.
+
+A restored backup undoes what happened since. If the list of members has changed since the backup, the app says so when someone signs in, and asks whether to go on with the older list. Tell the others that you restored a backup, but not through the app, so that they know what to answer. Whoever was removed since then is a member again.
+
+**If a device is lost,** restoring also signs it out: make a backup, and restore it at once with `--replace`. This version has no other way.
+
+**If the app says that this server holds no household any more,** or a server that you had set up asks for a setup code, it started without its data. Do not set it up again, and let nobody sign out: that would delete what opens the household on their devices. Look for the data first. It is in the volume `ritournelle_data`, which this lists:
+
+    docker volume ls
 
 To check, open `https://` followed by your address and `/api/health`. It shows `{"status":"ok"}`.
 

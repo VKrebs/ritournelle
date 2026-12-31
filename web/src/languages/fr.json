@@ -161,12 +161,18 @@
   "about.source": "Code source de cette version",
   "serverKnows.title": "Ce que sait ce serveur",
   "serverKnows.can": "Ce qu’il peut lire",
-  "serverKnows.canDevices": "L’adresse réseau, le navigateur et la langue de chaque appareil, et ce qu’il demande, pendant que le serveur lui répond. Son journal ne dit rien de qui a demandé.",
-  "serverKnows.canSetup": "Le moment de son installation, chaque nom d’utilisateur, combien de membres compte le foyer et qui le gère, et quels types d’appareils sont connectés, avec le jour de leur dernière utilisation.",
+  "serverKnows.canMembers": "Chaque nom d’utilisateur, combien de membres compte le foyer, et qui le gère.",
+  "serverKnows.canTimes": "Quand il a été installé, quand le foyer et chaque compte ont été créés, et quand la liste des membres change.",
+  "serverKnows.canSessions": "Sur quels appareils chacun est connecté\u00a0: le navigateur et le système, comme «\u00a0Firefox, Android\u00a0», le jour de la connexion et celui de la dernière utilisation.",
+  "serverKnows.canChanges": "Quand quelqu’un modifie quelque chose\u00a0: qui, à quel moment, et à peu près quelle longueur cela fait.",
+  "serverKnows.canDevices": "L’adresse réseau, le navigateur et la langue de chaque appareil, et ce qu’il demande, pendant que le serveur lui répond. Il ne garde pas l’adresse, et son journal ne dit pas qui a demandé, sauf si la personne qui gère le serveur règle le journal pour qu’il en montre plus.",
   "serverKnows.cannot": "Ce qu’il ne peut pas lire",
-  "serverKnows.cannotHousehold": "Le nom de votre foyer et de ses membres, ses réglages, et votre mot de passe. Les noms et les réglages sont scellés sur votre appareil avant l’envoi, et le mot de passe ne le quitte jamais.",
+  "serverKnows.cannotNames": "Le nom de votre foyer et de ses membres, et les réglages du foyer. Votre appareil les scelle avant de les envoyer.",
+  "serverKnows.cannotPassword": "Votre mot de passe et votre code de secours. Ils ne sont jamais envoyés. Mais quiconque a les données du serveur peut essayer de deviner un mot de passe\u00a0: choisissez-le long.",
   "serverKnows.cannotChoices": "Vos choix d’apparence, de dates et de nombres, qui restent sur cet appareil.",
+  "serverKnows.trust": "Ce qui demande votre confiance",
+  "serverKnows.trustApp": "Ce serveur fournit aussi l’application. Quiconque contrôle le serveur pourrait la modifier, pour qu’elle révèle votre mot de passe et tout ce que vous écrivez.",
+  "serverKnows.trustProxy": "Un hébergeur, ou un serveur intermédiaire placé devant ce serveur, peut voir ce que voit ce serveur, et pourrait faire de même.",
   "serverKnows.optional": "Ce que changent les fonctions facultatives",
-  "serverKnows.optionalNone": "Il n’y en a pas encore.",
-  "serverKnows.proxy": "Un hébergeur ou un serveur intermédiaire placé devant ce serveur voit aussi les adresses réseau."
+  "serverKnows.optionalNone": "Il n’y en a pas encore."
 }

@@ -266,7 +266,19 @@ Then `className={styles.title}` uses the class `.title` of that file. A property
 
 The look checks read that list, so the new screen is checked without anything else to do.
 
-The browser tests start signed in to a household that they share, through the `test` of `web/e2e/signed-in.ts`. A test that signs in or out, or changes what the server says, takes the one of `web/e2e/households.ts`, which has a server of its own. A test of a failure that no honest server gives puts its answers in the place of the keeper: `web/e2e/fake-keeper.ts`.
+`web/e2e/founding.setup.ts` founds one household for each run, as a password takes a second, and the servers of the tests have copies of it. The browser tests start signed in to it, on a server that they share, through the `test` of `web/e2e/signed-in.ts`. A test that signs in or out, or changes what the server says, takes the one of `web/e2e/households.ts`, which has a server of its own, with that household (`server`) or new (`newServer`). A test of a failure that no honest server gives puts its answers in the place of the keeper: `web/e2e/fake-keeper.ts`.
+
+## The keeper
+
+`web/src/keeper` runs beside the page, in a web worker. It alone has the keys, calls the shared rules, asks the server about the household and stores what the device keeps. The page hands it what someone typed, and gets names, settings and one word for what went wrong. The one secret that it gives to the page is the recovery code, to be shown once.
+
+- A screen asks `web/src/session.ts` who is signed in, or `web/src/first-start.ts` for the first start. It never asks the server about a household, nor the storage for keys.
+- **A new step** goes into `Steps` in `messages.ts` and into `worker.ts`. What it gives to the page is no secret.
+- **What changes who is signed in, or what is kept,** runs in `alone`, so that two tabs do not do it at once.
+- **Keys are deleted only when someone signs out, signs in anew or sets up a new household, or when our server says that the session is over.** A server that cannot be reached, fails or lost its data is no reason.
+- **An answer that the server did not give before** gets its meaning in `meanings` in `server.ts`.
+
+`web/e2e/keeper-page` is a page that the tests use to reach the keeper without a screen. `cargo xtask check` builds it, and looks that nothing of it is in the app.
 
 ## The list of common passwords
 
@@ -284,20 +296,21 @@ What a household writes is sealed on a member's device. The server keeps it with
 
 | | The server checks | The devices check |
 |---|---|---|
-| The signed list of members | Each new change: its signatures, its author's rights, that it follows the last one, that its sender is its author, that a new invitation ends within 7 days, that no more than 200 get each new key, and how fast the list grows (`LIMITS`) | All of it, from the founding on, each time, and that it goes on from the list they knew. A new device: that it has the last entry which the known one knew |
+| The signed list of members | Each new change: its signatures, its author's rights, that it follows the last one, that its sender is its author, that a new invitation ends within 7 days, that no more than 200 get each new key, and how fast the list grows (`LIMITS`) | All of it, from the founding on, each time, and that it goes on from the list they knew. If it does not, a person has to say yes to this one list, while signing in. A new device: that it has the last entry which the known one knew |
 | Household keys | That a new key comes with one lock for each member with a login and each open invitation, and with older keys, all of the right length. No lock is kept for an invitation that has expired | That a lock, or an older key, gives the key which the list announces. They use every one that does, lock a new key to no invitation that has expired, and seal older keys again where someone sealed a false one (`Opened::mend`) |
-| Sealed records | Whose record it is, that the sender may write there, its version, its key number and its length | Who signed each part inside, that they were allowed to write it, and that they saw the same list. That none is missing |
+| Sealed records | Whose record it is, that the sender may write there, its version, its key number and its length | Who signed each part inside, that they were allowed to write it, and that they saw the same list. That none is missing, or older than the one that this device saw last, or another one in its place (`Seen` in `device.rs`) |
+| A new household | The setup code (`first_start.rs`), and that the founding, both first records and both locks have the right form (`SetUp::check`). Never the password: it does not get it | That the password is long and hard to guess (`web/src/passwords.ts`) |
 
 - **The signed list alone decides who may do what.** The tables `member` and `invitation` follow it and are never asked about a right.
 - **A change of the list is made in one place,** `Submitted::make` in `making.rs`, with the new household key, the locks and the record that it needs. The devices in the server's tests use it too.
 - **A change that closes something is never refused for a limit:** a removal, a cancelled invitation, a role taken away. `counted` in `roster/entry.rs` says which changes are counted: renewals of keys for their author alone, so that nobody keeps another from shutting out a lost device, and the rest for the household.
 - **An address for members stands in `ADDRESSES`** in `crates/server/src/api.rs`. Add its lines to `places` in `crates/server/src/api/tests.rs`: the isolation test then gives it every identifier of another household, in the path and in the body.
-- **An address for anyone stands in `OPEN_ADDRESSES`** in the same file, and in the list of the test `every_address_is_for_members_or_open_on_purpose`. The whole internet can use it.
+- **An address for anyone stands in `OPEN_ADDRESSES`** in the same file, and in the list of the test `every_address_is_for_members_or_open_on_purpose`. The whole internet can use it: it takes little, does little, and answers the same whether or not someone exists.
 - **A device uses nothing that the server gives before `Everything::open` has checked it.** What is wrong is refused or left out, even if the server accepted it.
 
 ## Rules of the project
 
 - **Texts only in translation files.** Every text that people see or hear from a screen reader is there, in every language file, never in the code. [How to add a text](#how-to-add-a-text).
-- **Tell the truth on "What this server knows".** A change that lets the server or another company learn something new updates the page "What this server knows" in the same change. Its sentences are listed in `web/src/screens/ServerKnows.tsx`, one text name each.
+- **Tell the truth on "What this server knows".** A change that lets the server or another company learn something new updates the page "What this server knows" in the same change. Its sentences are listed in `web/src/screens/ServerKnows.tsx`, one text name each. `web/e2e/server-knows.spec.ts` says what backs each of them. It fails when a table gets a column that no sentence tells of: then change the page first, not only the test.
 - **Keep the promises of [`docs/security.md`](docs/security.md) true.** A change that touches one, a limit, a setting or the name of a test on that page changes the page too, in the same change. Report a weakness as [SECURITY.md](SECURITY.md) says, never in a public issue.
 - **Never edit a released data upgrade.** Servers have already run it. Add a new upgrade instead.

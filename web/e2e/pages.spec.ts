@@ -20,20 +20,30 @@ const pages = {
       [
         "What it can read",
         [
-          "The network address, browser and language of each device, and what it asks for, while the server answers it. Its log says nothing of who asked.",
-          "When it was set up, each user name, how many members the household has and who manages it, and which kinds of device are signed in, with the day of their last use.",
+          "Each user name, how many members the household has, and who manages it.",
+          "When it was set up, when the household and each account were created, and when the list of members changes.",
+          "On which devices each person is signed in: the browser and system, such as “Firefox, Android”, the day they signed in, and the day of the last use.",
+          "When someone changes something: who, at what moment, and roughly how long it is.",
+          "The network address, browser and language of each device, and what it asks for, while the server answers it. It does not keep the address, and its log does not say who asked, unless the person who runs the server sets the log to show more.",
         ],
       ],
       [
         "What it cannot read",
         [
-          "The names of your household and its members, its settings, and your password. Names and settings are sealed on your device before they are sent, and the password never leaves it.",
+          "The names of your household and its members, and the settings of the household. Your device seals them before it sends them.",
+          "Your password and your recovery code. They are never sent. But whoever has the data of the server can try to guess a password, so choose a long one.",
           "Your choices of appearance, dates and numbers, which stay on this device.",
+        ],
+      ],
+      [
+        "What you have to trust",
+        [
+          "This server also delivers the app. Whoever controls the server could change the app, so that it gives away your password and all that you write.",
+          "A hosting company, or a proxy in front of the server, can see what the server sees, and could do the same.",
         ],
       ],
       ["What optional features change", ["There are none yet."]],
     ],
-    proxy: "A hosting company or a proxy in front of the server also sees the network addresses.",
   },
   "fr-FR": {
     about: "À propos",
@@ -47,21 +57,30 @@ const pages = {
       [
         "Ce qu’il peut lire",
         [
-          "L’adresse réseau, le navigateur et la langue de chaque appareil, et ce qu’il demande, pendant que le serveur lui répond. Son journal ne dit rien de qui a demandé.",
-          "Le moment de son installation, chaque nom d’utilisateur, combien de membres compte le foyer et qui le gère, et quels types d’appareils sont connectés, avec le jour de leur dernière utilisation.",
+          "Chaque nom d’utilisateur, combien de membres compte le foyer, et qui le gère.",
+          "Quand il a été installé, quand le foyer et chaque compte ont été créés, et quand la liste des membres change.",
+          "Sur quels appareils chacun est connecté\u00a0: le navigateur et le système, comme «\u00a0Firefox, Android\u00a0», le jour de la connexion et celui de la dernière utilisation.",
+          "Quand quelqu’un modifie quelque chose\u00a0: qui, à quel moment, et à peu près quelle longueur cela fait.",
+          "L’adresse réseau, le navigateur et la langue de chaque appareil, et ce qu’il demande, pendant que le serveur lui répond. Il ne garde pas l’adresse, et son journal ne dit pas qui a demandé, sauf si la personne qui gère le serveur règle le journal pour qu’il en montre plus.",
         ],
       ],
       [
         "Ce qu’il ne peut pas lire",
         [
-          "Le nom de votre foyer et de ses membres, ses réglages, et votre mot de passe. Les noms et les réglages sont scellés sur votre appareil avant l’envoi, et le mot de passe ne le quitte jamais.",
+          "Le nom de votre foyer et de ses membres, et les réglages du foyer. Votre appareil les scelle avant de les envoyer.",
+          "Votre mot de passe et votre code de secours. Ils ne sont jamais envoyés. Mais quiconque a les données du serveur peut essayer de deviner un mot de passe\u00a0: choisissez-le long.",
           "Vos choix d’apparence, de dates et de nombres, qui restent sur cet appareil.",
+        ],
+      ],
+      [
+        "Ce qui demande votre confiance",
+        [
+          "Ce serveur fournit aussi l’application. Quiconque contrôle le serveur pourrait la modifier, pour qu’elle révèle votre mot de passe et tout ce que vous écrivez.",
+          "Un hébergeur, ou un serveur intermédiaire placé devant ce serveur, peut voir ce que voit ce serveur, et pourrait faire de même.",
         ],
       ],
       ["Ce que changent les fonctions facultatives", ["Il n’y en a pas encore."]],
     ],
-    proxy:
-      "Un hébergeur ou un serveur intermédiaire placé devant ce serveur voit aussi les adresses réseau.",
   },
 } as const;
 
@@ -98,7 +117,6 @@ for (const locale of ["en-US", "fr-FR"] as const) {
       for (const [index, [, items]] of words.sections.entries()) {
         await expect(lists.nth(index).getByRole("listitem")).toHaveText([...items]);
       }
-      await expect(main(page)).toContainText(words.proxy);
     });
 
     test("Household links to What this server knows", async ({ page }) => {

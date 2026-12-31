@@ -161,12 +161,18 @@
   "about.source": "Source code of this version",
   "serverKnows.title": "What this server knows",
   "serverKnows.can": "What it can read",
-  "serverKnows.canDevices": "The network address, browser and language of each device, and what it asks for, while the server answers it. Its log says nothing of who asked.",
-  "serverKnows.canSetup": "When it was set up, each user name, how many members the household has and who manages it, and which kinds of device are signed in, with the day of their last use.",
+  "serverKnows.canMembers": "Each user name, how many members the household has, and who manages it.",
+  "serverKnows.canTimes": "When it was set up, when the household and each account were created, and when the list of members changes.",
+  "serverKnows.canSessions": "On which devices each person is signed in: the browser and system, such as “Firefox, Android”, the day they signed in, and the day of the last use.",
+  "serverKnows.canChanges": "When someone changes something: who, at what moment, and roughly how long it is.",
+  "serverKnows.canDevices": "The network address, browser and language of each device, and what it asks for, while the server answers it. It does not keep the address, and its log does not say who asked, unless the person who runs the server sets the log to show more.",
   "serverKnows.cannot": "What it cannot read",
-  "serverKnows.cannotHousehold": "The names of your household and its members, its settings, and your password. Names and settings are sealed on your device before they are sent, and the password never leaves it.",
+  "serverKnows.cannotNames": "The names of your household and its members, and the settings of the household. Your device seals them before it sends them.",
+  "serverKnows.cannotPassword": "Your password and your recovery code. They are never sent. But whoever has the data of the server can try to guess a password, so choose a long one.",
   "serverKnows.cannotChoices": "Your choices of appearance, dates and numbers, which stay on this device.",
+  "serverKnows.trust": "What you have to trust",
+  "serverKnows.trustApp": "This server also delivers the app. Whoever controls the server could change the app, so that it gives away your password and all that you write.",
+  "serverKnows.trustProxy": "A hosting company, or a proxy in front of the server, can see what the server sees, and could do the same.",
   "serverKnows.optional": "What optional features change",
-  "serverKnows.optionalNone": "There are none yet.",
-  "serverKnows.proxy": "A hosting company or a proxy in front of the server also sees the network addresses."
+  "serverKnows.optionalNone": "There are none yet."
 }
