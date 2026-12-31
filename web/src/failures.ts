@@ -22,6 +22,7 @@ export const failureTexts: Record<Failure, TextName> = {
   insecure: "notice.insecure",
   cookie_refused: "failure.cookieRefused",
   wrong_origin: "failure.wrongOrigin",
+  server_empty: "failure.serverEmpty",
   other_household: "failure.otherHousehold",
   // While signing in it is a question, which `SignIn.tsx` asks.
   out_of_step: "failure.outOfStep",

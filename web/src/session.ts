@@ -9,8 +9,8 @@ export type Session =
   | { at: "asking" }
   /** Nobody knows, for this reason. `again` while the keeper is being asked once more. */
   | { at: "unknown"; failure: Failure; again: boolean }
-  /** This server has no household yet. */
-  | { at: "new" }
+  /** This server has no household yet. `emptied`: this device was in one there. */
+  | { at: "new"; emptied: boolean }
   /**
    * `why` is what the person should know of how it came to this. `telling` while the server still
    * has to hear of the sign-out.
@@ -84,7 +84,7 @@ async function look(): Promise<void> {
     } else if (state === "signedOut") {
       showSignedOut(null);
     } else {
-      show({ at: "new" });
+      show({ at: "new", emptied: state === "emptied" });
     }
   } catch (error) {
     if (asked !== turn) {
@@ -119,7 +119,8 @@ async function open(): Promise<void> {
     if (failure === "signed_out" || failure === "not_deleted") {
       showSignedOut(failure);
     } else {
-      show({ ...before, opening: false, failure });
+      const household = failure === "server_empty" ? null : before.household;
+      show({ ...before, household, opening: false, failure });
     }
   }
 }
@@ -240,7 +241,7 @@ export async function setUp(): Promise<void> {
     if (
       failure === "already_set_up" ||
       // The server took what was sent before the worker stopped.
-      (failure === "not_prepared" && (await keeper.state()) !== "new")
+      (failure === "not_prepared" && !["new", "emptied"].includes(await keeper.state()))
     ) {
       setUpByOther();
     }
@@ -257,6 +258,7 @@ export async function signOut(): Promise<void> {
   leaving = mine;
   // The household may still be on its way.
   turn += 1;
+  const wasEmpty = session.at === "signedIn" && session.failure === "server_empty";
   let why: Failure | null = null;
   try {
     await keeper.signOut();
@@ -272,6 +274,10 @@ export async function signOut(): Promise<void> {
     throw new Failed(why);
   }
   showSignedOut(why);
+  if (wasEmpty) {
+    // Nobody can sign in to a server without a household.
+    void look();
+  }
 }
 
 export function useSession(): Session {

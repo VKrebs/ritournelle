@@ -10,6 +10,7 @@ import {
   fillIn,
   heading,
   home,
+  leftBehind,
   long,
   lookAgain,
   older,
@@ -265,4 +266,45 @@ test("the way out stands at the end of Household", async ({ page }) => {
     "About",
     "What this server knows",
   ]);
+});
+
+test("a server without its data takes the keys of nobody", async ({ page, server }) => {
+  await page.goto("/household");
+  await expect(page.getByRole("main")).toContainText("Rue des Lilas");
+  const connect = await server.loseData();
+  await page.reload();
+  await expect(problem(page)).toContainText("This server holds no household any more.");
+  await expect(problem(page)).toContainText("do not sign out");
+  await expect(page.locator("body")).not.toContainText("Rue des Lilas");
+  expect(await leftBehind(page)).not.toMatchObject({ member: null });
+  await connect();
+  await problem(page).getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("main")).toContainText("Rue des Lilas");
+  await expect(problem(page)).toHaveCount(0);
+});
+
+test("the first start asks first where this device was in a household", async ({
+  page,
+  server,
+}) => {
+  await page.goto("/household");
+  await expect(page.getByRole("main")).toContainText("Rue des Lilas");
+  const connect = await server.loseData();
+  await page.reload();
+  await problem(page).getByRole("button", { name: "Sign out" }).click();
+  await expect(heading(page)).toHaveText("This server is empty");
+  await expect(page).toHaveTitle("This server is empty – Ritournelle");
+  await expect(page.getByRole("main")).toContainText("Perhaps its data was not connected");
+  await expect(page.locator("form")).toHaveCount(0);
+  await page.reload();
+  await expect(heading(page)).toHaveText("This server is empty");
+  await connect();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(heading(page)).toHaveText("Welcome back");
+
+  await server.loseData();
+  await page.reload();
+  await page.getByRole("button", { name: "Set up a new household" }).click();
+  await expect(heading(page)).toHaveText("Set up this server");
+  await expect(heading(page)).toBeFocused();
 });

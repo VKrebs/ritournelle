@@ -71,6 +71,8 @@ export type FirstStart = ReturnType<typeof useFirstStart>;
 /** `isNew`: whether the server has no household. Once it has, everything typed here is forgotten. */
 export function useFirstStart(isNew: boolean) {
   const habits = useFormats();
+  /** Whether the person decided to begin anew on a server that had a household. */
+  const [anew, setAnew] = useState(false);
   const [step, setStep] = useState<Step>(1);
   const [answers, setAnswers] = useState(nothing);
   const [prepared, setPrepared] = useState<Prepared | null>(null);
@@ -84,6 +86,7 @@ export function useFirstStart(isNew: boolean) {
 
   useEffect(() => {
     if (!isNew) {
+      setAnew(false);
       setStep(1);
       setAnswers(nothing());
       setPrepared(null);
@@ -219,6 +222,8 @@ export function useFirstStart(isNew: boolean) {
   }
 
   return {
+    anew,
+    beginAnew: () => setAnew(true),
     step,
     answers: { ...answers, firstDay },
     recoveryCode: prepared?.recoveryCode ?? "",

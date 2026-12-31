@@ -203,8 +203,8 @@ test("setting up waits for what another tab has begun", async ({ newServer, stra
   await aMoment();
   expect(count(newServer, "POST /api/setup")).toBe(0);
   answer.release();
-  // The late answer takes away those keys, and not the new ones.
-  expect(await opening).toEqual(failed("signed_out"));
+  // Its answer was from a server without a household, which takes no keys away.
+  expect(await opening).toEqual(failed("server_empty"));
   expect(seen(await founding)).toEqual(home);
   expect(await keptBytes(page)).not.toBeNull();
   expect(await keeper.state()).toBe("signedIn");

@@ -75,7 +75,10 @@ const steps: Steps = {
       }
       here(false);
       // A session without the keys is of no use: the password brings both.
-      return (await askState()) === "new" ? "new" : "signedOut";
+      if ((await askState()) !== "new") {
+        return "signedOut";
+      }
+      return (await store.read()).known === null ? "new" : "emptied";
     });
   },
 
@@ -350,6 +353,10 @@ async function openKept(core: Core, refused = asItIs): Promise<Household> {
   const everything = await askBytes("GET", "/api/household").catch(async (error: unknown) => {
     // The only failure that makes the device forget: our server says that the session is over.
     if (failureOf(error) === "signed_out") {
+      // So does one that has lost its data, or that started without it. It knows nobody.
+      if ((await askState()) === "new") {
+        throw new Failed("server_empty");
+      }
       await forget("sessionOver");
     }
     return refused(error);

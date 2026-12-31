@@ -7,6 +7,7 @@ import { StandaloneLink } from "../parts/StandaloneLink";
 import { Waiting } from "../parts/Waiting";
 import { productName } from "../product";
 import { screens } from "../screens";
+import { Emptied } from "../screens/Emptied";
 import { FirstStart } from "../screens/FirstStart";
 import { KeysLeft } from "../screens/KeysLeft";
 import { NotReached } from "../screens/NotReached";
@@ -101,7 +102,12 @@ function WayIn({ session, start }: { session: Before; start: Start }) {
   const shown = window.isSecureContext
     ? session
     : { at: "signedOut" as const, why: null, telling: false };
-  const title = shown.at === "new" ? stepTitles[start.step - 1] : tabTitles[shown.at];
+  const emptied = shown.at === "new" && shown.emptied && !start.anew;
+  const title = emptied
+    ? "start.emptiedTitle"
+    : shown.at === "new"
+      ? stepTitles[start.step - 1]
+      : tabTitles[shown.at];
   useTabTitle(title ? text(title) : null);
   return (
     <>
@@ -112,7 +118,8 @@ function WayIn({ session, start }: { session: Before; start: Start }) {
         </main>
       )}
       {shown.at === "unknown" && <NotReached failure={shown.failure} trying={shown.again} />}
-      {shown.at === "new" && <FirstStart start={start} />}
+      {shown.at === "new" &&
+        (emptied ? <Emptied onBeginAnew={start.beginAnew} /> : <FirstStart start={start} />)}
       {shown.at === "signedOut" && <SignIn why={shown.why} telling={shown.telling} />}
       {shown.at === "keysLeft" && <KeysLeft />}
       {/* The pages about the app itself, which everyone may read before they sign in. */}

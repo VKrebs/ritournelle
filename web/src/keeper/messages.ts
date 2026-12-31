@@ -61,6 +61,9 @@ export const failures = [
   "wrong_origin",
 
   // What the server gave. Nothing of it is shown, and nothing on the device is changed.
+  /** The server has no household at all any more: perhaps its data was not connected as it started.
+   *  The keys stay, as they open the household once it is there again. Do not sign out. */
+  "server_empty",
   /** The household of the server is not the one that this device knows. The server was set up anew,
    *  or it is dishonest. */
   "other_household",
@@ -120,10 +123,11 @@ export function isFailure(word: unknown): word is Failure {
 }
 
 /**
- * `new`: this server has no household yet. `signedIn` is also said if the browser does not let its
+ * `new`: this server has no household yet. `emptied`: it has none, but this device was in one there,
+ * so its data may only not be connected. `signedIn` is also said if the browser does not let its
  * storage be read: keys may be in it. Then `open` fails, and signing out is what helps.
  */
-export type State = "new" | "signedOut" | "signedIn";
+export type State = "new" | "emptied" | "signedOut" | "signedIn";
 
 /**
  * Why something of the household cannot be read. The first four are signs of a dishonest server, or

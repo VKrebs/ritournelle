@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -225,6 +226,23 @@ export async function serve(from?: string) {
     restart: async () => {
       await stop(running.child);
       running = await start(data);
+    },
+    /**
+     * Starts the server on an empty folder, as if its data was not connected. Gives what connects
+     * it again.
+     */
+    loseData: async () => {
+      await stop(running.child);
+      const away = `${data}-away`;
+      renameSync(data, away);
+      mkdirSync(data);
+      running = await start(data);
+      return async () => {
+        await stop(running.child);
+        rmSync(data, { recursive: true, force: true });
+        renameSync(away, data);
+        running = await start(data);
+      };
     },
     /** Puts back the data that the server began with, as a backup does. */
     goBack: async () => {
