@@ -19,6 +19,8 @@ export type FieldProps = {
   live?: boolean;
   /** For the name of a person or a household, which begins with a capital. */
   capitals?: boolean;
+  /** Someone goes on to something else. */
+  onLeave?: () => void;
   /** It cannot be changed for now, as what is in it is being used. */
   readOnly?: boolean;
   ref?: Ref<HTMLInputElement>;
@@ -66,6 +68,7 @@ export function Field(props: Props) {
           readOnly={props.readOnly}
           value={value}
           onChange={(event) => props.onChange(event.target.value)}
+          onBlur={props.onLeave}
           onKeyDown={(event) => onKey?.(event.nativeEvent)}
           onKeyUp={(event) => onKey?.(event.nativeEvent)}
           aria-invalid={describedBy === null ? undefined : true}

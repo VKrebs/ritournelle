@@ -72,6 +72,10 @@ function withoutRuns(password: string): number {
   return count;
 }
 
+/** Whether these open the same, however a keyboard writes the accents. */
+export const isSame = (one: string, other: string) =>
+  settledPassword(one) === settledPassword(other);
+
 /** What is wrong with this password for this user, or `null`. */
 export function passwordProblem(password: string, userName: string): TextName | null {
   const settled = settledPassword(password);

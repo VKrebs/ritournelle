@@ -7,7 +7,7 @@ import { failureTexts } from "./failures";
 import { deviceTimeZone } from "./formats";
 import { Failed, type Failure, failureOf, keeper } from "./keeper";
 import { type TextName, useFormats } from "./language";
-import { passwordProblem } from "./passwords";
+import { isSame, passwordProblem } from "./passwords";
 import { endsWith } from "./recovery-code";
 import { setUp, setUpByOther } from "./session";
 
@@ -29,6 +29,8 @@ export type Answers = {
   firstDay: number | null;
   userName: string;
   password: string;
+  /** The same once more, as a mistake that nobody saw would cost the household. */
+  again: string;
   lastFour: string;
 };
 
@@ -48,6 +50,7 @@ const nothing = (): Answers => ({
   firstDay: null,
   userName: "",
   password: "",
+  again: "",
   lastFour: "",
 });
 
@@ -171,9 +174,15 @@ export function useFirstStart(isNew: boolean) {
       if (weak !== null) {
         return wrong("password", weak);
       }
+      if (chosen.again === "") {
+        return wrong("again", "start.noAgain");
+      }
+      if (!isSame(chosen.password, chosen.again)) {
+        return wrong("again", "start.notTheSame");
+      }
       // What was written down holds as long as nothing changed.
       if (prepared === null || parts.some((part) => prepared.answers[part] !== chosen[part])) {
-        const { lastFour: _, ...input } = chosen;
+        const { lastFour: _, again: __, ...input } = chosen;
         try {
           const { recoveryCode } = await keeper.prepare(input);
           setPrepared({ answers: chosen, recoveryCode });

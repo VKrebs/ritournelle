@@ -4,7 +4,7 @@ import type { FirstStart } from "../../first-start";
 import { useText } from "../../language";
 import { Field } from "../../parts/Field";
 import { PasswordField } from "../../parts/PasswordField";
-import { passwordProblem } from "../../passwords";
+import { isSame, passwordProblem } from "../../passwords";
 import { StepForm, useField } from "./StepForm";
 
 /** Someone who has typed nothing for so long, in milliseconds, is looking at what they typed. */
@@ -34,6 +34,11 @@ export function SignInChoice({ start }: { start: FirstStart }) {
   const problem = password === "" ? null : passwordProblem(password, userName);
   const paused = usePaused(password, problem !== null || spaced);
   const typed = field("password");
+  const repeated = field("again");
+  const [shown, setShown] = useState(false);
+  /** Whether the second field was left. While someone types in it, nothing is wrong yet. */
+  const [left, setLeft] = useState(false);
+  const differs = left && repeated.value !== "" && !isSame(password, repeated.value);
 
   useEffect(() => {
     // It is asked for again as the step ends, which then says that it did not come.
@@ -49,9 +54,24 @@ export function SignInChoice({ start }: { start: FirstStart }) {
           label={text("signIn.password")}
           autoComplete="new-password"
           live
+          shown={shown}
+          onShow={setShown}
           {...typed}
           error={typed.error ?? (paused && problem !== null ? text(problem) : null)}
           hint={paused && spaced ? text("start.spaceInPassword") : null}
+        />
+        <PasswordField
+          label={text("start.again")}
+          autoComplete="new-password"
+          live
+          shown={shown}
+          {...repeated}
+          onChange={(value) => {
+            setLeft(false);
+            repeated.onChange(value);
+          }}
+          onLeave={() => setLeft(true)}
+          error={repeated.error ?? (differs ? text("start.notTheSame") : null)}
         />
       </StepForm>
     </>

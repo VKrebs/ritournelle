@@ -269,10 +269,11 @@ test.describe("signed out", () => {
     await field(0).fill("Rue des Lilas");
     await field(1).fill("Léa");
     await send();
-    await expect(page.locator("[autocomplete=new-password]")).toBeVisible();
+    await expect(page.locator("[autocomplete=new-password]").first()).toBeVisible();
     await check();
     await field(0).fill("léa");
     await field(1).fill("a good password for Léa");
+    await field(2).fill("a good password for Léa");
     await send();
     await expect(page.locator("[data-recovery-code]")).toBeVisible();
     await check();

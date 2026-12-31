@@ -26,6 +26,7 @@ const words = {
     monday: "Monday",
     userName: "User name",
     password: "Password",
+    again: "The same password again",
     lastFour: "The last 4 characters of the code",
     next: "Continue",
     back: "Back",
@@ -43,6 +44,7 @@ const words = {
     monday: "Lundi",
     userName: "Nom d’utilisateur",
     password: "Mot de passe",
+    again: "Le même mot de passe encore une fois",
     lastFour: "Les 4 derniers caractères du code",
     next: "Continuer",
     back: "Retour",
@@ -86,9 +88,15 @@ async function goTo(page: Page, server: Server, step: 2 | 3 | 4, said: Words = e
     return;
   }
   await field(page, said.userName).fill(lilas.userName);
-  await field(page, said.password).fill(lilas.password);
+  await choose(page, lilas.password, said);
   await button(page, said.next).click();
   await expectStep(page, 4, said);
+}
+
+/** Types a password as it is chosen: twice. */
+async function choose(page: Page, password: string, said: Words = en) {
+  await field(page, said.password).fill(password);
+  await field(page, said.again).fill(password);
 }
 
 async function create(page: Page, said: Words = en) {
@@ -161,7 +169,7 @@ for (const [locale, viewport, said, zone, day] of [
 
     await expectStep(page, 3, said);
     await field(page, said.userName).fill("Léa ");
-    await field(page, said.password).fill(lilas.password);
+    await choose(page, lilas.password, said);
     await button(page, said.next).click();
 
     await expectStep(page, 4, said);
@@ -233,7 +241,7 @@ test("the way back keeps what was typed, and the recovery code if nothing change
   await expect(changed).toHaveCount(0);
 
   await button(start, en.back).click();
-  await field(start, en.password).fill("another long password for Léa");
+  await choose(start, "another long password for Léa");
   await button(start, en.next).click();
   await expectStep(start, 4);
   await expect(changed).toBeVisible();
@@ -298,7 +306,7 @@ test("an answer that is lost on the way is asked for again, and lets the person 
 
   // Nothing else can be sent in its place, and what was sent is shown again.
   await button(start, en.back).click();
-  await field(start, en.password).fill("another long password for Léa");
+  await choose(start, "another long password for Léa");
   await button(start, en.next).click();
   await expectStep(start, 4);
   await expect(said(start)).toContainText("The server may have your household already.");
@@ -442,6 +450,46 @@ test("a password is judged once typing stops, and again when it is sent", async 
   await expect(password).not.toHaveAttribute("aria-invalid");
 });
 
+test("a password is typed twice, and a mistake is told at the second", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 3);
+  await field(start, en.userName).fill("léa");
+  const [first, again] = [field(start, en.password), field(start, en.again)];
+  const wrong = start.getByText("This is not the same password.");
+  await first.fill(lilas.password);
+  await start.keyboard.press("Enter");
+  await expect(start.getByText("Type the same password again.")).toBeVisible();
+  await expect(again).toBeFocused();
+  // Not while it is being typed, but once the field is left.
+  await again.pressSequentially("Creme");
+  await expect(wrong).toHaveCount(0);
+  await again.blur();
+  await expect(wrong).toBeVisible();
+  await expect(again).toHaveAttribute("aria-invalid", "true");
+  await expect(first).not.toHaveAttribute("aria-invalid");
+  await button(start, en.next).click();
+  await expect(again).toBeFocused();
+  await expect(wrong).toBeVisible();
+  await expectStep(start, 3);
+
+  // One eye shows both.
+  const eye = start.getByRole("button", { name: "Show password" });
+  await expect(eye).toHaveCount(1);
+  await eye.click();
+  for (const one of [first, again]) {
+    await expect(one).toHaveAttribute("type", "text");
+  }
+  // Another keyboard writes the accents in another way, and it is the same password.
+  await again.fill(lilas.password.normalize("NFD"));
+  await expect(wrong).toHaveCount(0);
+  await start.keyboard.press("Enter");
+  await expectStep(start, 4);
+  await button(start, en.back).click();
+  await expect(again).not.toHaveValue("");
+});
+
 test("without the list of common passwords nobody goes on, until it is there", async ({
   start,
   newServer,
@@ -449,7 +497,7 @@ test("without the list of common passwords nobody goes on, until it is there", a
   await start.route("**/common-passwords-*.txt", (route) => route.abort());
   await goTo(start, newServer, 3);
   await field(start, en.userName).fill("marguerite");
-  await field(start, en.password).fill("manchesterunited");
+  await choose(start, "manchesterunited");
   await button(start, en.next).click();
   await expect(said(start)).toContainText("A part of the app did not load.");
   await start.unroute("**/common-passwords-*.txt");
@@ -470,7 +518,7 @@ test("names that cannot be used are told where they were typed", async ({ start,
   await field(start, en.name).fill("a".repeat(51));
   await start.keyboard.press("Enter");
   await field(start, en.userName).fill("l@éa");
-  await field(start, en.password).fill(lilas.password);
+  await choose(start, lilas.password);
   await start.keyboard.press("Enter");
   await expect(field(start, en.userName)).toBeFocused();
   await expect(start.getByText("Use only letters, digits and . _ or -.")).toBeVisible();
@@ -491,8 +539,9 @@ test("a password manager and a phone's keyboard know the fields", async ({ start
   await expect(field(start, en.userName)).toHaveAttribute("autocomplete", "username");
   await expect(field(start, en.password)).toHaveAttribute("autocomplete", "new-password");
   await expect(field(start, en.password)).toHaveAttribute("type", "password");
-  // Both in one form, which is how a manager tells that they belong together.
-  await expect(start.locator("form input")).toHaveCount(2);
+  await expect(field(start, en.again)).toHaveAttribute("autocomplete", "new-password");
+  // All in one form, which is how a manager tells that they belong together.
+  await expect(start.locator("form input")).toHaveCount(3);
   await expect(start.locator("form")).toHaveAttribute("method", "post");
 });
 
@@ -576,6 +625,8 @@ test("the whole first start works with the keyboard alone", async ({ start, newS
   await start.keyboard.type(lilas.userName);
   await tabTo(en.password);
   await start.keyboard.type(lilas.password);
+  await tabTo(en.again);
+  await start.keyboard.type(lilas.password);
   await start.keyboard.press("Enter");
   await expectStep(start, 4);
   const lastFour = (await shownCode(start)).slice(-4);
@@ -641,7 +692,7 @@ test("each step has no accessibility fault, and room on every screen", async ({
   await expectStep(start, 3);
   await check(3);
   await field(start, en.userName).fill(lilas.userName);
-  await field(start, en.password).fill(lilas.password);
+  await choose(start, lilas.password);
   await button(start, en.next).click();
   await expectStep(start, 4);
   await check(4);
