@@ -44,9 +44,11 @@ export function Form(props: Props) {
     // `post`, so that no browser ever puts what is typed here into an address.
     <form className={styles.form} method="post" noValidate onSubmit={submit}>
       {children}
-      <Button ref={button} variant="main" submits busy={busy}>
-        {action}
-      </Button>
+      <div className={styles.action}>
+        <Button ref={button} variant="main" submits busy={busy}>
+          {action}
+        </Button>
+      </div>
       <div className={styles.message}>
         <p role="status">{said ?? message}</p>
         {pause !== null && <p>{pause}</p>}

@@ -5,6 +5,12 @@
   gap: var(--space-1);
 }
 
+/* Under a field there is room for a sentence. Under a list among fields there is the same. */
+.among {
+  composes: select;
+  padding-block-end: calc(var(--space-1) + var(--line-room));
+}
+
 /* As wide as a list needs, and never wider than what holds it. */
 .box {
   position: relative;

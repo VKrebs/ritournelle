@@ -809,3 +809,51 @@ test("a look at another page changes nothing of the steps", async ({ start, newS
   await button(start, en.back).click();
   await expectStep(start, 1);
 });
+
+for (const viewport of [phone, computer]) {
+  test(`fields and lists have the same distance, ${viewport.width} px`, async ({
+    start,
+    newServer,
+  }) => {
+    await start.setViewportSize(viewport);
+    /** From the lower edge of each field or list to the label of the next. */
+    const gaps = () =>
+      start.locator("form").evaluate((form) => {
+        const labels = [...form.querySelectorAll("label")];
+        const fields = labels.map((label) => label.control as HTMLElement);
+        return labels.slice(1).map((label, at) => {
+          const above = (fields[at] as HTMLElement).getBoundingClientRect().bottom;
+          return Math.round(label.getBoundingClientRect().top - above);
+        });
+      });
+    await goTo(start, newServer, 2);
+    const [first, ...others] = await gaps();
+    expect(others).toEqual([first, first]);
+    await field(start, en.household).fill(lilas.householdName);
+    await field(start, en.name).fill(lilas.name);
+    await button(start, en.next).click();
+    await expectStep(start, 3);
+    expect(await gaps()).toEqual([first, first]);
+  });
+}
+
+test("the sentence of a mistake keeps its distance from the button", async ({
+  start,
+  newServer,
+}) => {
+  const distance = () =>
+    start.locator("form").evaluate((form) => {
+      const said = form.querySelector("[aria-invalid]")?.getAttribute("aria-describedby") ?? "";
+      const words = document.createRange();
+      words.selectNodeContents(document.getElementById(said) as HTMLElement);
+      const button = form.querySelector("[type=submit]") as HTMLElement;
+      return button.getBoundingClientRect().top - words.getBoundingClientRect().bottom;
+    });
+  await button(start, en.next).click();
+  await expect(start.locator("[aria-invalid]")).toHaveCount(1);
+  expect(await distance()).toBeGreaterThanOrEqual(12);
+  await goTo(start, newServer, 4);
+  await button(start, en.create).click();
+  await expect(start.locator("[aria-invalid]")).toHaveCount(1);
+  expect(await distance()).toBeGreaterThanOrEqual(12);
+});

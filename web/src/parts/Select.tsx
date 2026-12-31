@@ -20,7 +20,7 @@ export function Select<Value extends string>(props: Props<Value>) {
   const { label, quiet = false, inForm = false, options, value, onChange } = props;
   const id = useId();
   return (
-    <div className={styles.select}>
+    <div className={inForm ? styles.among : styles.select}>
       {!quiet && (
         <label htmlFor={id} className={inForm ? styles.strong : undefined}>
           {label}
