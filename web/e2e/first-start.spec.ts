@@ -650,6 +650,121 @@ test("a password is typed twice, and a mistake is told at the second", async ({
   await expect(again).not.toHaveValue("");
 });
 
+test("a space at an end of the password stops once, and is said", async ({ start, newServer }) => {
+  await goTo(start, newServer, 3);
+  await field(start, en.userName).fill("léa");
+  const password = field(start, en.password);
+  const stopped = start.getByText("It begins or ends with a space. If you mean it, continue.");
+  for (const typed of ["a good password for me ", " a good password for me"]) {
+    await choose(start, typed);
+    await start.keyboard.press("Enter");
+    await expect(stopped).toBeVisible();
+    await expect(password).toBeFocused();
+    await expectStep(start, 3);
+  }
+  // Without the space there is nothing to say.
+  await choose(start, "a good password for me");
+  await expect(stopped).toHaveCount(0);
+  await start.keyboard.press("Enter");
+  await expectStep(start, 4);
+  await button(start, en.back).click();
+  // Meant: the second time it goes on, with the password as it is.
+  await choose(start, "a good password for me ");
+  await button(start, en.next).click();
+  await expect(stopped).toBeVisible();
+  await button(start, en.next).click();
+  await expectStep(start, 4);
+  await create(start);
+  await expect(heading(start)).toHaveText("Today");
+  await start.getByRole("navigation").getByRole("link", { name: "Household" }).click();
+  await button(start, "Sign out").click();
+  await field(start, en.userName).fill("léa");
+  await field(start, en.password).fill("a good password for me ");
+  await button(start, "Sign in").click();
+  await expect(heading(start)).toHaveText("Household");
+});
+
+test("a mistake about the password goes when what it is about changes", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 3);
+  const [password, again] = [field(start, en.password), field(start, en.again)];
+  await field(start, en.userName).fill("marguerite");
+  await choose(start, "marguerite2026!!");
+  await button(start, en.next).click();
+  const mostly = start.getByText("This is mostly your user name.");
+  await expect(mostly).toBeVisible();
+  await field(start, en.userName).fill("léa");
+  await expect(mostly).toHaveCount(0);
+  await expect(password).not.toHaveAttribute("aria-invalid");
+
+  await again.fill("something else");
+  await password.fill(lilas.password);
+  await button(start, en.next).click();
+  await expect(again).toHaveAttribute("aria-invalid", "true");
+  await password.fill("something else");
+  await expect(again).not.toHaveAttribute("aria-invalid");
+});
+
+test("a name that is too long is told at once, with how long it may be", async ({
+  start,
+  newServer,
+}) => {
+  await goTo(start, newServer, 2);
+  const long = start.getByText("Use at most 50 characters.");
+  // The spaces around it go anyway.
+  await field(start, en.household).fill(` ${"é".repeat(51)} `);
+  await field(start, en.name).fill("a".repeat(51));
+  for (const name of [en.household, en.name]) {
+    await button(start, en.next).click();
+    await expectStep(start, 2);
+    await expect(field(start, name)).toBeFocused();
+    await expect(long).toHaveCount(1);
+    await field(start, name).fill(` ${"é".repeat(50)} `);
+  }
+  await button(start, en.next).click();
+  await expectStep(start, 3);
+  // The shared rules take the longest too.
+  await field(start, en.userName).fill("léa");
+  await choose(start, lilas.password);
+  await button(start, en.next).click();
+  await expectStep(start, 4);
+});
+
+test("the heading of a step says which one it is", async ({ start, newServer }) => {
+  await expect(heading(start)).toHaveAccessibleDescription("Step 1 of 4");
+  await goTo(start, newServer, 2);
+  await expect(heading(start)).toBeFocused();
+  await expect(heading(start)).toHaveAccessibleDescription("Step 2 of 4");
+});
+
+test("the address of the saved file ends with its step", async ({ start, newServer }) => {
+  await start.evaluate(() => {
+    const [make, end] = [URL.createObjectURL, URL.revokeObjectURL];
+    const open = new Set<string>();
+    Object.assign(window, { open_: open });
+    URL.createObjectURL = (file: Blob) => {
+      const address = make(file);
+      open.add(address);
+      return address;
+    };
+    URL.revokeObjectURL = (address) => {
+      open.delete(address);
+      end(address);
+    };
+  });
+  const open = () => start.evaluate(() => (window as unknown as { open_: Set<string> }).open_.size);
+  await goTo(start, newServer, 4);
+  for (let time = 0; time < 2; time += 1) {
+    await Promise.all([start.waitForEvent("download"), button(start, "Save as a file").click()]);
+  }
+  expect(await open()).toBeGreaterThan(0);
+  await button(start, en.back).click();
+  await expectStep(start, 3);
+  expect(await open()).toBe(0);
+});
+
 test("without the list of common passwords nobody goes on, until it is there", async ({
   start,
   newServer,
@@ -674,8 +789,8 @@ test("names that cannot be used are told where they were typed", async ({ start,
   await start.keyboard.press("Enter");
   await expect(field(start, en.name)).toBeFocused();
   await expect(start.getByText("Enter your name.")).toBeVisible();
-  // Only the shared rules know that a name is too long, once they make the household.
-  await field(start, en.name).fill("a".repeat(51));
+  // Only the shared rules know that a sign misleads, once they make the household.
+  await field(start, en.name).fill("L\u202eéa");
   await start.keyboard.press("Enter");
   await field(start, en.userName).fill("l@éa");
   await choose(start, lilas.password);
@@ -722,6 +837,7 @@ test("the recovery code can be copied, saved and printed", async ({
   const code = await shownCode(start);
   await button(start, "Copy").click();
   await expect(start.getByText("Copied.")).toBeVisible();
+  await expect(start.getByText("It stays in the clipboard")).toBeVisible();
   expect(await start.evaluate(() => navigator.clipboard.readText())).toBe(code);
 
   const [file] = await Promise.all([
@@ -731,6 +847,7 @@ test("the recovery code can be copied, saved and printed", async ({
   expect(file.suggestedFilename()).toBe("ritournelle-recovery-code.txt");
   const saved = await readFile(await file.path(), "utf8");
   expect(saved).toContain(code);
+  expect(saved).toContain("Ritournelle");
   expect(saved).toContain(newServer.url);
   expect(saved).toContain(lilas.userName);
   expect(saved).not.toContain(lilas.password);

@@ -6,6 +6,8 @@ type Props = {
   title: TextName;
   /** What stands over the heading, such as the way back. */
   above?: ReactNode;
+  /** The `id` of something in `above` that a screen reader says after the heading. */
+  describedBy?: string;
   children: ReactNode;
 };
 
@@ -15,13 +17,13 @@ export function focusHeading(options?: FocusOptions): void {
 }
 
 /** A screen: its heading, then its content. */
-export function Page({ title, above, children }: Props) {
+export function Page({ title, above, describedBy, children }: Props) {
   const text = useText();
   return (
     <main className={styles.page}>
       {above}
       {/* It takes the focus after a move to this screen, and after a notice is closed. */}
-      <h1 className={styles.title} tabIndex={-1}>
+      <h1 className={styles.title} tabIndex={-1} aria-describedby={describedBy}>
         {text(title)}
       </h1>
       {children}

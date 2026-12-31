@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { loadCommon } from "../../common-passwords";
-import type { FirstStart } from "../../first-start";
+import { type FirstStart, isSpaced } from "../../first-start";
 import { useText } from "../../language";
 import { Field } from "../../parts/Field";
 import { PasswordField } from "../../parts/PasswordField";
@@ -30,7 +30,7 @@ export function SignInChoice({ start }: { start: FirstStart }) {
   const text = useText();
   const field = useField(start);
   const { userName, password } = start.answers;
-  const spaced = password !== password.trim();
+  const spaced = isSpaced(password);
   const problem = password === "" ? null : passwordProblem(password, userName);
   const paused = usePaused(password, problem !== null || spaced);
   const typed = field("password");

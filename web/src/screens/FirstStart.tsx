@@ -1,5 +1,5 @@
 // The first start of a server: four steps, one screen each. What they do is in `first-start.ts`.
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { FirstStart as Start } from "../first-start";
 import { stepTitles } from "../first-start";
 import { useText } from "../language";
@@ -17,6 +17,7 @@ export function FirstStart({ start }: { start: Start }) {
   const text = useText();
   const { step, problem, doing, mark } = start;
   const shown = useRef(step);
+  const place = useId();
   const Content = steps[step];
 
   // So that the browser's own Back comes back to where one is.
@@ -38,9 +39,10 @@ export function FirstStart({ start }: { start: Start }) {
   return (
     <Page
       title={stepTitles[step - 1] as (typeof stepTitles)[number]}
+      describedBy={place}
       above={
         <div className={styles.above}>
-          <p>{text("start.step", { step, steps: stepTitles.length })}</p>
+          <p id={place}>{text("start.step", { step, steps: stepTitles.length })}</p>
           {step > 1 && (
             <Button busy={doing !== null} onClick={start.back}>
               {text("start.back")}

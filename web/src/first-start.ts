@@ -58,6 +58,19 @@ const nothing = (): Answers => ({
 /** A name without the spaces that a keyboard adds, as the shared rules want it. */
 const tidy = (name: string) => name.trim().replace(/\s+/g, " ");
 
+/** The longest name, in characters as `can_be_a_name` in `crates/core/src/names.rs` counts them. */
+const longestName = 50;
+
+/** Whether it begins or ends with a space, which someone may have pasted along. */
+export const isSpaced = (password: string) => password !== password.trim();
+
+/** Which mistakes go when this is typed anew, besides its own. */
+const alsoAbout: Partial<Record<keyof Answers, keyof Answers>> = {
+  // A password can be too much like the user name, and the second has to be like the first.
+  userName: "password",
+  password: "again",
+};
+
 /** Longer than any code: something else was pasted. The server would not even read it. */
 const longestCode = 64;
 
@@ -86,6 +99,8 @@ export function useFirstStart(isNew: boolean) {
   const [renewed, setRenewed] = useState(false);
   /** Whether only the setup code has to be typed again, as the server started again. */
   const [codeOnly, setCodeOnly] = useState(false);
+  /** The password that was stopped once for its space. Whoever goes on with it means it. */
+  const [stoppedFor, setStoppedFor] = useState<string | null>(null);
   const [doing, setDoing] = useState<TextName | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const steps = useSteps({
@@ -108,6 +123,7 @@ export function useFirstStart(isNew: boolean) {
       setSent(false);
       setRenewed(false);
       setCodeOnly(false);
+      setStoppedFor(null);
       setDoing(null);
       setProblem(null);
     }
@@ -163,8 +179,14 @@ export function useFirstStart(isNew: boolean) {
     if (householdName === "") {
       return wrong("householdName", "start.noHouseholdName");
     }
+    if ([...householdName].length > longestName) {
+      return wrong("householdName", "start.longName");
+    }
     if (name === "") {
       return wrong("name", "start.noName");
+    }
+    if ([...name].length > longestName) {
+      return wrong("name", "start.longName");
     }
     setAnswers({ ...answers, householdName, name });
     setProblem(null);
@@ -192,6 +214,10 @@ export function useFirstStart(isNew: boolean) {
       }
       if (!isSame(chosen.password, chosen.again)) {
         return wrong("again", "start.notTheSame");
+      }
+      if (isSpaced(chosen.password) && chosen.password !== stoppedFor) {
+        setStoppedFor(chosen.password);
+        return wrong("password", "start.spaceMeant");
       }
       // What was written down holds as long as nothing changed.
       if (prepared === null || parts.some((part) => prepared.answers[part] !== chosen[part])) {
@@ -267,7 +293,8 @@ export function useFirstStart(isNew: boolean) {
     /** Takes what is typed. What was wrong with it is not said any more. */
     change(part: keyof Answers, value: string | number) {
       setAnswers({ ...answers, [part]: value });
-      setProblem(problem?.under === part ? null : problem);
+      const about: (string | undefined)[] = [part, alsoAbout[part]];
+      setProblem(about.includes(problem?.under) ? null : problem);
     },
     back() {
       setProblem(null);
