@@ -12,7 +12,10 @@ const test = base.extend<{ build: Awaited<ReturnType<typeof serveCopy>> }>({
     await build.remove();
   },
   // On both servers. They have one cookie, as a browser tells no ports apart.
-  storageState: ({ shared, build }, use) => {
+  storageState: ({ shared, build, signedIn }, use) => {
+    if (!signedIn) {
+      return use(undefined);
+    }
     const [there, here] = [signedInAt(shared), signedInAt(build.url)];
     return use({ ...there, origins: [...there.origins, ...here.origins] });
   },
@@ -198,6 +201,27 @@ test("the app opens when the server cannot be reached", async ({ page, build }) 
   // A file of the app is itself, also when opened in a tab.
   const image = await page.goto(`${build.url}/icons/icon-192.png`);
   expect(image?.headers()["content-type"]).toBe("image/png");
+});
+
+test.describe("signed out", () => {
+  test.use({ signedIn: false });
+
+  test("the app opens when the server cannot be reached, and says so", async ({ page, build }) => {
+    await visit(page, build.url);
+    await expect(heading(page)).toHaveText("Welcome back");
+    await build.stop();
+    for (const { path } of screenList) {
+      await page.goto(build.url + path);
+      const titles: Record<string, string> = {
+        "/about": "About",
+        "/server-knows": "What this server knows",
+      };
+      await expect(heading(page)).toHaveText(titles[path] ?? "The app cannot open yet");
+    }
+    await page.goto(build.url);
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(page.locator("form")).toHaveCount(0);
+  });
 });
 
 test.describe("in French", () => {

@@ -21,8 +21,8 @@ const types: Record<string, string> = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
 };
 
-/** What Today says in the copy after so many upgrades. */
-export const textOfBuild = (build: number) => (build === 1 ? "No chores yet." : `Build ${build}.`);
+/** What the navigation calls History in the copy after so many upgrades. */
+export const textOfBuild = (build: number) => (build === 1 ? "History" : `Build ${build}.`);
 
 /** What the build puts into the worker, as `vite.config.ts` writes it. */
 const workerData = (folder: string) =>

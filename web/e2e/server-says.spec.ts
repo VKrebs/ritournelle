@@ -138,6 +138,36 @@ for (const [what, changes, words, listed] of [
   });
 }
 
+for (const why of ["older", "swapped", "missing"] as const) {
+  test(`what the server does not give is not blamed on the device: ${why}`, async ({ page }) => {
+    const members = [home.members[0], { id: "2", name: null, manager: false }];
+    const unread = [null, "2", "3"].map((of) => ({ of, why, by: null }));
+    const open = { ...home, name: null, timeZone: null, firstDay: null, members, unread };
+    await fakes(page, { open: open as Household });
+    await page.goto("/household");
+    const main = page.getByRole("main");
+    for (const words of [
+      "The server does not give the right name and settings of the household.",
+      "The server does not give the right name of at least one member.",
+      "The server does not give the right name of a former member.",
+    ]) {
+      await expect(main).toContainText(words);
+    }
+    // What to do is said once.
+    await expect(main.getByText(/copied back from an earlier day/)).toHaveCount(1);
+    await expect(main).not.toContainText("cannot be read");
+  });
+}
+
+test("no area says that it is empty while the household is not open", async ({ page }) => {
+  await fakes(page, { open: { failure: "unreachable" } });
+  for (const path of ["/", "/calendar", "/history", "/chores"]) {
+    await page.goto(path);
+    await expect(problem(page)).toContainText("Your household could not be opened.");
+    await expect(page.getByRole("main")).not.toContainText(/ yet\./);
+  }
+});
+
 test.describe("on a journey", () => {
   test.use({ timezoneId: "Pacific/Auckland" });
 

@@ -29,6 +29,7 @@ export {
   type SetUpInput,
   type State,
   type Unread,
+  type UnreadReason,
 } from "./keeper/messages";
 
 type Waiting = { resolve(result: unknown): void; reject(failed: Failed): void };
