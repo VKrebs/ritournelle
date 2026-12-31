@@ -10,11 +10,14 @@ import {
   fillIn,
   gate,
   heading,
+  impatient,
   leftBehind,
   lookAgain,
   phone,
   problem,
+  said,
   submit,
+  wait,
 } from "./session-tools.ts";
 
 for (const viewport of [phone, computer]) {
@@ -184,4 +187,111 @@ test("a session that is over leads to the sign-in screen, and back", async ({
   await fillIn(page, lilas.userName, lilas.password);
   await submit(page).click();
   await expect(heading(page)).toHaveText("History");
+});
+
+for (const [how, endless] of [
+  ["late", false],
+  ["never", true],
+] as const) {
+  test(`whoever signs in again stays in, though the sign-out before is answered ${how}`, async ({
+    page,
+    context,
+    server,
+  }) => {
+    test.setTimeout(60_000);
+    await changeWorker(page, impatient);
+    const ends = asks("DELETE", "/api/session");
+    let opened = 0;
+    let ended = 0;
+    server.put(async (asked, forward) => {
+      const answer = await forward();
+      if (asksHousehold(asked)) {
+        opened += 1;
+        // The first is slow, so that signing out does not wait for it.
+        await (opened === 1 && wait(1_500));
+      } else if (ends(asked)) {
+        ended += 1;
+        await (ended === 1 && wait(endless ? 20_000 : 2_000));
+      }
+      return answer;
+    });
+    await page.goto("/household");
+    await expect.poll(() => opened).toBe(1);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(heading(page)).toHaveText("Welcome back");
+    await fillIn(page, lilas.userName, lilas.password);
+    await submit(page).click();
+    const member = page.locator("[data-member]");
+    await expect(member).toHaveText(["Léa"], { timeout: 20_000 });
+    // Longer than every answer and every wait of before.
+    await wait(4_500);
+    await expect(member).toHaveText(["Léa"]);
+    expect(await context.cookies()).toHaveLength(1);
+    await page.reload();
+    await expect(member).toHaveText(["Léa"]);
+    await expect(problem(page)).toHaveCount(0);
+  });
+}
+
+test("the server that does not hear of a sign-out is told about at once, and nothing moves", async ({
+  page,
+  server,
+}) => {
+  await changeWorker(page, impatient);
+  await page.goto("/household");
+  await expect(page.getByRole("main")).toContainText("Rue des Lilas");
+  server.put(async (asked, forward) => {
+    if (asks("DELETE", "/api/session")(asked)) {
+      await wait(20_000);
+    }
+    return forward();
+  });
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(heading(page)).toHaveText("Welcome back");
+  expect(await leftBehind(page)).toMatchObject({ member: null });
+  const places = () =>
+    page
+      .locator("main :is(input, button)")
+      .evaluateAll((all) => all.map((element) => element.getBoundingClientRect().top));
+  const before = await places();
+  await expect(said(page)).toHaveText(
+    "You are signed out on this device. The server is still being told.",
+  );
+  expect(await places()).toEqual(before);
+  await expect(said(page)).toContainText("But the server could not be told");
+  expect(await places()).toEqual(before);
+});
+
+test("keys that were not deleted are told in every tab", async ({ page, context }) => {
+  const other = await context.newPage();
+  for (const tab of [page, other]) {
+    await changeWorker(
+      tab,
+      "IDBObjectStore.prototype.delete = () => { throw new DOMException('Refused.'); };",
+    );
+    await tab.goto("/household");
+    await expect(tab.getByRole("main")).toContainText("Rue des Lilas");
+  }
+  await page.getByRole("button", { name: "Sign out" }).click();
+  for (const tab of [page, other]) {
+    await expect(heading(tab)).toHaveText("Something is left on this device");
+    await expect(tab.locator("body")).not.toContainText("Rue des Lilas");
+  }
+});
+
+test("a session that is over is told with its reason in every tab", async ({ page, context }) => {
+  const other = await context.newPage();
+  for (const tab of [page, other]) {
+    await tab.goto("/household");
+    await expect(tab.getByRole("main")).toContainText("Rue des Lilas");
+  }
+  const { origin } = new URL(page.url());
+  await context.request.delete(`${origin}/api/session`, { headers: { origin } });
+  await page.reload();
+  for (const tab of [page, other]) {
+    await expect(heading(tab)).toHaveText("Welcome back");
+    await expect(said(tab)).toHaveText(
+      "This device is not signed in any more. Sign in to see your household.",
+    );
+  }
 });

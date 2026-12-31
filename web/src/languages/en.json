@@ -9,6 +9,7 @@
   "signIn.noPassword": "Enter your password.",
   "signIn.doing": "Signing in… This can take a few seconds.",
   "signIn.spaceInPassword": "The password began or ended with a space. Was that meant?",
+  "signIn.telling": "You are signed out on this device. The server is still being told.",
   "signIn.older": "The server has an older state of your household than this browser knows. Either a backup was restored, or someone has tampered with the server. Go on only if you know that a backup was restored. If not, ask the person who runs the server first.",
   "signIn.notNow": "Not now",
   "signIn.goOn": "Go on with the older state",

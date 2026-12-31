@@ -2,7 +2,7 @@
 // The keeper knows it. This asks the keeper, and asks again when the answer may be another one.
 import { useSyncExternalStore } from "react";
 import { type Day, useDay } from "./day";
-import { type Failure, failureOf, type Household, keeper } from "./keeper";
+import { type Change, Failed, type Failure, failureOf, type Household, keeper } from "./keeper";
 
 export type Session =
   /** Nobody knows yet, and nothing says that someone was signed in. */
@@ -11,8 +11,14 @@ export type Session =
   | { at: "unknown"; failure: Failure; again: boolean }
   /** This server has no household yet. */
   | { at: "new" }
-  /** `why` is what the person should know of how it came to this. */
-  | { at: "signedOut"; why: Failure | null }
+  /**
+   * `why` is what the person should know of how it came to this. `telling` while the server still
+   * has to hear of the sign-out.
+   */
+  | { at: "signedOut"; why: Failure | null; telling: boolean }
+  /** Someone signed out, but the browser did not delete the keys. Only a page that is loaded again
+   *  can do more. */
+  | { at: "keysLeft" }
   /** The areas are shown at once. The household follows, or the reason why it does not. */
   | { at: "signedIn"; household: Household | null; opening: boolean; failure: Failure | null };
 
@@ -21,6 +27,16 @@ type SignedIn = Extract<Session, { at: "signedIn" }>;
 const nothingYet: SignedIn = { at: "signedIn", household: null, opening: true, failure: null };
 
 let session: Session = keeper.seemsSignedIn() ? nothingYet : { at: "asking" };
+
+/**
+ * Goes up each time that someone signs in or out, as far as this tab knows. An answer to what was
+ * asked before that is outdated, as the keeper does not do everything in order.
+ */
+let turn = 0;
+/** Whether someone is signing in or setting up in this tab: how that ends says who is here. */
+let entering = false;
+/** The sign-out that was asked for here last, until it is over or someone signs in again. */
+let leaving: object | null = null;
 
 const readers = new Set<() => void>();
 
@@ -38,51 +54,42 @@ function show(next: Session): void {
   }
 }
 
-/** How often this tab learnt that nobody is signed in: what was asked before then is outdated. */
-let departures = 0;
-/** Whether the person asked for it here, so that it needs no explanation. */
-let leaving = false;
-
-/**
- * Nobody is signed in here any more. A reason that is on the screen already stays, unless it is
- * that the keys are still there: nothing else matters then.
- */
+/** Nobody is signed in here any more. A reason that is on the screen already stays. */
 function showSignedOut(why: Failure | null): void {
-  departures += 1;
-  if (
-    session.at !== "signedOut" ||
-    why === "not_deleted" ||
-    (session.why === null && why !== null)
-  ) {
-    show({ at: "signedOut", why });
+  turn += 1;
+  if (why === "not_deleted") {
+    show({ at: "keysLeft" });
+  } else {
+    const before = session.at === "signedOut" ? session.why : null;
+    show({ at: "signedOut", why: before ?? why, telling: leaving !== null });
   }
 }
 
-/** Whether the keys could not be deleted. Only a page that is loaded again can do more. */
-const keysAreLeft = () => session.at === "signedOut" && session.why === "not_deleted";
-
 /** Asks who is here, and opens their household. */
 async function look(): Promise<void> {
-  if (keysAreLeft()) {
+  if (session.at === "keysLeft") {
     return;
   }
   if (session.at === "unknown") {
     show({ ...session, again: true });
   }
-  const before = departures;
+  const asked = turn;
   try {
     const state = await keeper.state();
-    if (state === "signedOut") {
-      showSignedOut(null);
-    } else if (before !== departures) {
-      // Someone signed out meanwhile. If another one signs in, a word of it comes.
+    if (asked !== turn) {
       return;
-    } else if (state === "signedIn") {
+    }
+    if (state === "signedIn") {
       await open();
+    } else if (state === "signedOut") {
+      showSignedOut(null);
     } else {
       show({ at: "new" });
     }
   } catch (error) {
+    if (asked !== turn) {
+      return;
+    }
     const failure = failureOf(error);
     if (session.at === "signedIn" && failure !== "unreachable" && failure !== "other_tab") {
       // The keeper itself does not run. The areas do.
@@ -95,41 +102,41 @@ async function look(): Promise<void> {
 }
 
 async function open(): Promise<void> {
-  show(session.at === "signedIn" ? { ...session, opening: true } : nothingYet);
-  const before = departures;
+  const before = session.at === "signedIn" ? session : nothingYet;
+  show({ ...before, opening: true });
+  const asked = turn;
   try {
     const household = await keeper.open();
-    if (before === departures) {
-      leaving = false;
+    if (asked === turn) {
+      leaving = null;
       show({ at: "signedIn", household, opening: false, failure: null });
     }
   } catch (error) {
+    if (asked !== turn) {
+      return;
+    }
     const failure = failureOf(error);
     if (failure === "signed_out" || failure === "not_deleted") {
-      showSignedOut(leaving && failure === "signed_out" ? null : failure);
-    } else if (session.at === "signedIn" && before === departures) {
-      show({ ...session, opening: false, failure });
+      showSignedOut(failure);
+    } else {
+      show({ ...before, opening: false, failure });
     }
   }
 }
 
-/** Whether the word that someone signed in here is still to come from our own `signIn`. */
-let ownWord = false;
-
 /** Someone signed in or out, in this tab or another. */
-function follow(): void {
-  if (!keeper.seemsSignedIn()) {
-    if (session.at === "new") {
-      // It is about the keys of an earlier household, which the first start clears away.
-      return;
+function follow(change: Change): void {
+  if (change === "signedIn") {
+    if (!entering && !(session.at === "signedIn" && session.household !== null)) {
+      void look();
     }
+  } else if (change === "keysLeft") {
+    showSignedOut("not_deleted");
+  } else if (session.at !== "new" && session.at !== "keysLeft") {
     // At once, so that nothing of the household stays on the screen. The keeper is not asked: of a
-    // storage that it cannot read, it says that someone may be signed in.
-    showSignedOut(null);
-  } else if (ownWord) {
-    ownWord = false;
-  } else {
-    void look();
+    // storage that it cannot read, it says that someone may be signed in. On a new server the word
+    // is about the keys of an earlier household, which the first start clears away.
+    showSignedOut(change === "sessionOver" ? "signed_out" : null);
   }
 }
 
@@ -156,6 +163,26 @@ export function startSession(): void {
 /** Tries again, as the person asks for it. */
 export const tryAgain = (): void => void look();
 
+/** Lets someone in. If that fails, it says who is here all the same, and is rejected. */
+async function enter(step: () => Promise<Household>): Promise<void> {
+  turn += 1;
+  entering = true;
+  leaving = null;
+  try {
+    const household = await step();
+    turn += 1;
+    show({ at: "signedIn", household, opening: false, failure: null });
+  } catch (error) {
+    if (failureOf(error) === "not_deleted") {
+      // The keys of whoever was here before.
+      showSignedOut("not_deleted");
+    }
+    throw error;
+  } finally {
+    entering = false;
+  }
+}
+
 /**
  * Signs in, or is rejected as `keeper.signIn` is. With `acceptOlder` it goes on although the server
  * has an older state than this browser knows: only for a person who was asked, and decided so.
@@ -165,16 +192,12 @@ export async function signIn(
   password: string,
   acceptOlder: boolean,
 ): Promise<void> {
-  ownWord = true;
   try {
-    const household = await keeper.signIn(userName, password, { acceptOlder });
-    leaving = false;
-    show({ at: "signedIn", household, opening: false, failure: null });
+    await enter(() => keeper.signIn(userName, password, { acceptOlder }));
   } catch (error) {
-    ownWord = false;
-    if (failureOf(error) === "not_deleted") {
-      // The keys of whoever was here before.
-      showSignedOut("not_deleted");
+    if (session.at !== "keysLeft" && keeper.seemsSignedIn()) {
+      // In another tab, meanwhile.
+      void look();
     }
     throw error;
   }
@@ -185,44 +208,49 @@ export const setUpByOther = (): void => showSignedOut("already_set_up");
 
 /** Sets up the server with what was prepared, or is rejected as `keeper.setUp` is. */
 export async function setUp(): Promise<void> {
-  ownWord = true;
   try {
-    const household = await keeper.setUp();
-    leaving = false;
-    show({ at: "signedIn", household, opening: false, failure: null });
+    await enter(keeper.setUp);
   } catch (error) {
-    ownWord = false;
     const failure = failureOf(error);
-    if (failure === "not_deleted") {
-      // The keys of whoever was here before.
-      showSignedOut(failure);
-    } else if (keeper.seemsSignedIn()) {
+    if (failure !== "not_deleted" && keeper.seemsSignedIn()) {
       // The household is there, and its keys are kept. Only opening it failed.
       return look();
-    } else if (failure === "already_set_up") {
-      setUpByOther();
-    } else if (failure === "not_prepared" && (await keeper.state()) !== "new") {
+    }
+    if (
+      failure === "already_set_up" ||
       // The server took what was sent before the worker stopped.
+      (failure === "not_prepared" && (await keeper.state()) !== "new")
+    ) {
       setUpByOther();
     }
     throw error;
   }
 }
 
-/** Signs out. It is rejected only if someone is still signed in then. */
+/**
+ * Signs out. The sign-in screen is there as soon as the keys are gone. How it ends after that is of
+ * interest only until someone signs in here again. It is rejected if someone is still signed in.
+ */
 export async function signOut(): Promise<void> {
-  leaving = true;
+  const mine = {};
+  leaving = mine;
+  // The household may still be on its way.
+  turn += 1;
+  let why: Failure | null = null;
   try {
     await keeper.signOut();
-    showSignedOut(null);
   } catch (error) {
-    const failure = failureOf(error);
-    if (failure !== "session_left" && failure !== "not_deleted") {
-      leaving = false;
-      throw error;
-    }
-    showSignedOut(failure);
+    why = failureOf(error);
   }
+  if (leaving !== mine) {
+    return;
+  }
+  leaving = null;
+  if (why !== null && why !== "session_left" && why !== "not_deleted") {
+    void look();
+    throw new Failed(why);
+  }
+  showSignedOut(why);
 }
 
 export function useSession(): Session {

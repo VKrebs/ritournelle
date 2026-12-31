@@ -19,6 +19,7 @@ import {
 } from "./keeper/messages";
 
 export {
+  type Change,
   Failed,
   type Failure,
   failureOf,
@@ -140,15 +141,15 @@ const mark = "signedIn";
 /** Only for what a worker says, of this tab or another: only they know. */
 const setMark = (signedIn: boolean) => keep(mark, signedIn ? "yes" : null);
 
-const readers = new Set<() => void>();
+const readers = new Set<(change: Change) => void>();
 
 /** Hears from the workers of every tab, also from its own. */
 function followTabs(): void {
   const tabs = new BroadcastChannel(channelName);
   tabs.onmessage = ({ data }: MessageEvent<Change>) => {
-    setMark(data === "signedIn");
+    setMark(data === "signedIn" || data === "keysLeft");
     for (const reader of readers) {
-      reader();
+      reader(data);
     }
   };
 }
@@ -198,16 +199,18 @@ export const keeper = {
   open: (): Promise<Household> => ask("open"),
 
   /**
-   * Removes the keys from this device, also if another tab does not answer. It does so too if it
-   * fails with `session_left`, but perhaps not with `not_deleted`.
+   * Removes the keys from this device, also if another tab does not answer, and says so to
+   * `follow`. Then it tells the server, which can take long: someone may have signed in again by the
+   * time that this settles. The keys are gone too if it fails with `session_left`, but perhaps not
+   * with `not_deleted`.
    */
   signOut: (): Promise<void> => ask("signOut"),
 
   /**
    * Calls `changed` after someone signed in or out, in this tab or another, or their session
-   * ended. Ask `state` then. Gives the function that ends it.
+   * ended. Gives the function that ends it.
    */
-  follow(changed: () => void): () => void {
+  follow(changed: (change: Change) => void): () => void {
     readers.add(changed);
     return () => {
       readers.delete(changed);

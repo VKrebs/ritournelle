@@ -24,7 +24,7 @@ test("signing out in one tab signs out the other", async ({ context, server }) =
   expect(await one.state()).toBe("signedIn");
   expect(await two.state()).toBe("signedIn");
   const heard = second.evaluate(
-    () => new Promise<void>((resolve) => window.keeperForTests.follow(resolve)),
+    () => new Promise<void>((resolve) => window.keeperForTests.follow(() => resolve())),
   );
 
   expect(await one.signOut()).toBeUndefined();
@@ -40,7 +40,7 @@ test("signing out in one tab signs out the other", async ({ context, server }) =
 
   // And back again, in both.
   const back = second.evaluate(
-    () => new Promise<void>((resolve) => window.keeperForTests.follow(resolve)),
+    () => new Promise<void>((resolve) => window.keeperForTests.follow(() => resolve())),
   );
   expect(seen(await one.signIn(userName, password))).toEqual(home);
   await back;
@@ -297,7 +297,8 @@ test("a tab that does not answer holds nobody up for ever", async ({ context, se
   expect(await keeper.state()).toBe("signedIn");
   expect(await keeper.open()).toEqual(failed("other_tab"));
   expect(await keeper.signIn(userName, password)).toEqual(failed("other_tab"));
-  expect(await keeper.signOut()).toBeUndefined();
+  // The keys go all the same. Only the server does not hear of it.
+  expect(await keeper.signOut()).toEqual(failed("session_left"));
   expect(await keptBytes(page)).toBeNull();
   expect(await keeper.state()).toEqual(failed("other_tab"));
   await silent.close();
@@ -312,11 +313,14 @@ test("a tab that wakes up after a sign-out does not bring the keys back", async 
   const answer = holdAnswer(server, asksHousehold);
   const opening = keeperOf(first).open();
   await answer.isReached();
-  // It waits a few seconds for the other tab, and no longer.
-  expect(await keeperOf(second).signOut()).toBeUndefined();
-  expect(await keptBytes(second)).toBeNull();
+  // It waits a few seconds for the other tab, and no longer. The server hears of it in its turn.
+  const leaving = keeperOf(second).signOut();
+  await expect.poll(() => keptBytes(second)).toBeNull();
+  expect(count(server, "DELETE /api/session")).toBe(0);
   answer.release();
   expect(await opening).toEqual(failed("signed_out"));
+  expect(await leaving).toBeUndefined();
+  expect(await context.cookies()).toEqual([]);
   expect(await keptBytes(second)).toBeNull();
   expect(await keeperOf(first).state()).toBe("signedOut");
   expect(await keeperOf(first).seemsSignedIn()).toBe(false);
@@ -331,10 +335,13 @@ test("a sign-out ends what another tab has begun, also a sign-in or a set-up", a
   let answer = holdAnswer(server, asksHousehold);
   const entering = keeperOf(first).signIn(userName, password);
   await answer.isReached();
-  expect(await keeperOf(second).signOut()).toBeUndefined();
+  // The keys of this sign-in are not there yet, so only a wait shows that the other tab is done.
+  let leaving = keeperOf(second).signOut();
+  await new Promise((resolve) => setTimeout(resolve, 3500));
   answer.release();
   // The session was not refused by the browser: someone ended it.
   expect(await entering).toEqual(failed("signed_out"));
+  expect(await leaving).toBeUndefined();
   expect(await keptBytes(second)).toBeNull();
   expect(await stranger.cookies()).toEqual([]);
 
@@ -343,9 +350,11 @@ test("a sign-out ends what another tab has begun, also a sign-in or a set-up", a
   answer = holdAnswer(newServer, to("POST", "/api/setup"));
   const founding = keeper.setUp();
   await answer.isReached();
-  expect(await keeperOf(other).signOut()).toBeUndefined();
+  leaving = keeperOf(other).signOut();
+  await new Promise((resolve) => setTimeout(resolve, 3500));
   answer.release();
   expect(await founding).toEqual(failed("signed_out"));
+  expect(await leaving).toBeUndefined();
   expect(await keptBytes(page)).toBeNull();
   expect(await stranger.cookies()).toEqual([]);
   // The household is there, and sent again it lets its founder in.

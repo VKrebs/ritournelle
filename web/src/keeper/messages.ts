@@ -220,4 +220,11 @@ export type Told =
 /** The channel on which every tab hears that someone signed in or out. */
 export const channelName = "ritournelle";
 
-export type Change = "signedIn" | "signedOut";
+export type Change =
+  | "signedIn"
+  /** Someone signed out: the keys are gone. */
+  | "signedOut"
+  /** The server said that the session is over: the keys are gone. */
+  | "sessionOver"
+  /** The session is over, or somebody ended it, but the browser did not delete the keys. */
+  | "keysLeft";

@@ -48,10 +48,15 @@ const soon = 3_000;
 /** How long it may take to end a session that is of no use, after a failure. */
 const tidying = 5_000;
 
+/** How often someone signed in here, in this tab or another. */
+let entered = 0;
+
 const device = deviceName(navigator.userAgent);
 const tabs = new BroadcastChannel(channelName);
 tabs.onmessage = ({ data }: MessageEvent<Change>) => {
-  if (data === "signedOut") {
+  if (data === "signedIn") {
+    entered += 1;
+  } else {
     store.signedOutElsewhere();
   }
 };
@@ -110,7 +115,7 @@ const steps: Steps = {
           throw error;
         });
         ready.kept = true;
-        tabs.postMessage("signedIn" satisfies Change);
+        arrived();
       }
       const household = await openKept(core, cookieRefused).catch((error: unknown) => {
         const failure = failureOf(error);
@@ -152,33 +157,51 @@ const steps: Steps = {
   },
 
   async signOut() {
-    const leaves = async () => {
-      // First, as the person wants the keys gone from this device, whether or not the server
-      // hears it.
-      const left = await forget().then(
+    // First, as the person wants the keys gone from this device, whether or not the server hears
+    // it. What another tab does later cannot bring them back: see `store.write`.
+    const left = await alone(() => forget("signedOut"), soon)
+      .catch((error: unknown) => {
+        if (failureOf(error) !== "other_tab") {
+          throw error;
+        }
+        return forget("signedOut");
+      })
+      .then(
         () => null,
         (error: unknown) => failed(error),
       );
-      const ended = await endSession().then(
-        () => true,
-        () => false,
-      );
-      if (left !== null) {
-        throw left;
+    const before = entered;
+    // This waits its turn, so that its late answer takes the cookie of nobody else.
+    const ended = await alone(async () => {
+      // Nobody can sign in over keys that are still there.
+      if (left !== null || !(await isSomeoneIn(before))) {
+        await endSession();
       }
-      if (!ended) {
-        throw new Failed("session_left");
-      }
-    };
-    await alone(leaves, soon).catch((error: unknown) => {
-      if (failureOf(error) !== "other_tab") {
-        throw error;
-      }
-      // What that tab does later cannot bring the keys back: see `store.write`.
-      return leaves();
-    });
+    }).then(
+      () => true,
+      () => false,
+    );
+    if (left !== null) {
+      throw left;
+    }
+    if (!ended) {
+      throw new Failed("session_left");
+    }
   },
 };
+
+/**
+ * Whether someone signed in since the keys were removed. Then the earlier session is over already:
+ * see `signInWith`.
+ */
+async function isSomeoneIn(before: number): Promise<boolean> {
+  return store.read().then(
+    // Without a storage, another tab has its keys for itself, and only its word tells.
+    ({ kept, since }) => kept !== null || (since.stored === null && entered !== before),
+    // Nobody signs in over a storage that cannot be read.
+    () => false,
+  );
+}
 
 /** Whether someone is signed in here: what this device keeps says so, not the server. */
 async function hasKeys(): Promise<boolean> {
@@ -270,7 +293,7 @@ async function signInWith(core: Core, attempt: Attempt, acceptOlder: boolean) {
     const opened = core.open_new(unlocked, everything, knew ?? undefined, acceptOlder);
     const { household, kept } = taken(opened);
     await keep(core, kept, since);
-    tabs.postMessage("signedIn" satisfies Change);
+    arrived();
     return { household, lock: attempt.lock_again(unlocked, kept) };
   } catch (error) {
     const known = failed(error);
@@ -287,9 +310,11 @@ async function leave(): Promise<store.Since> {
   if (await hasKeys()) {
     const left = await store.remove();
     if (left === "keys") {
+      word("keysLeft");
       throw new Failed("not_deleted");
     }
-    gone();
+    here(false);
+    word("signedOut");
   }
   return (await store.read()).since;
 }
@@ -323,7 +348,7 @@ async function openKept(core: Core, refused = asItIs): Promise<Household> {
   const everything = await askBytes("GET", "/api/household").catch(async (error: unknown) => {
     // The only failure that makes the device forget: our server says that the session is over.
     if (failureOf(error) === "signed_out") {
-      await forget();
+      await forget("sessionOver");
     }
     return refused(error);
   });
@@ -378,22 +403,26 @@ async function endSession(within?: number): Promise<void> {
   });
 }
 
-/** Removes the keys, and says so to every tab. It fails if some may still be there. */
-async function forget(): Promise<void> {
+/** Removes the keys, and tells every tab why. It fails if some may still be there. */
+async function forget(why: "signedOut" | "sessionOver"): Promise<void> {
   const left = await store.remove();
   if (left !== "keys") {
-    gone();
+    here(false);
   }
+  word(left === "nothing" ? why : "keysLeft");
   if (left !== "nothing") {
     throw new Failed("not_deleted");
   }
 }
 
-/** Tells every tab that this device keeps no keys any more. */
-function gone(): void {
-  here(false);
-  tabs.postMessage("signedOut" satisfies Change);
+/** Tells every tab that someone signed in. */
+function arrived(): void {
+  entered += 1;
+  word("signedIn");
 }
+
+/** Tells every tab, also this one. */
+const word = (change: Change) => tabs.postMessage(change);
 
 /** What went wrong, if it was foreseen. The shared rules say it with a word. */
 function failed(error: unknown): Failed {

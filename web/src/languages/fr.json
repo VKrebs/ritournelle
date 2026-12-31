@@ -9,6 +9,7 @@
   "signIn.noPassword": "Saisissez votre mot de passe.",
   "signIn.doing": "Connexion en cours… Cela peut prendre quelques secondes.",
   "signIn.spaceInPassword": "Le mot de passe commençait ou finissait par un espace. Était-ce voulu\u202f?",
+  "signIn.telling": "La déconnexion est faite sur cet appareil. Le serveur doit encore en être prévenu.",
   "signIn.older": "Le serveur a un état de votre foyer plus ancien que celui que ce navigateur connaît. Soit une sauvegarde a été restaurée, soit quelqu’un a manipulé le serveur. Ne continuez que si vous savez qu’une sauvegarde a été restaurée. Sinon, demandez d’abord à la personne qui gère le serveur.",
   "signIn.notNow": "Pas maintenant",
   "signIn.goOn": "Continuer avec l’état plus ancien",

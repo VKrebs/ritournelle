@@ -108,3 +108,12 @@ export async function changeWorker(page: Page, code: string) {
 }
 
 export const long = "This takes longer than usual. If this app is open in other tabs, close them.";
+
+/** Every wait of the worker is ten times shorter, so that a test sees its end. */
+export const impatient = `
+  const whole = AbortSignal.timeout.bind(AbortSignal);
+  AbortSignal.timeout = (milliseconds) => whole(milliseconds / 10);`;
+
+/** So many milliseconds. */
+export const wait = (milliseconds: number) =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds));

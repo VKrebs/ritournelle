@@ -11,6 +11,7 @@ import { Form } from "../parts/Form";
 import { focusHeading, Page } from "../parts/Page";
 import { PasswordField } from "../parts/PasswordField";
 import { LoadAgain } from "../parts/TryAgain";
+import { moment, useLasts } from "../parts/Waiting";
 import { signIn } from "../session";
 import styles from "./SignIn.module.css";
 
@@ -33,10 +34,16 @@ function problemOf(failure: Failure): Problem {
   return { said, under, failure };
 }
 
-/** `why` is what whoever was signed in here should know. */
-export function SignIn({ why }: { why: Failure | null }) {
+type Props = {
+  /** What whoever was signed in here should know. */
+  why: Failure | null;
+  /** Whether the server still has to hear that they signed out. */
+  telling: boolean;
+};
+
+export function SignIn(props: Props) {
   // Without HTTPS nothing is asked for: whoever is on the way could change this very page.
-  return window.isSecureContext ? <SignInForm why={why} /> : <Insecure />;
+  return window.isSecureContext ? <SignInForm {...props} /> : <Insecure />;
 }
 
 function Insecure() {
@@ -48,7 +55,7 @@ function Insecure() {
   );
 }
 
-function SignInForm({ why }: { why: Failure | null }) {
+function SignInForm({ why, telling }: Props) {
   const text = useText();
   const [userName, setUserName] = useState("");
   const [password, setPassword] = useState("");
@@ -58,6 +65,7 @@ function SignInForm({ why }: { why: Failure | null }) {
   /** Whether the password that was wrong began or ended with a space, which is easily pasted. */
   const [spaced, setSpaced] = useState(false);
   const [left, wait] = useCountdown();
+  const tellingLasts = useLasts(telling, moment);
   const userNameField = useRef<HTMLInputElement>(null);
   const passwordField = useRef<HTMLInputElement>(null);
   const passwordError = useId();
@@ -113,6 +121,14 @@ function SignInForm({ why }: { why: Failure | null }) {
 
   // What was typed stays as it is until the person has answered, as the answer is about that.
   const asking = problem?.failure === "out_of_step";
+  // What came before the first try. It stands under the button too, so that the fields never move.
+  const before = tried
+    ? null
+    : why !== null
+      ? failureTexts[why]
+      : tellingLasts
+        ? "signIn.telling"
+        : null;
   const waited = problem?.failure === "wait" && left === 0;
   const message = waited
     ? "signIn.again"
@@ -120,14 +136,11 @@ function SignInForm({ why }: { why: Failure | null }) {
       ? "signIn.spaceInPassword"
       : problem?.under === "button"
         ? problem.said
-        : null;
+        : before;
 
   return (
     <Page title="signIn.title">
       <div className={styles.column}>
-        <p role="status" className={styles.why}>
-          {why !== null && !tried && text(failureTexts[why])}
-        </p>
         <Form
           action={text("signIn.action")}
           onSubmit={() => send(false)}

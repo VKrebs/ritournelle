@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { type Text, useText } from "../language";
 
 /** After this, in milliseconds, people wonder whether anything happens. */
-const moment = 800;
+export const moment = 800;
 /** After this it is no slow phone any more. The keeper may wait for another tab, for two minutes. */
 const long = 10_000;
 
 /** Whether something goes on for longer than this many milliseconds. */
-function useLasts(going: boolean, milliseconds: number): boolean {
+export function useLasts(going: boolean, milliseconds: number): boolean {
   const [lasts, setLasts] = useState(false);
   useEffect(() => {
     if (!going) {

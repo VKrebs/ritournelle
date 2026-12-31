@@ -92,18 +92,16 @@ const tabTitles = {
   asking: null,
   unknown: "server.notReached",
   signedOut: "signIn.action",
+  keysLeft: "signOut.keysLeft",
 } as const;
 
 function WayIn({ session, start }: { session: Before; start: Start }) {
   const text = useText();
   // Without HTTPS nobody can sign in, whatever the server says: so nothing is awaited.
-  const shown = window.isSecureContext ? session : { at: "signedOut" as const, why: null };
-  const keysLeft = shown.at === "signedOut" && shown.why === "not_deleted";
-  const title = keysLeft
-    ? "signOut.keysLeft"
-    : shown.at === "new"
-      ? stepTitles[start.step - 1]
-      : tabTitles[shown.at];
+  const shown = window.isSecureContext
+    ? session
+    : { at: "signedOut" as const, why: null, telling: false };
+  const title = shown.at === "new" ? stepTitles[start.step - 1] : tabTitles[shown.at];
   useTabTitle(title ? text(title) : null);
   return (
     <>
@@ -115,7 +113,8 @@ function WayIn({ session, start }: { session: Before; start: Start }) {
       )}
       {shown.at === "unknown" && <NotReached failure={shown.failure} trying={shown.again} />}
       {shown.at === "new" && <FirstStart start={start} />}
-      {shown.at === "signedOut" && (keysLeft ? <KeysLeft /> : <SignIn why={shown.why} />)}
+      {shown.at === "signedOut" && <SignIn why={shown.why} telling={shown.telling} />}
+      {shown.at === "keysLeft" && <KeysLeft />}
       {/* The pages about the app itself, which everyone may read before they sign in. */}
       <div className={styles.pages}>
         <StandaloneLink to="/about">{text("about.title")}</StandaloneLink>
