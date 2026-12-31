@@ -192,6 +192,7 @@ export type SetUpInput = {
 /** What the page can ask the worker to do. */
 export type Steps = {
   state(): Promise<State>;
+  keepsKeys(): Promise<boolean>;
   checkCode(code: string): Promise<void>;
   prepare(input: SetUpInput): Promise<{ recoveryCode: string }>;
   setUp(): Promise<Household>;

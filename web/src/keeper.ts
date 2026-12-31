@@ -172,6 +172,12 @@ export const keeper = {
    */
   state: (): Promise<State> => ask("state"),
 
+  /**
+   * Whether this device keeps the keys of someone, or may do so. It asks no server and no other
+   * tab: for a page that compares what it shows with what is so.
+   */
+  keepsKeys: (): Promise<boolean> => ask("keepsKeys"),
+
   /** Whether this is the setup code. A household that is prepared takes it for its own. */
   checkCode: (code: string): Promise<void> => ask("checkCode", code),
 

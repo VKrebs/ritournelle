@@ -79,6 +79,8 @@ const steps: Steps = {
     });
   },
 
+  keepsKeys: hasKeys,
+
   async checkCode(code) {
     const core = await rules();
     await tell("POST", "/api/setup/code", core.check_code(code));
@@ -457,7 +459,7 @@ function broken(error: unknown): Promise<never> {
 }
 
 /** These wait for nothing that another step does in this tab, nor for the shared rules. */
-const atOnce: (keyof Steps)[] = ["state", "signOut"];
+const atOnce: (keyof Steps)[] = ["state", "keepsKeys", "signOut"];
 
 let doing: Promise<void> = Promise.resolve();
 self.onmessage = ({ data }: MessageEvent<Asked>) => {

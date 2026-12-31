@@ -141,7 +141,7 @@ function follow(change: Change): void {
 }
 
 /** Something may have changed for the better: only then is a failure tried again by itself. */
-function lookAgain(): void {
+function tryFailed(): void {
   const failed =
     session.at === "unknown"
       ? !session.again
@@ -151,12 +151,33 @@ function lookAgain(): void {
   }
 }
 
+/**
+ * The page is seen again. While it was put away, no word of another tab may have reached it. The
+ * mark on the device shows that, without asking the server.
+ */
+async function lookAgain(): Promise<void> {
+  const signedIn = keeper.seemsSignedIn();
+  if (session.at === "signedIn" && !signedIn) {
+    // Unless only the mark is gone, as someone cleared their choices.
+    const asked = turn;
+    const stays = await keeper.keepsKeys().catch(() => true);
+    if (!stays && asked === turn) {
+      showSignedOut(null);
+      return;
+    }
+  } else if (session.at === "signedOut" && signedIn && !entering && leaving === null) {
+    void look();
+    return;
+  }
+  tryFailed();
+}
+
 /** Finds out who is here. Call it once, after the first drawing, which does not wait for it. */
 export function startSession(): void {
   keeper.follow(follow);
-  document.addEventListener("visibilitychange", lookAgain);
-  window.addEventListener("pageshow", ({ persisted }) => persisted && lookAgain());
-  window.addEventListener("online", lookAgain);
+  document.addEventListener("visibilitychange", () => void lookAgain());
+  window.addEventListener("pageshow", ({ persisted }) => void (persisted && lookAgain()));
+  window.addEventListener("online", tryFailed);
   void look();
 }
 

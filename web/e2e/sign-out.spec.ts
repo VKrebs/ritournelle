@@ -295,3 +295,57 @@ test("a session that is over is told with its reason in every tab", async ({ pag
     );
   }
 });
+
+for (const event of ["visibilitychange", "pageshow"] as const) {
+  test(`a tab that missed the word of a sign-out notices it when it is seen again: ${event}`, async ({
+    page,
+    context,
+    server,
+  }) => {
+    // As a page that was put away: no word of another tab reaches it.
+    await page.addInitScript(() => {
+      const { prototype } = BroadcastChannel;
+      Object.defineProperty(prototype, "onmessage", { set: () => {} });
+    });
+    await page.goto("/household");
+    await expect(page.getByRole("main")).toContainText("Rue des Lilas");
+    const other = await context.newPage();
+    await other.goto("/household");
+    await other.getByRole("button", { name: "Sign out" }).click();
+    await expect(heading(other)).toHaveText("Welcome back");
+    await expect(page.getByRole("main")).toContainText("Rue des Lilas");
+    const before = server.asked.length;
+    const seenAgain = () =>
+      page.evaluate((event) => {
+        if (event === "pageshow") {
+          window.dispatchEvent(new PageTransitionEvent(event, { persisted: true }));
+        } else {
+          document.dispatchEvent(new Event(event));
+        }
+      }, event);
+    await seenAgain();
+    await expect(heading(page)).toHaveText("Welcome back");
+    await expect(page.locator("body")).not.toContainText("Rue des Lilas");
+    // The device itself says so.
+    expect(server.asked).toHaveLength(before);
+
+    // The same the other way.
+    await fillIn(other, lilas.userName, lilas.password);
+    await submit(other).click();
+    await expect(other.getByRole("main")).toContainText("Rue des Lilas");
+    await seenAgain();
+    await expect(page.getByRole("main")).toContainText("Rue des Lilas");
+  });
+}
+
+test("a device whose choices were cleared stays signed in", async ({ page }) => {
+  await page.goto("/household");
+  await expect(page.getByRole("main")).toContainText("Rue des Lilas");
+  // The mark goes with them, and the keys are still there.
+  await page.evaluate(() => localStorage.clear());
+  await lookAgain(page);
+  await wait(500);
+  await expect(page.getByRole("main")).toContainText("Rue des Lilas");
+  await page.reload();
+  await expect(page.getByRole("main")).toContainText("Rue des Lilas");
+});
